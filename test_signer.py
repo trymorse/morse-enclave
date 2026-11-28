@@ -304,6 +304,44 @@ class SignerTest(Fixture):
         self.assertEqual(code, 0, out)
         self.passes()
 
+    def forget_check_7(self):
+        """Drops what check 7 keeps from the state, as a run of the watcher that restored no earlier state starts."""
+        kept = check_door.signer_watch.SignerState.read({}).saved()
+        self.door.edit_state(lambda s: [s.pop(k) for k in kept])
+
+    def test_an_acknowledged_missing_run_stays_cleared_on_a_run_that_lost_its_state(self):
+        # A watcher whose kept state was lost reads the last 14 days of runs again and finds a deleted run missing
+        # again, which the --ack-run it is still passed already acknowledged.
+        head = self.door.head()
+        self.door.runs = [run_of(1, head), run_of(3, head), run_of(5, head)]
+        self.fails("FAIL: sign.yml run 2 is missing", "FAIL: sign.yml run 4 is missing")
+        code, out = self.door.run("--ack-run", "2", "--ack-run", "4")
+        self.assertEqual(code, 0, out)
+        self.forget_check_7()
+        code, out = self.door.run("--ack-run", "2")
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("sign.yml run 2 ", out)
+        self.assertNotIn("--ack-run 2 names no refused run", out)
+        self.assertIn("FAIL: sign.yml run 4 is missing, so it was deleted, and this fails every run until --ack-run 4", out)
+        self.forget_check_7()
+        code, out = self.door.run("--ack-run", "2", "--ack-run", "4")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.door.state()["refused_runs"], {})
+        self.assertEqual(self.door.state()["runs_seen_through"], 5)
+
+    def test_an_acknowledged_refused_push_stays_cleared_on_a_run_that_lost_its_state(self):
+        self.commit("README", "x")
+        self.last_push(actor={"login": "youdaniel"})
+        refused = self.door.head()
+        self.fails(f"until --ack-refused {refused}")
+        code, out = self.door.run("--ack-refused", refused)
+        self.assertEqual(code, 0, out)
+        self.forget_check_7()
+        code, out = self.door.run("--ack-refused", refused)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("--ack-refused", self.check7(out))
+        self.assertEqual(self.door.state()["refused_pushes"], {})
+
     def test_runs_made_while_their_listing_could_not_be_read_for_over_a_day_are_judged(self):
         head, start = self.door.head(), NOW - timedelta(days=2)
         self.door.runs = [run_of(1, head, created=start)]

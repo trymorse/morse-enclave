@@ -25,7 +25,7 @@ var (
 	errInvalidOutputLimit = apierr.Invalid(http.StatusBadRequest, "invalid_output_limit", "max_tokens and max_completion_tokens must be positive integers when set.")
 )
 
-var ErrVideoExpired = apierr.Invalid(http.StatusGone, "video_expired", "The video was deleted: videos are kept for an hour after they finish, and only until one complete download.")
+var ErrVideoExpired = apierr.Invalid(http.StatusGone, "video_expired", "The video was deleted: videos are kept for an hour after they finish at most, and go sooner once the app that made one has saved it, or an API key has downloaded it whole.")
 
 func refuse(ctx context.Context, w http.ResponseWriter, err error) {
 	end, cut := cutOf(ctx, nil)

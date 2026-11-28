@@ -298,12 +298,12 @@ class SignerState:
 def read_signer(pins_dir, ref, trees, kept, acked, acked_runs, now, verify):
     """Check 7's failures and the state the next run starts from. A read of GitHub that fails leaves its part
     unenforced and its state where it was. A refused push fails every run until acked names the commit it ends at,
-    and a refused or missing run until acked_runs names its number."""
-    failures = [Note(f"--ack-refused {sha} names no refused push this watcher keeps") for sha in acked if sha not in kept.refused]
-    failures += [Note(f"--ack-run {n} names no refused run this watcher keeps") for n in acked_runs if n not in kept.refused_runs]
-    state = SignerState(kept.last, kept.runs_seen_through, kept.runs_read_at, dict(kept.pending_runs),
-                        {n: found for n, found in kept.refused_runs.items() if n not in acked_runs}, set(kept.verified),
-                        {sha: found for sha, found in kept.refused.items() if sha not in acked}, kept.unlisted_since)
+    and a refused or missing run until acked_runs names its number. An acknowledgement also clears what this run
+    finds anew, since a run that starts with no kept state reads the last FIRST_LOOKBACK again and finds again what
+    an earlier run was acknowledged for."""
+    acks, failures = [], []
+    state = SignerState(kept.last, kept.runs_seen_through, kept.runs_read_at, dict(kept.pending_runs), dict(kept.refused_runs),
+                        set(kept.verified), dict(kept.refused), kept.unlisted_since)
     head = git(pins_dir, "rev-parse", "HEAD").strip()
     added = git(pins_dir, "log", "--first-parent", "--diff-filter=A", "--format=%H", "HEAD", "--", SIGNER_WORKFLOW).split()
     if state.last is None and not added:
@@ -315,6 +315,8 @@ def read_signer(pins_dir, ref, trees, kept, acked, acked_runs, now, verify):
             state.refused |= refused
         except (OSError, ValueError, KeyError, TypeError) as e:
             failures.append(Unenforced(f"check 7 not enforced on this run: the activity of morse-pins main could not be read: {e!r}"))
+    acks += [Note(f"--ack-refused {sha} names no refused push this watcher keeps") for sha in acked if sha not in state.refused]
+    state.refused = {sha: found for sha, found in state.refused.items() if sha not in acked}
     failures += [f"{failure}, and this fails every run until --ack-refused {sha}" for sha, found in state.refused.items() for failure in found]
     failures += check_trees(pins_dir, trees)
     failures += check_statements(pins_dir, ref, state.verified, verify)
@@ -338,8 +340,10 @@ def read_signer(pins_dir, ref, trees, kept, acked, acked_runs, now, verify):
         state.refused_runs |= refused | {n: [f"sign.yml run {n} is missing, so it was deleted"] for n in deleted}
         state.runs_read_at = now if state.runs_read_at or runs else None
         failures += notes
+    acks += [Note(f"--ack-run {n} names no refused run this watcher keeps") for n in acked_runs if n not in state.refused_runs]
+    state.refused_runs = {n: found for n, found in state.refused_runs.items() if n not in acked_runs}
     failures += [f"{failure}, and this fails every run until --ack-run {n}" for n, found in sorted(state.refused_runs.items()) for failure in found]
-    return failures, state
+    return acks + failures, state
 
 
 def watch(pins_dir, args, kept, now, trusted_root, shards, policy):

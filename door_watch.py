@@ -1,6 +1,6 @@
 """Runs check-door.py on a schedule: retries a run that could not read its evidence, counts the runs in a row that ended the same way, and decides the alert a run sends.
 
-Usage: python3 door_watch.py --state <dir> [--alerts] [--restored <cache key>] --run-url <url> --alert-body alert.md [--setup-code N --setup-log setup.txt] -- <check-door.py command>
+Usage: python3 door_watch.py --state <dir> [--alerts] [--restored <source>] --run-url <url> --alert-body alert.md [--setup-code N --setup-log setup.txt] -- <check-door.py command>
 
 It passes --verdict to the command, so the kind of each run comes from check-door.py's JSON verdict. It reruns only a
 run whose reads of CT, Rekor, TUF or DNS raised. GitHub is retried inside check-door.py (github_read.py, after 2s and 5s), and a
@@ -33,7 +33,7 @@ ATTEMPTS = 3
 RETRY_WAIT = 20
 ALERT_AFTER = 3
 CT_ALERT_AFTER = 36
-LOST = "found no state from an earlier run in the Actions cache, so the checks that the Rekor shards and the morse-pins and morse-records histories only grow restarted from this run"
+LOST = "found no state saved by an earlier run, so the checks that the Rekor shards and the morse-pins and morse-records histories only grow restarted from this run"
 
 
 @dataclass(frozen=True)
@@ -211,7 +211,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--state", required=True, help="the directory check-door.py keeps its state in, where this keeps the streak")
     parser.add_argument("--alerts", action="store_true", help="decide an alert and fail a run that failed a check or could not read its evidence; without it no run alerts or fails")
-    parser.add_argument("--restored", default="", help="the cache key the state was restored from; empty when no earlier run's state was found")
+    parser.add_argument("--restored", default="", help="where the state was restored from, such as the run that saved it; empty when no earlier run's state was found")
     parser.add_argument("--run-url", default="", help="the run's URL, for the alert's body")
     parser.add_argument("--alert-body", required=True, help="the file to write the alert's body to")
     parser.add_argument("--ct-alert-body", required=True, help="the file to write the alert's body to when a CT source could not be read on CT_ALERT_AFTER or more runs in a row and has not been alerted")
