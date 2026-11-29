@@ -18,22 +18,21 @@ type Upstream struct {
 }
 
 type Vendor struct {
-	Name           string
-	Gateway        string
-	KeyEnv         string
-	sealedChatOnly bool
-	transcribes    bool
-	sealsBody      bool
-	sealsTools     bool
+	Name        string
+	Gateway     string
+	KeyEnv      string
+	retriesBusy bool
+	transcribes bool
+	sealsBody   bool
+	sealsTools  bool
 }
 
 var Phala = &Vendor{Name: "phala", Gateway: "https://inference.phala.com", KeyEnv: "PHALA_API_KEY"}
 
 var Near = &Vendor{Name: "near", Gateway: "https://cloud-api.near.ai", KeyEnv: "NEAR_API_KEY", transcribes: true, sealsTools: true}
 
-// Tinfoil's router seals whole request and reply bodies (EHBP), so it carries native tool calls; it
-// serves only sealed chats.
-var Tinfoil = &Vendor{Name: "tinfoil", Gateway: "https://inference.tinfoil.sh", KeyEnv: "TINFOIL_API_KEY", sealedChatOnly: true, sealsBody: true}
+// why: Tinfoil's router seals whole request and reply bodies (EHBP), so a sealed chat carries native tool calls.
+var Tinfoil = &Vendor{Name: "tinfoil", Gateway: "https://inference.tinfoil.sh", KeyEnv: "TINFOIL_API_KEY", retriesBusy: true, sealsBody: true}
 
 var vendors = []*Vendor{Phala, Near, Tinfoil}
 
@@ -50,8 +49,7 @@ func Parse(name string) (*Vendor, error) {
 
 func (v *Vendor) String() string { return v.Name }
 
-// SealedChatOnly is whether the gateway serves only chats the client sealed to the model's key, so none at tee.
-func (v *Vendor) SealedChatOnly() bool { return v.sealedChatOnly }
+func (v *Vendor) RetriesBusy() bool { return v.retriesBusy }
 
 // SealsBody is whether a client seals the whole request body to the gateway's key, rather than each message's
 // content, so the request can carry tools.

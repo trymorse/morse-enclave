@@ -246,7 +246,7 @@ func attestedCapability(v *attester.Vendor) capability {
 	kinds := servedAt{}
 	for _, k := range catalog.Kinds() {
 		for _, t := range catalog.Tiers() {
-			if t.Attested() && t.Serves(k) && vendorServes(v, k, t) {
+			if t.Attested() && t.Serves(k) && vendorServes(v, k) {
 				kinds[k] = append(kinds[k], t)
 			}
 		}
@@ -254,7 +254,10 @@ func attestedCapability(v *attester.Vendor) capability {
 	// A zero-balance Phala account answered a plaintext chat 402 insufficient_quota on 2026-11-04, which
 	// apierr.SanitizedUpstreamError maps to upstream_unavailable, and phala's refuseSealed maps the documented "Balance
 	// is too low" 403 the same way. internal/phala/phalatest/testdata/dry-account-402.http replays the capture.
-	return capability{kinds: kinds, refusesDryAccount: v == attester.Phala, sendsSettings: v == attester.Phala || v == attester.Near}
+	// why: Tinfoil documents 402 insufficient_quota for an account out of credits
+	// (https://docs.tinfoil.sh/sdk/error-handling, 2026-11-29), which apierr maps to upstream_unavailable.
+	refusesDry := v == attester.Phala || v == attester.Tinfoil
+	return capability{kinds: kinds, refusesDryAccount: refusesDry, sendsSettings: true}
 }
 
 // RefusesDryAccount is whether rt's provider maps a dry account at the vendor to an account refusal.
@@ -268,10 +271,10 @@ func (rt Route) RefusesDryAccount() bool {
 	return false
 }
 
-func vendorServes(v *attester.Vendor, k catalog.Kind, t catalog.Tier) bool {
+func vendorServes(v *attester.Vendor, k catalog.Kind) bool {
 	switch k {
 	case catalog.KindChat:
-		return t.Sealed() || !v.SealedChatOnly()
+		return true
 	case catalog.KindTranscription:
 		return v.Transcribes()
 	}

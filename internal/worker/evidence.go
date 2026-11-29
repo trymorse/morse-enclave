@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/attestation"
@@ -26,7 +27,9 @@ var (
 var errNoSuchVendor = errors.New("worker: no such vendor")
 
 func (w *InProcess) vendor(v Vendor) (chatRoute, error) {
-	for _, r := range w.chats[v.Route].named {
+	n := w.chats[v.Route]
+	// why: GET /v1/models lists an unnamed endpoint's attester under the tier, so a client may ask for its report.
+	for _, r := range slices.Concat(n.named, n.plaintext) {
 		if r.attester == v.Attester {
 			return r, nil
 		}

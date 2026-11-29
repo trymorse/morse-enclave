@@ -66,7 +66,7 @@ type Reporter interface {
 	UnknownReplyField(model, field string)
 	Failed(route string, err error)
 	LookupBusy(service string)
-	VendorRefused(model string, status int, code string)
+	VendorRefused(model, host string, status int, code string)
 	UpstreamErrorChunk(model string, code chat.ErrorCode)
 	VendorUsageMissing(model string)
 	VideoRefused(model, reason string)
@@ -77,7 +77,7 @@ type NopReporter struct{}
 func (NopReporter) UnknownReplyField(string, string)          {}
 func (NopReporter) Failed(string, error)                      {}
 func (NopReporter) LookupBusy(string)                         {}
-func (NopReporter) VendorRefused(string, int, string)         {}
+func (NopReporter) VendorRefused(string, string, int, string) {}
 func (NopReporter) UpstreamErrorChunk(string, chat.ErrorCode) {}
 func (NopReporter) VendorUsageMissing(string)                 {}
 func (NopReporter) VideoRefused(string, string)               {}

@@ -106,6 +106,7 @@ type fields struct {
 	Route      string
 	Scope      string
 	Service    string
+	Host       string
 	Outcome    *health.Outcome
 	Status     int
 	Code       *chat.ErrorCode
@@ -149,6 +150,9 @@ func (l *logger) log(m message, f fields) {
 	}
 	if f.Service != "" {
 		attrs = append(attrs, slog.String("service", l.listed(f.Service)))
+	}
+	if f.Host != "" {
+		attrs = append(attrs, slog.String("host", f.Host))
 	}
 	if f.Outcome != nil {
 		attrs = append(attrs, slog.String("outcome", f.Outcome.String()))
@@ -241,8 +245,8 @@ func (l *logger) Failed(route string, err error) {
 
 func (l *logger) LookupBusy(service string) { l.log(lookupVendorBusy, fields{Service: service}) }
 
-func (l *logger) VendorRefused(model string, status int, code string) {
-	l.log(vendorRefused, fields{Route: model, Status: status, VendorCode: code})
+func (l *logger) VendorRefused(model, host string, status int, code string) {
+	l.log(vendorRefused, fields{Route: model, Host: host, Status: status, VendorCode: code})
 }
 
 func (l *logger) UpstreamErrorChunk(model string, code chat.ErrorCode) {

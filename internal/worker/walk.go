@@ -71,7 +71,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			l.clock = new(upstream.CallClock)
 			tryCtx = upstream.WithCallClock(ctx, l.clock)
 		}
-		l.rw.Header().Set(HeaderTier, l.a.route.tier.String())
+		l.rw.Header().Set(HeaderTier, o.spelling.Name(l.a.route.tier))
 		if wait := h.Wait(o.promptTokens()); away && wait > 0 {
 			l.hedge = time.AfterFunc(wait, func() { silent <- l })
 		}

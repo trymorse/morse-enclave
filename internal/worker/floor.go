@@ -18,6 +18,7 @@ import (
 const floorField = "min_privacy"
 
 type providerAsk struct {
+	spelling      catalog.Spelling
 	floor         catalog.Tier
 	zdr           bool
 	oneTier       bool
@@ -28,7 +29,6 @@ type providerAsk struct {
 
 var (
 	errProviderNotObject = apierr.InvalidParameter(`provider must be an object, such as {"min_privacy":"tee"}.`)
-	errFloorNotTier      = apierr.InvalidParameter("provider.min_privacy must be one of " + catalog.TierNames() + ".")
 	errFloorSealed       = apierr.Invalid(http.StatusBadRequest, "e2ee_field_refused", "Field provider.min_privacy is refused on e2ee models, which meet every privacy floor and forward the body verbatim, so leave min_privacy out of a sealed request.")
 )
 
@@ -49,16 +49,16 @@ var providerKeys = map[string]func(*providerAsk, string, json.RawMessage) error{
 	"enforce_distillable_text": refusedChoice,
 }
 
-func floorOf(req *chat.Request) (providerAsk, error) {
+func floorOf(req *chat.Request, spelling catalog.Spelling) (providerAsk, error) {
 	raw, sent := req.Field("provider")
 	if !sent {
-		return providerAsk{}, nil
+		return providerAsk{spelling: spelling}, nil
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return providerAsk{}, errProviderNotObject
 	}
-	var ask providerAsk
+	ask := providerAsk{spelling: spelling}
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		take, known := providerKeys[key]
 		if !known {
@@ -77,14 +77,18 @@ func floorOf(req *chat.Request) (providerAsk, error) {
 func (a *providerAsk) takeFloor(_ string, raw json.RawMessage) error {
 	var name string
 	if json.Unmarshal(raw, &name) != nil {
-		return errFloorNotTier
+		return a.floorNotTier()
 	}
-	floor, err := catalog.ParseTier(name)
+	floor, err := a.spelling.Parse(name)
 	if err != nil {
-		return errFloorNotTier
+		return a.floorNotTier()
 	}
 	a.floor, a.crossesTiers = max(a.floor, floor), true
 	return nil
+}
+
+func (a *providerAsk) floorNotTier() error {
+	return apierr.InvalidParameter("provider.min_privacy must be one of " + a.spelling.List() + ".")
 }
 
 func (a *providerAsk) takeZDR(key string, raw json.RawMessage) error {

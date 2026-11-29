@@ -97,6 +97,7 @@ func askedOutput(req *chat.Request) int {
 
 type openedChat struct {
 	cuts
+	spelling      catalog.Spelling
 	routes        []chatRoute
 	first         chatRoute
 	protocol      protocol
@@ -167,7 +168,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		if _, retired := w.retired[req.Model]; retired {
 			req = asRetiredNameWasServed(name, req)
 		}
-		want, wantErr = floorOf(req)
+		want, wantErr = floorOf(req, catalog.SpellingAt(o.CallerHost))
 	}
 	ask := askOf(p, o.KeyCaller, req)
 	var digest affinity.Digest
@@ -209,7 +210,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		}
 	}
 	route := routes[0]
-	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning()}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
+	oc := &openedChat{spelling: catalog.SpellingAt(o.CallerHost), cuts: newCuts(), routes: routes, first: route, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning()}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
 		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), successor: w.retired[req.Model]}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):
@@ -283,7 +284,9 @@ func keeping(applies bool, keep func(chatRoute) bool, refuse func([]chatRoute) e
 // none applies to it.
 func plaintextNarrowings(name chatName, req *chat.Request, want providerAsk, o Opening, compaction bool, settings *[]string) []narrowing {
 	steps := []narrowing{
-		func(routes []chatRoute) ([]chatRoute, error) { return name.atFloor(routes, want.floor, o.KeyCaller) },
+		func(routes []chatRoute) ([]chatRoute, error) {
+			return name.atFloor(routes, want.floor, o.KeyCaller, want.spelling)
+		},
 		withoutUnsealable(req),
 		func(routes []chatRoute) ([]chatRoute, error) { return want.narrow(name, routes, o.KeyFloor) },
 	}
@@ -611,7 +614,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	}
 	refused, isRefusal := errors.AsType[upstream.Refused](got.callErr)
 	if isRefusal && vendorFaults[m.Health.Outcome] {
-		w.reports.VendorRefused(a.call.Model, refused.Status, refused.PlainCode)
+		w.reports.VendorRefused(string(a.route.model), refused.Host, refused.Status, refused.PlainCode)
 	}
 	if isRefusal && m.Health.Outcome == health.ContextOverflow {
 		m.Health.Window = refused.Window

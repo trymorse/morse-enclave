@@ -81,14 +81,6 @@ func (p Part) veilable(at string) error {
 	return nil
 }
 
-func fileName(file json.RawMessage) string {
-	var f struct {
-		Filename string `json:"filename"`
-	}
-	json.Unmarshal(file, &f)
-	return f.Filename
-}
-
 // UnveiledKinds lists the kinds of part the request carries that a Privacy Veil sends as written.
 func (r *Request) UnveiledKinds() []string {
 	msgs, _ := r.Messages()

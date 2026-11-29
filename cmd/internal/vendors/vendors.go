@@ -297,11 +297,12 @@ func attestedChat(rt routes.Route, attested routes.Attested, key string, d Deps)
 		return nil, err
 	}
 	if !rt.Tier.Sealed() {
-		plain, serves := gate.Plain(up)
-		if !serves {
-			return nil, fmt.Errorf("route %q is tier %s, and %s serves no plaintext", rt.Model, rt.Tier, attested.Attester.Name)
+		plain := gate.Plain(up)
+		upstream := worker.Plain{Provider: plain, Attester: plain, Hedge: hedgeFor(rt)}
+		if attested.Attester.RetriesBusy() {
+			upstream.BusyWaits = chat.BusyWaits
 		}
-		served.Upstream = worker.Plain{Provider: plain, Attester: plain, Hedge: hedgeFor(rt)}
+		served.Upstream = upstream
 		return served, nil
 	}
 	served.Upstream = worker.Verbatim{Route: gate.Route(up)}

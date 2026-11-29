@@ -31,8 +31,6 @@ const (
 var typeNames = enum.Names[Type]{Name: "NAME", Address: "ADDRESS", Email: "EMAIL", Phone: "PHONE", URL: "URL", Date: "DATE",
 	SSN: "SSN", Card: "CARD", Account: "ACCOUNT", Secret: "SECRET", PII: "PII"}
 
-func Types() []Type { return typeNames.Values() }
-
 func ParseType(name string) (Type, bool) { return typeNames.Parse(name) }
 
 func (t Type) String() string { return typeNames.String(t) }

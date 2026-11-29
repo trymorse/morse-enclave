@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -97,6 +98,7 @@ type Refused struct {
 	// Window is the context window the vendor stated when it refused the prompt as too long, or 0.
 	Window    int
 	PlainCode string
+	Host      string
 }
 
 var plainCode = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
@@ -253,10 +255,19 @@ func (e Endpoint) confirm(resp *http.Response) error {
 
 func (e Endpoint) refuse(r Reply) error {
 	window := apierr.StatedWindow(r.Status, r.Body)
+	code, host := PlainCode(apierr.VendorCodeOf(r.Body)), e.host()
 	if e.Refuse != nil {
-		return Refused{Status: r.Status, Err: e.Refuse(r), Window: window}
+		return Refused{Status: r.Status, Err: e.Refuse(r), Window: window, PlainCode: code, Host: host}
 	}
-	return Refused{Status: r.Status, Err: apierr.SanitizedUpstreamError(r.Status, r.Body), Window: window}
+	return Refused{Status: r.Status, Err: apierr.SanitizedUpstreamError(r.Status, r.Body), Window: window, PlainCode: code, Host: host}
+}
+
+func (e Endpoint) host() string {
+	u, err := url.Parse(e.BaseURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 func (e Endpoint) fail(err error) error {

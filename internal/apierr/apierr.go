@@ -271,6 +271,19 @@ func (r vendorReply) overflowsContext() bool {
 	return false
 }
 
+func VendorCodeOf(vendorBody []byte) string {
+	reply, ok := readVendorReply(vendorBody)
+	if !ok {
+		return ""
+	}
+	for _, code := range reply.codes {
+		if code != "" {
+			return code
+		}
+	}
+	return ""
+}
+
 func StatedWindow(status int, vendorBody []byte) int {
 	if SanitizedUpstreamError(status, vendorBody) != ErrContextLengthExceeded {
 		return 0

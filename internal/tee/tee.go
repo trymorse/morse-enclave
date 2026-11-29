@@ -45,7 +45,7 @@ type Gate interface {
 	// Wake asks for a verification soon, as new pins may now admit an endpoint the old ones refused.
 	Wake()
 	Route(attester.Upstream) chat.VerbatimRoute
-	Plain(attester.Upstream) (Plain, bool) // false for a vendor that serves only sealed chats
+	Plain(attester.Upstream) Plain
 }
 
 // Transcribing is a gate whose attester Transcribes.
@@ -223,7 +223,7 @@ func (g phalaGate) verified() iter.Seq[aci.Keyset] {
 
 func (g phalaGate) Route(up attester.Upstream) chat.VerbatimRoute { return g.route(up) }
 
-func (g phalaGate) Plain(up attester.Upstream) (Plain, bool) { return g.route(up), true }
+func (g phalaGate) Plain(up attester.Upstream) Plain { return g.route(up) }
 
 func (g phalaGate) route(up attester.Upstream) *phala.Route {
 	return phala.New(up.BaseURL, up.Model, up.APIKey, phala.Clients{Chats: g.Client(), Objects: g.Unbound()}, g)
@@ -279,7 +279,7 @@ func (g nearGate) route(up attester.Upstream) *near.Route {
 	return near.New(up.BaseURL, up.Model, up.APIKey, g.Client(), g, g.gpuVerdicts)
 }
 
-func (g nearGate) Plain(up attester.Upstream) (Plain, bool) { return g.route(up), true }
+func (g nearGate) Plain(up attester.Upstream) Plain { return g.route(up) }
 
 func (g nearGate) Transcriber(up attester.Upstream) Transcriber {
 	return near.NewTranscriber(up.BaseURL, up.Model, up.APIKey, g.Client(), g, g.gpuVerdicts)
@@ -324,15 +324,19 @@ type tinfoilVendor struct{ vendor }
 
 func (v tinfoilVendor) NewGate(up attester.Upstream, d Deps) Gate {
 	gateway := tinfoil.NewGateway(up.BaseURL, up.Host, d.Unpinned)
-	return tinfoilGate{TLSGate: attested.NewTLSGate(attested.Config[aci.SPKI]{
+	return TinfoilGate(attested.NewTLSGate(attested.Config[aci.SPKI]{
 		Scope:    v.Scope(up).String(),
 		Verifier: tinfoilVerifier(d.Policy, up.Host, attestation.TinfoilPins),
 		Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
 			return gateway.Nonced(ctx, nonce.String())
 		},
 		Observe: d.Observe,
-	}, up.Host, d.Base)}
+	}, up.Host, d.Base))
 }
+
+// why: no AMD key signs a simulated router's report, so a simulation builds the TLS gate with its own verifier and
+// takes the routes, and the pinned client they use, from here.
+func TinfoilGate(g *attested.TLSGate) Gate { return tinfoilGate{TLSGate: g} }
 
 // It reads the active pins on each verification, so a runtime swap reaches the gate.
 func tinfoilVerifier(policy attestation.Policy, host string, active func() attestation.RouterPins) attested.Verifier[aci.SPKI] {
@@ -385,7 +389,9 @@ func (g tinfoilGate) Route(up attester.Upstream) chat.VerbatimRoute {
 	return tinfoil.New(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g)
 }
 
-func (tinfoilGate) Plain(attester.Upstream) (Plain, bool) { return nil, false }
+func (g tinfoilGate) Plain(up attester.Upstream) Plain {
+	return tinfoil.NewPlain(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g)
+}
 
 // PrivacyFilter is the Privacy Veil's filter: Tinfoil's privacy filter enclave, verified against its own pins, which
 // name its host, and reached over TLS pinned to the key its report binds. Run keeps its report fresh.
