@@ -12,7 +12,7 @@ import (
 	"morse/backend/internal/upstream"
 )
 
-var moderationMarkers = []string{"nsfw", "moderat", "safety", "contentpolicy", "content_policy", "prohibited"}
+var moderationMarkers = []string{"nsfw", "moderat", "safety", "contentpolicy", "content_policy", "prohibited", "sensitivecontent"}
 
 type result struct {
 	TaskType        string      `json:"taskType"`

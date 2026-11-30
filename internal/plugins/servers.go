@@ -359,7 +359,7 @@ var Servers = []Server{
 		Issuer:    "https://api.close.com",
 		Authorize: "https://app.close.com/oauth2/authorize/",
 		Revoke:    "https://api.close.com/oauth2/revoke/",
-		Clients:   map[string]string{"dev": "oa2client_2HiZvb5jbX16o5y2OblGsT", "prod": "oa2client_705rrEBfgkMJT5Pd7mvL37"},
+		Clients:   map[string]string{"dev": "oa2client_2HiZvb5jbX16o5y2OblGsT", "prod": "oa2client_5LUcTbNmlyUCpjmoc83UX7"},
 		Auth:      PublicClient,
 		RPM:       600,
 	},

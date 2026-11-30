@@ -257,7 +257,7 @@ func attestedCapability(v *attester.Vendor) capability {
 	kinds := servedAt{}
 	for _, k := range catalog.Kinds() {
 		for _, t := range catalog.Tiers() {
-			if t.Attested() && t.Serves(k) && vendorServes(v, k) {
+			if t.Attested() && t.Serves(k) && vendorServes(v, k, t) {
 				kinds[k] = append(kinds[k], t)
 			}
 		}
@@ -282,11 +282,14 @@ func (rt Route) RefusesDryAccount() bool {
 	return false
 }
 
-func vendorServes(v *attester.Vendor, k catalog.Kind) bool {
+func vendorServes(v *attester.Vendor, k catalog.Kind, t catalog.Tier) bool {
 	switch k {
 	case catalog.KindChat:
 		return true
 	case catalog.KindTranscription:
+		if t.Sealed() {
+			return v.SealsAudio()
+		}
 		return v.Transcribes()
 	}
 	return false

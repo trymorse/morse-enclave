@@ -1,6 +1,7 @@
 package ehbp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -81,4 +82,9 @@ func Frames(r io.Reader, max int, each func(frame []byte) error) (int, error) {
 			return n, err
 		}
 	}
+}
+
+func Framed(body []byte) bool {
+	frames, err := Frames(bytes.NewReader(body), MaxFrame, func([]byte) error { return nil })
+	return err == nil && frames > 0
 }

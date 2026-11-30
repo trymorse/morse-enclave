@@ -99,6 +99,12 @@ type VerbatimRoute interface {
 	OnBehalf() Provider
 }
 
+type SealedTranscriber interface {
+	Attester
+	Speaks() *Scheme
+	TranscribeSealed(ctx context.Context, contentType string, body []byte, sealed E2EE) (Relayed, []byte, error)
+}
+
 const (
 	HeaderReceiptID    = "X-Receipt-Id"
 	HeaderKeysetDigest = "X-Aci-Keyset-Digest"

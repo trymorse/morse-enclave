@@ -185,7 +185,13 @@ type ChatAdmission struct {
 	SealedNonce string         `json:",omitempty"`
 	// why: a sealed Phala chat's pinned session ids reach the gateway, never the model, so the prompt estimate and
 	// its hold leave them out; PromptSize keeps them, since it bounds what a smaller host must carry.
-	PinBytes int `json:",omitempty"`
+	PinBytes        int `json:",omitempty"`
+	Attachments     int `json:",omitempty"`
+	AttachmentBytes int `json:",omitempty"`
+}
+
+func (a ChatAdmission) HeldPrompt() int {
+	return a.PromptSize - a.PinBytes - a.AttachmentBytes + a.Attachments*measure.AttachmentTokens
 }
 
 func (ChatAdmission) kind() admissionKind { return admitsChat }

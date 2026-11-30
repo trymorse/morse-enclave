@@ -25,6 +25,7 @@ type Vendor struct {
 	transcribes bool
 	sealsBody   bool
 	sealsTools  bool
+	sealsAudio  bool
 }
 
 var Phala = &Vendor{Name: "phala", Gateway: "https://inference.phala.com", KeyEnv: "PHALA_API_KEY"}
@@ -32,7 +33,7 @@ var Phala = &Vendor{Name: "phala", Gateway: "https://inference.phala.com", KeyEn
 var Near = &Vendor{Name: "near", Gateway: "https://cloud-api.near.ai", KeyEnv: "NEAR_API_KEY", transcribes: true, sealsTools: true}
 
 // why: Tinfoil's router seals whole request and reply bodies (EHBP), so a sealed chat carries native tool calls.
-var Tinfoil = &Vendor{Name: "tinfoil", Gateway: "https://inference.tinfoil.sh", KeyEnv: "TINFOIL_API_KEY", retriesBusy: true, sealsBody: true}
+var Tinfoil = &Vendor{Name: "tinfoil", Gateway: "https://inference.tinfoil.sh", KeyEnv: "TINFOIL_API_KEY", retriesBusy: true, sealsBody: true, sealsAudio: true}
 
 var vendors = []*Vendor{Phala, Near, Tinfoil}
 
@@ -59,6 +60,8 @@ func (v *Vendor) SealsTools() bool { return v.sealsTools }
 
 // Transcribes is whether the gateway serves an attested transcription model, which it reads in the clear.
 func (v *Vendor) Transcribes() bool { return v.transcribes }
+
+func (v *Vendor) SealsAudio() bool { return v.sealsAudio }
 
 func (v *Vendor) At(gateway string) (Upstream, error) {
 	gateway = cmp.Or(gateway, v.Gateway)

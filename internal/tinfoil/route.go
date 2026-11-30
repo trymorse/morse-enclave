@@ -2,6 +2,7 @@ package tinfoil
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,7 +98,7 @@ func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 		ehbp.HeaderRequestUsage:    {"true"},
 	}
 	sealed.Forward(header.Set)
-	resp, err := r.open(ctx, header, c.Verbatim())
+	resp, err := r.open(ctx, chatCompletionsPath, header, c.Verbatim())
 	if errors.Is(err, errKeyStale) {
 		r.gate.Wake()
 	}
@@ -126,9 +127,9 @@ func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 }
 
 // open sends the sealed body, again when the router turns it away as busy before reading it.
-func (r *Route) open(ctx context.Context, header http.Header, body []byte) (*http.Response, error) {
+func (r *Route) open(ctx context.Context, path string, header http.Header, body []byte) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
-		resp, err := r.endpoint.Open(ctx, upstream.Request{Method: http.MethodPost, Path: chatCompletionsPath, Header: header, Body: body})
+		resp, err := r.endpoint.Open(ctx, upstream.Request{Method: http.MethodPost, Path: path, Header: header, Body: body})
 		var refused upstream.Refused
 		if attempt == busyRetries || !errors.As(err, &refused) || (refused.Status != http.StatusTooManyRequests && refused.Status != http.StatusServiceUnavailable) {
 			return resp, err
@@ -142,15 +143,23 @@ func (r *Route) open(ctx context.Context, header http.Header, body []byte) (*htt
 // usage is what the router counted, from the trailer a stream ends with or the header of a reply in one
 // piece, unless it is unreadable or names another model.
 func (r *Route) usage(resp *http.Response) chat.Usage {
-	metrics := resp.Trailer.Get(ehbp.HeaderUsageMetrics)
-	if metrics == "" {
-		metrics = resp.Header.Get(ehbp.HeaderUsageMetrics)
-	}
-	usage, model, err := ehbp.ParseUsageMetrics(metrics)
+	usage, model, err := ehbp.ParseUsageMetrics(usageMetrics(resp))
 	if err != nil || model != "" && model != r.model {
 		return chat.Usage{}
 	}
 	return usage
+}
+
+func usageMetrics(resp *http.Response) string {
+	return cmp.Or(resp.Trailer.Get(ehbp.HeaderUsageMetrics), resp.Header.Get(ehbp.HeaderUsageMetrics))
+}
+
+func countedModel(resp *http.Response) string {
+	_, model, err := ehbp.ParseUsageMetrics(usageMetrics(resp))
+	if err != nil {
+		return ""
+	}
+	return model
 }
 
 func refuseSealed(reply upstream.Reply) error {

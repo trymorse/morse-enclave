@@ -133,6 +133,7 @@ type Speech struct{ speech.Speaker }
 type Transcription struct {
 	audio.Transcriber
 	Attester chat.Attester
+	Sealed   chat.SealedTranscriber
 }
 
 func (c Chat) validate(tier catalog.Tier) error {
@@ -189,6 +190,12 @@ func (s Speech) validate(tier catalog.Tier) error {
 
 func (t Transcription) validate(tier catalog.Tier) error {
 	switch {
+	case tier.Sealed():
+		if t.Transcriber != nil || t.Sealed == nil || t.Attester == nil {
+			return fmt.Errorf("is tier %s, which serves transcription only on a sealed vendor that attests", tier)
+		}
+	case t.Sealed != nil:
+		return fmt.Errorf("is tier %s and relays sealed recordings, which only tier %s serves", tier, catalog.E2EE)
 	case t.Transcriber == nil:
 		return errors.New("serves transcription with no vendor")
 	case (t.Attester != nil) != tier.Attested():

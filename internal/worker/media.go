@@ -12,6 +12,7 @@ import (
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/catalog"
+	"morse/backend/internal/chat"
 	"morse/backend/internal/frameconsent"
 	"morse/backend/internal/health"
 	"morse/backend/internal/media"
@@ -150,6 +151,7 @@ type openedCall struct {
 	endpoint    catalog.EndpointID
 	call        func(ctx context.Context) (func(io.Writer) error, error)
 	contentType string
+	headers     []chat.Header
 }
 
 func (w *InProcess) openSearch(o Opening) (Admission, error) {
@@ -203,6 +205,9 @@ func (o *openedCall) run(_ context.Context, w *InProcess, h Handle, g Grant, rep
 	returned := time.Now()
 	var writeErr error
 	if err == nil {
+		for _, h := range o.headers {
+			rw.Header().Set(h.Name, h.Value)
+		}
 		writeErr = writeBody(rw, cmp.Or(o.contentType, "application/json"), write)
 	}
 	end := endingOf(o.cuts.client, writeErr, err)

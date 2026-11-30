@@ -312,9 +312,6 @@
     {"id": "moonshotai/kimi-k2-0905", "input_modalities": ["text"], "lab": "Moonshot AI", "label": "Kimi K2 0905", "open_weights": true, "reasoning_efforts": [], "prices": {"private": {"prompt_micros_per_mtok":750000,"cached_prompt_micros_per_mtok":750000,"completion_micros_per_mtok":3125000}}, "uncensored": false, "endpoints": [
       {"id": "novita", "api_key_env": "NOVITA_API_KEY", "base_url": "https://api.novita.ai/openai", "context_tokens": 262144, "default_max_tokens": 32768, "max_output_tokens": 98304, "openrouter_id": "moonshotai/kimi-k2-0905", "provider": "novita", "provider_name": "novita", "quantization": "fp8", "response_formats": ["json_schema"], "retention": "zdr", "sampling": ["repetition_penalty"], "tier": "private", "upstream_model": "moonshotai/kimi-k2-0905"}
     ]},
-    {"id": "moonshotai/kimi-k2.5", "input_modalities": ["text","image"], "lab": "Moonshot AI", "label": "Kimi K2.5", "open_weights": true, "reasoning_efforts": ["none","high"], "prices": {"private": {"prompt_micros_per_mtok":750000,"cached_prompt_micros_per_mtok":125000,"completion_micros_per_mtok":3750000}}, "uncensored": false, "endpoints": [
-      {"id": "novita", "api_key_env": "NOVITA_API_KEY", "base_url": "https://api.novita.ai/openai", "context_tokens": 262144, "default_max_tokens": 128000, "default_reasoning_effort": "high", "max_output_tokens": 262144, "openrouter_id": "moonshotai/kimi-k2.5", "provider": "novita", "provider_name": "novita", "quantization": "unknown", "response_formats": ["json_schema"], "retention": "zdr", "sampling": ["frequency_penalty","min_p","presence_penalty","repetition_penalty"], "tier": "private", "upstream_model": "moonshotai/kimi-k2.5"}
-    ]},
     {"id": "inclusionai/ling-3.1-flash", "input_modalities": ["text"], "lab": "inclusionAI", "label": "Ling 3.1 Flash", "open_weights": true, "reasoning_efforts": ["none","high"], "prices": {"private": {"prompt_micros_per_mtok":375000,"cached_prompt_micros_per_mtok":75000,"completion_micros_per_mtok":1125000}}, "uncensored": false, "endpoints": [
       {"id": "novita", "api_key_env": "NOVITA_API_KEY", "base_url": "https://api.novita.ai/openai", "context_tokens": 1000000, "default_max_tokens": 128000, "default_reasoning_effort": "high", "max_output_tokens": 262144, "openrouter_id": "inclusionai/ling-3.1-flash", "owned_by": "inclusionAI", "provider": "novita", "provider_name": "novita", "quantization": "unknown", "retention": "zdr", "sampling": ["logit_bias","top_k"], "tier": "private", "upstream_model": "inclusionai/ling-3.1-flash"}
     ]},
@@ -644,6 +641,9 @@
     {"id": "openai/whisper-large-v3", "app_only": true, "kind": "transcription", "lab": "OpenAI", "label": "Whisper Large v3", "open_weights": true, "prices": {"tee": {"micros_per_call":200}}, "uncensored": false, "endpoints": [
       {"id": "near-tee", "api_key_env": "NEAR_TRANSCRIPTION_API_KEY", "attester": "near", "base_url": "https://cloud-api.near.ai", "included": {"from":"free","quota":"transcriptions"}, "owned_by": "OpenAI", "provider_name": "near", "retention": "zdr", "tier": "tee", "upstream_model": "openai/whisper-large-v3"}
     ]},
+    {"id": "openai/whisper-large-v3-turbo", "app_only": true, "kind": "transcription", "lab": "OpenAI", "label": "Whisper Large v3 Turbo", "open_weights": true, "prices": {"e2ee": {"micros_per_call":12500}}, "uncensored": false, "endpoints": [
+      {"id": "tinfoil", "api_key_env": "TINFOIL_API_KEY", "attester": "tinfoil", "base_url": "https://inference.tinfoil.sh", "owned_by": "OpenAI", "provider_name": "tinfoil", "retention": "zdr", "sealed_model": "whisper-large-v3-turbo", "tier": "e2ee", "upstream_model": "whisper-large-v3-turbo"}
+    ]},
     {"id": "hexgrad/kokoro-82m", "app_only": true, "kind": "speech", "lab": "hexgrad", "label": "Kokoro 82M", "open_weights": true, "prices": {"private": {"micros_per_call":500}}, "uncensored": false, "endpoints": [
       {"id": "deepinfra", "api_key_env": "DEEPINFRA_API_KEY", "base_url": "https://api.deepinfra.com", "included": {"from":"free","quota":"speeches"}, "owned_by": "hexgrad", "provider": "deepinfra", "provider_name": "deepinfra", "retention": "zdr", "tier": "private", "upstream_model": "hexgrad/Kokoro-82M"}
     ]}
@@ -850,6 +850,7 @@
     {"name": "parallel-extract-zdr", "model": "parallel/extract", "endpoint": "parallel-zdr"},
     {"name": "parallel-research", "model": "parallel/research", "endpoint": "parallel"},
     {"name": "whisper-large-v3-tee", "model": "openai/whisper-large-v3", "endpoint": "near-tee"},
+    {"name": "whisper-large-v3-turbo", "model": "openai/whisper-large-v3-turbo", "endpoint": "tinfoil"},
     {"name": "kokoro-82m", "model": "hexgrad/kokoro-82m", "endpoint": "deepinfra"},
     {"name": "kimi-k2.6", "model": "moonshotai/kimi-k2.6", "endpoint": "novita"},
     {"name": "deepseek-v4-flash-0731", "model": "deepseek/deepseek-v4-flash-0731", "endpoint": "novita"},
@@ -863,7 +864,6 @@
     {"name": "qwen4-max", "model": "qwen/qwen4-max", "endpoint": "novita"},
     {"name": "kimi-k2", "model": "moonshotai/kimi-k2", "endpoint": "novita"},
     {"name": "kimi-k2-0905", "model": "moonshotai/kimi-k2-0905", "endpoint": "novita"},
-    {"name": "kimi-k2.5", "model": "moonshotai/kimi-k2.5", "endpoint": "novita"},
     {"name": "ling-3.1-flash", "model": "inclusionai/ling-3.1-flash", "endpoint": "novita"},
     {"name": "ling-3.0-flash-fin", "model": "inclusionai/ling-3.0-flash-fin", "endpoint": "novita"}
   ],
@@ -878,6 +878,8 @@
     {"name": "glm-4.7-flash", "to": "glm-5.3-flash", "since": "2026-11-27"},
     {"name": "moonshotai/kimi-k2.7-code", "to": "moonshotai/kimi-k3", "since": "2026-11-27"},
     {"name": "kimi-k2.7-code", "to": "kimi-k3", "since": "2026-11-27"},
+    {"name": "moonshotai/kimi-k2.5", "to": "moonshotai/kimi-k2.6", "since": "2026-11-30"},
+    {"name": "kimi-k2.5", "to": "kimi-k2.6", "since": "2026-11-30"},
     {"name": "moonshotai/kimi-k2-thinking", "to": "moonshotai/kimi-k3", "since": "2026-11-27"},
     {"name": "kimi-k2-thinking", "to": "kimi-k3", "since": "2026-11-27"},
     {"name": "minimax/minimax-m2.5", "to": "minimax/minimax-m3", "since": "2026-11-27"},

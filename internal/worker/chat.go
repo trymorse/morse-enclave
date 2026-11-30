@@ -22,6 +22,7 @@ import (
 	"morse/backend/internal/consoles"
 	"morse/backend/internal/dialect"
 	"morse/backend/internal/e2ee"
+	"morse/backend/internal/e2ee/ehbp"
 	"morse/backend/internal/health"
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/phala"
@@ -239,10 +240,12 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		}
 		sealedNonce = params.Nonce()
 	}
+	attachments, attachmentBytes, _ := oc.call.Attachments()
 	admission := ChatAdmission{
 		admitted: admitted{w.keep(o, oc)}, Model: name.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
 		PromptSize: oc.call.Size(), PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
 		Stream: req.Stream, Compaction: compaction, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
+		Attachments: attachments, AttachmentBytes: attachmentBytes,
 	}
 	if oc.veil != nil {
 		admission.PrivacyVeil = oc.veil.admission()
@@ -452,6 +455,9 @@ func requestOf(body io.Reader, p protocol) (*chat.Request, error) {
 	raw, err := io.ReadAll(body)
 	if err != nil {
 		return nil, contentRefusal(err)
+	}
+	if !ehbp.Framed(raw) {
+		return nil, protocolRefusal(ehbp.ErrNotFramed)
 	}
 	sealed := p.params.(chat.BodySealed)
 	return chat.SealedBodyRequest(raw, sealed.SealedModel(), sealed.OutputLimit()), nil

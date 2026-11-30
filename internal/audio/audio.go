@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/e2ee/ehbp"
 	"morse/backend/internal/jsonx"
 	"morse/backend/internal/strictjson"
 )
@@ -47,6 +48,7 @@ var (
 	errUnnamedPart  = strictjson.Invalid("Each part of the form must be a field with a name.")
 	errNoModel      = strictjson.Invalid("model is required.")
 	errNoFile       = strictjson.Invalid("file is required.")
+	errNotSealed    = strictjson.Invalid("The request body is not sealed in EHBP frames.")
 	errNoAudio      = strictjson.Invalid("file holds no audio.")
 	errFormat       = strictjson.Invalid("file must be a WAV file of 16-bit PCM, mono or stereo, at 8 to 48 kHz.")
 	errLanguage     = strictjson.Invalid("language must be an ISO-639-1 code that Whisper transcribes, such as en, or yue or haw.")
@@ -270,4 +272,27 @@ func WriteTranscript(w io.Writer, t Transcript) error {
 
 type Transcriber interface {
 	Transcribe(ctx context.Context, req *Request) (Transcript, error)
+}
+
+func SealedContentType(contentType string) (string, error) {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		return "", errNotMultipart
+	}
+	return mime.FormatMediaType(mediaType, map[string]string{"boundary": params["boundary"]}), nil
+}
+
+func ReadSealed(body io.Reader) ([]byte, error) {
+	src := &sourceReader{r: body}
+	sealed, err := io.ReadAll(src)
+	if err != nil {
+		return nil, src.cause(err)
+	}
+	if len(sealed) == 0 {
+		return nil, errNoFile
+	}
+	if !ehbp.Framed(sealed) {
+		return nil, errNotSealed
+	}
+	return sealed, nil
 }

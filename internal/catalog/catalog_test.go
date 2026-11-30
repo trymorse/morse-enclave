@@ -28,7 +28,7 @@ func TestEveryTierAndRetentionKeepsItsWireName(t *testing.T) {
 	}
 }
 
-func TestOnlyEnclaveTiersAreAttestedOnlyE2EEIsSealedAndAnAttestedTierServesOnlyChatAndTEETranscription(t *testing.T) {
+func TestOnlyEnclaveTiersAreAttestedOnlyE2EEIsSealedAndAnAttestedTierServesOnlyChatAndTranscription(t *testing.T) {
 	type terms struct {
 		attested, sealed bool
 		kinds            []Kind
@@ -38,7 +38,7 @@ func TestOnlyEnclaveTiersAreAttestedOnlyE2EEIsSealedAndAnAttestedTierServesOnlyC
 		Anon:    {false, false, every},
 		Private: {false, false, every},
 		TEE:     {true, false, []Kind{KindChat, KindTranscription}},
-		E2EE:    {true, true, []Kind{KindChat}},
+		E2EE:    {true, true, []Kind{KindChat, KindTranscription}},
 		Tier(0): {false, false, nil},
 		Tier(9): {false, false, nil},
 	}

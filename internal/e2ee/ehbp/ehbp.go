@@ -34,6 +34,7 @@ var (
 	ErrHeaderMissing = &e2ee.Error{Type: "e2ee_header_missing", Message: "EHBP needs Ehbp-Encapsulated-Key, X-Tinfoil-Model, and X-Tinfoil-Max-Output-Tokens."}
 	ErrInvalidKey    = &e2ee.Error{Type: "e2ee_invalid_public_key", Message: "Ehbp-Encapsulated-Key must be the request's X25519 encapsulated key in 64 lowercase hexadecimal characters."}
 	ErrInvalidLimit  = &e2ee.Error{Type: "e2ee_output_limit_required", Message: "X-Tinfoil-Max-Output-Tokens must be a positive integer, because the proxy can't read the sealed body's limit."}
+	ErrNotFramed     = &e2ee.Error{Type: "e2ee_content_not_encrypted", Message: "The body must be the whole request sealed in EHBP frames: each a 4-byte big-endian length and then that many bytes of ciphertext, from 16 bytes to 1 MiB, with the body ending where a frame ends."}
 	ErrNotApplied    = fmt.Errorf("%w: no %s of %d bytes", e2ee.ErrNotApplied, HeaderResponseNonce, NonceLen)
 )
 

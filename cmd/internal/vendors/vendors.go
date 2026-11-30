@@ -310,13 +310,24 @@ func attestedChat(rt routes.Route, attested routes.Attested, key string, d Deps)
 }
 
 func attestedTranscription(rt routes.Route, attested routes.Attested, key string, d Deps) (worker.Serving, error) {
-	if !attested.Attester.Transcribes() {
+	serves := attested.Attester.Transcribes
+	if rt.Tier.Sealed() {
+		serves = attested.Attester.SealsAudio
+	}
+	if !serves() {
 		return nil, fmt.Errorf("route %q is of kind %s, and %s serves no transcription", rt.Model, rt.Serves.Kind(), attested.Attester.Name)
 	}
 	up := attester.Upstream{BaseURL: rt.BaseURL, Host: rt.Host, Model: rt.UpstreamModel, APIKey: key}
 	gate, err := d.Gates.gate(rt.Model, attested.Attester, up)
 	if err != nil {
 		return nil, err
+	}
+	if rt.Tier.Sealed() {
+		relay, ok := gate.Route(up).(chat.SealedTranscriber)
+		if !ok {
+			return nil, fmt.Errorf("route %q: %s relays no sealed recording", rt.Model, attested.Attester.Name)
+		}
+		return worker.Transcription{Sealed: relay, Attester: relay}, nil
 	}
 	transcriber := gate.(tee.Transcribing).Transcriber(up)
 	return worker.Transcription{Transcriber: transcriber, Attester: transcriber}, nil

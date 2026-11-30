@@ -117,7 +117,7 @@ type kindTerms struct {
 
 var kindTable = [...]kindTerms{
 	KindChat:          {attestable: true, sealable: true},
-	KindTranscription: {attestable: true},
+	KindTranscription: {attestable: true, sealable: true},
 }
 
 func (k Kind) Attestable() bool { return int(k) < len(kindTable) && kindTable[k].attestable }
