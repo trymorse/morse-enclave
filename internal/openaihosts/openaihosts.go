@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"time"
 
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
@@ -15,6 +16,7 @@ import (
 const ZDRValue = "required"
 
 type Host struct {
+	answerWait     time.Duration
 	Name           string
 	ZDRHeader      string
 	admit          func(chat.Call) error
@@ -48,8 +50,9 @@ var (
 	DeepInfra = Host{Name: "deepinfra", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent}
 	// why: Phala's zero data retention is a field of the request body, so it is forced on every request as the
 	// attested Phala route forces it (internal/phala), with the usage on each chunk that route asks for.
-	PhalaZDR = Host{Name: "phala-zdr", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"provider": json.RawMessage(phala.Constraint)}, usageEachChunk: true, reasoningKeys: replaysReasoningContent, pinsPhala: true}
-	Heabsy   = Host{Name: "heabsy", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
+	PhalaZDR    = Host{Name: "phala-zdr", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"provider": json.RawMessage(phala.Constraint)}, usageEachChunk: true, reasoningKeys: replaysReasoningContent, pinsPhala: true}
+	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
+	Heabsy      = Host{Name: "heabsy", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
 	// why: Lyber is always sent a stream, even for a reply the client asked for whole, which the provider joins.
 	Lyber = Host{Name: "lyber", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, streamsOnly: true}
 	// why: Abliteration documents prompt_cache_key as the routing hint that keeps a conversation's requests on a warm
@@ -58,7 +61,7 @@ var (
 )
 
 func Hosts() []Host {
-	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration}
+	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration, MorseHosted}
 }
 
 func (h Host) Endpoint(baseURL, key string, client *http.Client) upstream.Endpoint {
@@ -69,7 +72,7 @@ func (h Host) Endpoint(baseURL, key string, client *http.Client) upstream.Endpoi
 		}
 		auth.Set(h.ZDRHeader, ZDRValue)
 	}
-	return upstream.Endpoint{BaseURL: baseURL, Auth: auth, HTTP: client}
+	return upstream.Endpoint{BaseURL: baseURL, Auth: auth, HTTP: client, AnswerWait: h.answerWait}
 }
 
 func (h Host) SwitchesThinking() bool { return h.thinkingField != "" }

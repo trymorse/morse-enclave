@@ -55,6 +55,17 @@ var (
 )
 
 var capabilities = map[Provider]capability{
+	ProviderMorseHosted: {
+		kinds:          servedAt{catalog.KindChat: anonAndPrivate},
+		zdrAt:          privateOnly,
+		zdrWhy:         "because Morse operates the inference service and its API terms commit to retaining no prompt or response content",
+		zdrLink:        "https://morseinference.com/terms",
+		zdrLinkChecked: "2026-11-29",
+		zdrHeld:        HeldPublishedTerms,
+		needsKey:       true,
+		openAIHost:     true,
+		slowsTogether:  true,
+	},
 	ProviderOpenAI: {kinds: servedAt{catalog.KindChat: anonAndPrivate, catalog.KindTranscription: anonAndPrivate}, makes: map[string]string{"api.openai.com": "OpenAI"}},
 	// Meta's muse routes share this provider, and their dry-account reply is undocumented, so a dry account is no
 	// account refusal.

@@ -35,6 +35,7 @@ const (
 	ProviderLyber
 	ProviderAbliteration
 	ProviderOpenAIImages
+	ProviderMorseHosted
 )
 
 var providerNames = enum.Names[Provider]{
@@ -57,6 +58,7 @@ var providerNames = enum.Names[Provider]{
 	ProviderLyber:           "lyber",
 	ProviderAbliteration:    "abliteration",
 	ProviderOpenAIImages:    "openai-images",
+	ProviderMorseHosted:     "morse-hosted",
 }
 
 func (p Provider) String() string { return providerNames.String(p) }

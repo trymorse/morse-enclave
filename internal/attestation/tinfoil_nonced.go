@@ -107,6 +107,21 @@ func (d TinfoilNonced) VCEK() ([]byte, error) {
 	return der, nil
 }
 
+func (d TinfoilNonced) CRL() []byte {
+	i := slices.IndexFunc(d.Collateral, func(c TinfoilCollateral) bool { return c.Format == TinfoilCRLCollateral })
+	if i < 0 {
+		return nil
+	}
+	var data struct {
+		CRL string `json:"crl_der_base64"`
+	}
+	if json.Unmarshal(d.Collateral[i].Data, &data) != nil {
+		return nil
+	}
+	der, _ := base64.StdEncoding.DecodeString(data.CRL)
+	return der
+}
+
 // VerifyTinfoilNonced verifies one router's v3 document for host and nonce: the report's signature by the
 // VCEK the document carries, the VCEK's chain to AMD's Genoa root, a guest that allows neither debugging nor
 // a migration agent, and REPORT_DATA binding the nonce and the crypto material whose TLS and HPKE keys it
@@ -139,7 +154,7 @@ func (p Policy) VerifyTinfoilNonced(_ context.Context, raw []byte, nonce Nonce, 
 	if err != nil {
 		return TinfoilReport{}, err
 	}
-	notAfter, err := p.verifySNP(report, vcek)
+	notAfter, err := p.verifySNP(report, vcek, d.CRL())
 	if err != nil {
 		return TinfoilReport{}, err
 	}

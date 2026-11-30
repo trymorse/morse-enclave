@@ -22,6 +22,7 @@ type replyVeil struct {
 	unveiled  []string
 	prose     map[string]*privacyveil.Restorer
 	calls     map[string]*heldCall
+	current   map[string]string
 	order     []string
 	envelope  map[string]json.RawMessage
 	content   map[int]*strings.Builder
@@ -39,7 +40,7 @@ func (v *openedVeil) reply() *replyVeil {
 	if v == nil || v.veil == nil {
 		return nil
 	}
-	rv := &replyVeil{veil: v.veil, ask: v.ask, unveiled: v.unveiled, prose: map[string]*privacyveil.Restorer{}, calls: map[string]*heldCall{}}
+	rv := &replyVeil{veil: v.veil, ask: v.ask, unveiled: v.unveiled, prose: map[string]*privacyveil.Restorer{}, calls: map[string]*heldCall{}, current: map[string]string{}}
 	if v.keepsReply {
 		rv.content, rv.keepLimit = map[int]*strings.Builder{}, v.keepLimit
 	}
@@ -126,14 +127,14 @@ func (rv *replyVeil) choices(object map[string]json.RawMessage, key string, whol
 		var finish *string
 		json.Unmarshal(choice["finish_reason"], &finish)
 		flush := whole || finish != nil && *finish != ""
-		rv.fields(index, fields, flush)
+		rv.fields(index, fields, flush, whole)
 		choice[key], _ = json.Marshal(fields)
 	}
 	out, _ := json.Marshal(choices)
 	return out, true
 }
 
-func (rv *replyVeil) fields(choice int, fields map[string]json.RawMessage, flush bool) {
+func (rv *replyVeil) fields(choice int, fields map[string]json.RawMessage, flush, whole bool) {
 	for _, name := range replyFields {
 		var text string
 		_, present := fields[name]
@@ -169,7 +170,9 @@ func (rv *replyVeil) fields(choice int, fields map[string]json.RawMessage, flush
 	if json.Unmarshal(fields["tool_calls"], &calls) == nil && len(calls) > 0 {
 		for j, call := range calls {
 			index := j
-			json.Unmarshal(call["index"], &index)
+			if !whole {
+				json.Unmarshal(call["index"], &index)
+			}
 			call["function"] = rv.function(choice, index, call["function"], flush)
 		}
 		fields["tool_calls"], _ = json.Marshal(calls)
@@ -184,14 +187,17 @@ func (rv *replyVeil) function(choice, index int, raw json.RawMessage, flush bool
 	if json.Unmarshal(raw, &fn) != nil || fn == nil {
 		return raw
 	}
-	id := strconv.Itoa(choice) + "/" + strconv.Itoa(index)
-	call, ok := rv.calls[id]
-	if !ok {
-		call = &heldCall{choice: choice, index: index}
-		rv.calls[id], rv.order = call, append(rv.order, id)
-	}
+	slot := strconv.Itoa(choice) + "/" + strconv.Itoa(index)
 	var name string
-	if json.Unmarshal(fn["name"], &name) == nil && name != "" && call.name == "" {
+	json.Unmarshal(fn["name"], &name)
+	id, ok := rv.current[slot]
+	call := rv.calls[id]
+	if !ok || name != "" && call.name != "" && name != call.name {
+		id = slot + "#" + strconv.Itoa(len(rv.order))
+		call = &heldCall{choice: choice, index: index}
+		rv.calls[id], rv.current[slot], rv.order = call, id, append(rv.order, id)
+	}
+	if name != "" && call.name == "" {
 		call.name = name
 	}
 	var arguments string

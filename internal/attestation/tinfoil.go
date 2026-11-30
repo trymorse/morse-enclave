@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-sev-guest/kds"
 	spb "github.com/google/go-sev-guest/proto/sevsnp"
 	"github.com/google/go-sev-guest/verify"
+	"github.com/google/go-sev-guest/verify/trust"
 
 	"morse/backend/internal/aci"
 )
@@ -22,9 +23,10 @@ const (
 )
 
 var (
-	ErrSNPReport = errors.New("attestation: the SEV-SNP report does not verify under AMD's Genoa root")
-	ErrSNPPolicy = errors.New("attestation: the SEV-SNP guest allows debugging or a migration agent")
-	ErrSNPVCEK   = errors.New("attestation: the SEV-SNP report names a chip or TCB its VCEK was not issued for")
+	ErrSNPReport  = errors.New("attestation: the SEV-SNP report does not verify under AMD's Genoa root")
+	ErrSNPPolicy  = errors.New("attestation: the SEV-SNP guest allows debugging or a migration agent")
+	ErrSNPVCEK    = errors.New("attestation: the SEV-SNP report names a chip or TCB its VCEK was not issued for")
+	ErrSNPRevoked = errors.New("attestation: AMD's revocation list does not clear the SEV-SNP signing keys")
 )
 
 // SNPTCB is a reported TCB's security patch levels, as AMD's Genoa layout places them.
@@ -71,7 +73,7 @@ func (r TinfoilReport) Facts() []any {
 
 var genoa = &spb.SevProduct{Name: spb.SevProduct_SEV_PRODUCT_GENOA}
 
-func (p Policy) verifySNP(report *spb.Report, vcek []byte) (notAfter time.Time, err error) {
+func (p Policy) verifySNP(report *spb.Report, vcek, crl []byte) (notAfter time.Time, err error) {
 	if family, model, _ := abi.FmsFromCpuid1Eax(report.GetCpuid1EaxFms()); report.GetVersion() >= abi.ReportVersion3 && family != genoaFamily {
 		return time.Time{}, fmt.Errorf("%w: %w: CPUID family %#x model %#x, not Genoa's family %#x", ErrSNPReport, ErrUnreadable, family, model, genoaFamily)
 	}
@@ -85,6 +87,9 @@ func (p Policy) verifySNP(report *spb.Report, vcek []byte) (notAfter time.Time, 
 	vcekCert, err := x509.ParseCertificate(vcek)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", ErrSNPReport, err)
+	}
+	if err := p.notRevoked(vcekCert, crl); err != nil {
+		return time.Time{}, err
 	}
 	if err := vcekNamesReport(report, vcekCert); err != nil {
 		return time.Time{}, err
@@ -132,6 +137,38 @@ func refuseSNPPolicy(policy uint64) error {
 	}
 	if p.Debug || p.MigrateMA {
 		return fmt.Errorf("%w: policy %#x", ErrSNPPolicy, policy)
+	}
+	return nil
+}
+
+// why: go-sev-guest's revocation check fetches from AMD and caches the list process-wide, so a
+// newer list would go unread; the document's own list is checked against the ARK and the clock.
+func (p Policy) notRevoked(vcek *x509.Certificate, der []byte) error {
+	roots, err := trust.GetDefaultRootCerts("Genoa")
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSNPRevoked, err)
+	}
+	return checkRevocations(der, roots.ProductCerts.Ark, roots.ProductCerts.Ask, vcek, p.now())
+}
+
+func checkRevocations(der []byte, ark, ask, vcek *x509.Certificate, now time.Time) error {
+	if len(der) == 0 {
+		return fmt.Errorf("%w: the document carries no revocation list", ErrSNPRevoked)
+	}
+	crl, err := x509.ParseRevocationList(der)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSNPRevoked, err)
+	}
+	if err := crl.CheckSignatureFrom(ark); err != nil {
+		return fmt.Errorf("%w: the list is not signed by AMD's Genoa ARK: %w", ErrSNPRevoked, err)
+	}
+	if now.After(crl.NextUpdate) {
+		return fmt.Errorf("%w: the list expired at %s", ErrSNPRevoked, crl.NextUpdate.UTC().Format(time.RFC3339))
+	}
+	for _, bad := range crl.RevokedCertificateEntries {
+		if bad.SerialNumber.Cmp(vcek.SerialNumber) == 0 || bad.SerialNumber.Cmp(ask.SerialNumber) == 0 {
+			return fmt.Errorf("%w: serial %s revoked at %s", ErrSNPRevoked, bad.SerialNumber, bad.RevocationTime.UTC().Format(time.RFC3339))
+		}
 	}
 	return nil
 }
