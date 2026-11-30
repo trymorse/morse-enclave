@@ -134,11 +134,17 @@ func ChatProvider(rt routes.Route, key string, client *http.Client) (chat.Provid
 }
 
 func Endpoint(rt routes.Route, key string, client *http.Client) upstream.Endpoint {
+	return openAIHostOf(rt).Endpoint(rt.BaseURL, key, client)
+}
+
+func TakesSeed(rt routes.Route) bool { return openAIHostOf(rt).TakesSeed() }
+
+func openAIHostOf(rt routes.Route) openaihosts.Host {
 	var p routes.Provider
 	if v, vendor := rt.Upstream.(routes.Vendor); vendor {
 		p = v.Provider
 	}
-	return openAIHosts[p].Endpoint(rt.BaseURL, key, client)
+	return openAIHosts[p]
 }
 
 func Build(rt routes.Route, key string, d Deps) (worker.Serving, error) {

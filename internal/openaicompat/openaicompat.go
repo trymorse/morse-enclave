@@ -80,6 +80,7 @@ type Provider struct {
 	CacheKeyHeader  string
 	Admit           func(chat.Call) error
 	StreamsOnly     bool
+	NoSeed          bool
 	Headers         func(chat.Call) http.Header
 	ChargeFields    []string
 	Bill            func(usage json.RawMessage) (json.RawMessage, error)
@@ -605,6 +606,9 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	keep := slices.Concat(anonymousFields, c.Settings)
 	if p.Fixes.NoTools {
 		keep = slices.DeleteFunc(keep, func(name string) bool { return slices.Contains(toolFields, name) })
+	}
+	if p.NoSeed {
+		keep = slices.DeleteFunc(keep, func(name string) bool { return name == "seed" })
 	}
 	return c.EncodeOnly(keep, set), nil
 }

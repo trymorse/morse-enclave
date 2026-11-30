@@ -29,6 +29,7 @@ type Host struct {
 	reasoningKeys  []string
 	streamsOnly    bool
 	pinsPhala      bool
+	noSeed         bool
 }
 
 // why: each host's chat template reads an assistant message's earlier reasoning from reasoning_content, and Wafer's
@@ -53,8 +54,10 @@ var (
 	PhalaZDR    = Host{Name: "phala-zdr", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"provider": json.RawMessage(phala.Constraint)}, usageEachChunk: true, reasoningKeys: replaysReasoningContent, pinsPhala: true}
 	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
 	Heabsy      = Host{Name: "heabsy", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
-	// why: Lyber is always sent a stream, even for a reply the client asked for whole, which the provider joins.
-	Lyber = Host{Name: "lyber", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, streamsOnly: true}
+	// why: Lyber is always sent a stream, even for a reply the client asked for whole, which the provider joins. It
+	// answers a request carrying seed with 400 unsupported_parameter (Nov 29, 2026), so a key's seed is left out, not
+	// refused: a seed picks one of the replies the request allows, so a reply without one still answers it.
+	Lyber = Host{Name: "lyber", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, streamsOnly: true, noSeed: true}
 	// why: Abliteration documents prompt_cache_key as the routing hint that keeps a conversation's requests on a warm
 	// cache (https://docs.abliteration.ai/capabilities/prompt-caching.md).
 	Abliteration = Host{Name: "abliteration", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent}
@@ -77,6 +80,8 @@ func (h Host) Endpoint(baseURL, key string, client *http.Client) upstream.Endpoi
 
 func (h Host) SwitchesThinking() bool { return h.thinkingField != "" }
 
+func (h Host) TakesSeed() bool { return !h.noSeed }
+
 func (h Host) NewChat(baseURL, key, model string, fixes catalog.Fixes, client *http.Client) *openaicompat.Provider {
 	var sender openaicompat.Sender = openaicompat.HTTPSender{Endpoint: h.Endpoint(baseURL, key, client)}
 	if h.pinsPhala {
@@ -95,5 +100,6 @@ func (h Host) NewChat(baseURL, key, model string, fixes catalog.Fixes, client *h
 		SendsCacheKey:   h.sendsCacheKey,
 		CacheKeyHeader:  h.cacheKeyHeader,
 		StreamsOnly:     h.streamsOnly,
+		NoSeed:          h.noSeed,
 	}
 }
