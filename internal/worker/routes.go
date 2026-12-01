@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"morse/backend/internal/dialect"
 	"morse/backend/internal/dialect/messages"
@@ -29,6 +30,8 @@ const (
 	TranscriptionPattern  = "POST /v1/audio/transcriptions"
 	SpeechPattern         = "POST /v1/audio/speech"
 )
+
+var VeilPatterns = []string{ChatPattern, CompactPattern, MessagesPattern, ResponsesPattern}
 
 // Dialects are the chat routes whose clients speak a wire format other than Chat Completions, by route pattern. The
 // relay and the door write their refusals on such a route in its dialect's envelope.
@@ -114,7 +117,7 @@ func (w *InProcess) Open(ctx context.Context, o Opening) (Admission, error) {
 	if o.Writing != nil && route != ChatPattern {
 		return nil, errExamplesNotChat
 	}
-	if route != ChatPattern && route != CompactPattern && route != MessagesPattern && route != ResponsesPattern {
+	if !slices.Contains(VeilPatterns, route) {
 		if err := veilNotHere(o); err != nil {
 			return nil, err
 		}

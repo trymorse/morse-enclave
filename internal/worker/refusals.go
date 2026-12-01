@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/chat"
@@ -36,6 +37,12 @@ func refuse(ctx context.Context, w http.ResponseWriter, err error) {
 	case cutByShutdown:
 		apierr.WriteError(w, apierr.ErrShuttingDown)
 	case errors.As(err, &refusal):
+		if waits, ok := errors.AsType[interface {
+			error
+			Wait() time.Duration
+		}](err); ok {
+			apierr.SetRetryAfter(w, waits.Wait())
+		}
 		apierr.WriteError(w, refusal)
 	case errors.Is(err, e2ee.ErrNotApplied), errors.Is(err, chat.ErrUnsealedReply):
 		apierr.WriteError(w, ErrE2EENotApplied)

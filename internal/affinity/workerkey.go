@@ -35,3 +35,15 @@ func (k WorkerKey) CacheKey(now time.Time, vendor catalog.EndpointID, model cata
 	mac.Write(d.sum[:])
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
+
+// why: the door seals a key's plain chat itself, so the door names its Veil cache partition, under the enclave's cache
+// secret so that no client sealing its own chat can name another key's.
+func (k WorkerKey) VeilPartition(now time.Time, credential []byte) []byte {
+	if len(k.secret) == 0 {
+		return nil
+	}
+	mac := hmac.New(sha256.New, k.secret)
+	mac.Write([]byte("morse/door-privacy-veil-partition/v1\x00" + now.UTC().Format(time.DateOnly) + "\x00"))
+	mac.Write(credential)
+	return mac.Sum(nil)[:minPartition]
+}

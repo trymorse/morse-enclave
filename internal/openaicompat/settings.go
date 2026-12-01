@@ -31,10 +31,11 @@ var unhonoured = map[string]func(json.RawMessage) bool{
 }
 
 var changesNothing = map[string]func(json.RawMessage) bool{
-	"response_format":   isTextFormat,
-	"frequency_penalty": isZero,
-	"presence_penalty":  isZero,
-	"logit_bias":        isEmptyObject,
+	"response_format":    isTextFormat,
+	"frequency_penalty":  isZero,
+	"presence_penalty":   isZero,
+	"logit_bias":         isEmptyObject,
+	"repetition_penalty": isOne,
 }
 
 // why: models is OpenRouter's list of models to fall back to when the first fails
@@ -144,13 +145,13 @@ func checkSetting(name string, raw json.RawMessage) error {
 		ok = validStop(raw)
 	case "top_k":
 		var k int64
-		ok = json.Unmarshal(raw, &k) == nil && k >= 0
+		ok = json.Unmarshal(raw, &k) == nil && k >= 0 && k <= math.MaxInt32
 	case "min_p":
 		ok = numberWithin(raw, 0, 1)
 	case "frequency_penalty", "presence_penalty":
 		ok = numberWithin(raw, -2, 2)
 	case "repetition_penalty":
-		ok = numberWithin(raw, 0, 2)
+		ok = numberWithin(raw, 0, 2) && !isZero(raw)
 	case "logit_bias":
 		var bias map[string]float64
 		ok = json.Unmarshal(raw, &bias) == nil && bias != nil && len(bias) <= maxLogitBias
@@ -178,11 +179,11 @@ var settingShapes = map[string]string{
 	"stop":            "must be a string or an array of at most 4 strings.",
 	"response_format": "must be an object whose type is text, json_object, or json_schema.",
 
-	"top_k":              "must be a whole number from 0 up.",
+	"top_k":              "must be a whole number from 0 to 2147483647.",
 	"min_p":              "must be a number from 0 to 1.",
 	"frequency_penalty":  "must be a number from -2 to 2.",
 	"presence_penalty":   "must be a number from -2 to 2.",
-	"repetition_penalty": "must be a number from 0 to 2.",
+	"repetition_penalty": "must be a number above 0, up to 2.",
 	"logit_bias":         "must be an object of at most 300 token ids, each a whole number, to numbers from -100 to 100.",
 }
 
@@ -207,6 +208,11 @@ func isFalse(raw json.RawMessage) bool {
 func isZero(raw json.RawMessage) bool {
 	var f float64
 	return isNull(raw) || json.Unmarshal(raw, &f) == nil && f == 0
+}
+
+func isOne(raw json.RawMessage) bool {
+	var f float64
+	return isNull(raw) || json.Unmarshal(raw, &f) == nil && f == 1
 }
 
 func isEmptyObject(raw json.RawMessage) bool {

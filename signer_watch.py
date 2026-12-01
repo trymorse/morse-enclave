@@ -38,7 +38,8 @@ RUNS_OVERLAP = timedelta(hours=1)
 FIRST_LOOKBACK = timedelta(days=14)
 # Data reaches main only as the publisher app's push, and a person's change only as a pull request an admin merged.
 PUBLISHER = "morse-pins-publisher[bot]"
-ADMINS = ("youdaniel", "justinyshen")
+# By GitHub's account number, which a login change leaves alone; the login only appears in the messages.
+ADMINS = (39450656, 36602652)
 # The activity list can lag a push, and a run can sign a commit pushed after the checkout.
 ACTIVITY_LAG = 30
 SIGNER_LATE = timedelta(hours=1)
@@ -104,11 +105,12 @@ def changed_paths(pins_dir, before, after):
 
 
 def push_refusal(pins_dir, event):
-    actor, kind = (event.get("actor") or {}).get("login"), event.get("activity_type")
+    who = event.get("actor") or {}
+    actor, kind = who.get("login"), event.get("activity_type")
     what = f"the {kind} by {actor} at {event.get('timestamp')}, from {event['before']} to {event['after']},"
     if kind == "push" and actor == PUBLISHER:
         allowed, why = (lambda path: not path.startswith(".github/")), "the signer's code, which only an admin's merged pull request may change"
-    elif kind == "pr_merge" and actor in ADMINS:
+    elif kind == "pr_merge" and who.get("id") in ADMINS:
         allowed, why = (lambda path: not signer.signs(path)), f"a file the signer signs, which only {PUBLISHER} pushes"
     else:
         return f"morse-pins main had a {kind} by {actor} at {event.get('timestamp')}, and only a push by {PUBLISHER} or a pull request an admin merged may move it"

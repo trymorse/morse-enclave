@@ -76,6 +76,7 @@ type route struct {
 	passage passage
 	limit   int64
 	browser bool
+	veil    bool
 }
 
 var browserRoutes = []string{worker.ChatPattern}
@@ -105,6 +106,14 @@ func passages() (map[string]route, error) {
 		table[pattern] = rt
 		_, path, _ := strings.Cut(pattern, " ")
 		table[http.MethodOptions+" "+path] = route{passage: preflightPassage, browser: true}
+	}
+	for _, pattern := range worker.VeilPatterns {
+		rt, ok := table[pattern]
+		if !ok || rt.passage != sealedPassage {
+			return nil, fmt.Errorf("door: the Privacy Veil's route %q is not a sealed route", pattern)
+		}
+		rt.veil = true
+		table[pattern] = rt
 	}
 	for _, pattern := range plainBrowserRoutes {
 		rt, ok := table[pattern]
@@ -264,7 +273,7 @@ var (
 	errBodyTimeout      = apierr.Invalid(http.StatusRequestTimeout, "request_timeout", "The request body arrived slower than the door's floor rate.")
 	errRelayUnreachable = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "upstream_unreachable", Message: "The relay behind the door could not be reached."}
 	errReplyUnsealed    = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "sealed_reply_missing", Message: "The relay answered without sealing its reply."}
-	errHeadTooLarge     = apierr.Invalid(http.StatusRequestURITooLong, "request_head_too_large", "The request's path and content headers are too long to seal.")
+	errHeadTooLarge     = apierr.Invalid(http.StatusRequestURITooLong, "request_head_too_large", "The request's path, content headers and privacy_veil are too long to seal.")
 	errReplyInvalid     = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "sealed_reply_invalid", Message: "The relay's sealed reply does not open."}
 )
 
@@ -321,7 +330,7 @@ func NewServer(c Config) (*Server, error) {
 		mux.HandleFunc(clip.UploadPattern, s.receiveClip(c.Clips))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		refuseOwn(w, apierr.Invalid(http.StatusNotFound, "not_found", fmt.Sprintf("Morse does not serve %s %s at this address.", r.Method, r.URL.Path)))
+		refuseOwn(w, apierr.Invalid(http.StatusNotFound, "not_found", s.notServed(r)))
 	})
 	s.server = &http.Server{Handler: mux, TLSConfig: &tls.Config{GetCertificate: c.Door.certificate, MinVersion: tls.VersionTLS12}, MaxHeaderBytes: maxHeaderBytes, Protocols: new(http.Protocols)}
 	s.server.Protocols.SetHTTP1(true)
@@ -568,6 +577,9 @@ func (s *Server) send(r *http.Request, rt route, client netip.Addr, inner seal.I
 	var cek *[32]byte
 	if rt.passage == sealedPassage {
 		head := seal.Head{Method: r.Method, Path: target, Headers: flatten(worker.ContentHeaders(r.Header)), TS: s.now().Unix()}
+		if rt.veil {
+			s.veil(&head, r, body)
+		}
 		sealed, key, err := inner.Seal([][]byte{s.sealTo}, head)
 		if err != nil {
 			return nil, nil, err
@@ -633,6 +645,7 @@ func outerHeader(in http.Header, rt route, client netip.Addr, host string) http.
 		copyHeader(out, in, "Content-Type")
 	case sealedPassage:
 		out.Set("Content-Type", seal.ContentType)
+		out.Set(seal.DoorSealed, "1")
 	case preflightPassage:
 		copyHeader(out, in, "Access-Control-Request-Method")
 		copyHeader(out, in, "Access-Control-Request-Headers")
@@ -707,4 +720,26 @@ func stream(w http.ResponseWriter, r io.Reader, stall time.Duration) error {
 			return err
 		}
 	}
+}
+
+// why: a client whose base URL leaves out /v1 calls an API path at the root; the hint names the address it meant, at
+// this door's own name alone, never a Host header it does not serve.
+var unversioned = []string{"/chat/completions", "/completions", "/embeddings", "/responses", "/models", "/messages"}
+
+func (s *Server) notServed(r *http.Request) string {
+	said := fmt.Sprintf("Morse does not serve %s %s at this address.", r.Method, r.URL.Path)
+	host := s.door.hostOf(r)
+	if host == "" {
+		return said
+	}
+	for _, p := range unversioned {
+		if r.URL.Path == p || strings.HasPrefix(r.URL.Path, p+"/") {
+			base := "https://" + host + "/v1"
+			if p == "/messages" {
+				return said + " Did you mean " + base + r.URL.Path + "? Set the Anthropic SDK's base URL to https://" + host + ", with no /v1."
+			}
+			return said + " Did you mean " + base + r.URL.Path + "? Set your client's base URL to " + base + "."
+		}
+	}
+	return said
 }

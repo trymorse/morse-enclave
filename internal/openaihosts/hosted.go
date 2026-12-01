@@ -1,0 +1,78 @@
+package openaihosts
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"morse/backend/internal/apierr"
+	"morse/backend/internal/upstream"
+)
+
+// why: the gateway holds one generation and two waiting places per model and answers 429 with a Retry-After past that,
+// which is the customer's to act on: a 429 with that header lets the OpenAI and Anthropic SDKs wait and send again.
+var ErrHostedBusy = apierr.Error{Status: http.StatusTooManyRequests, Type: apierr.ErrUpstreamBusy.Type, Code: apierr.ErrUpstreamBusy.Code, Message: "This model is answering as many requests as it can at once. Retry after the time in the Retry-After header."}
+
+const longestHostedWait = time.Minute
+
+type HostedBusy struct{ After time.Duration }
+
+func (b HostedBusy) Error() string       { return ErrHostedBusy.Error() }
+func (b HostedBusy) Unwrap() error       { return ErrHostedBusy }
+func (b HostedBusy) Wait() time.Duration { return b.After }
+
+func hostedBusy(h http.Header) HostedBusy {
+	seconds, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After")))
+	if err != nil || seconds < 1 {
+		return HostedBusy{After: time.Second}
+	}
+	return HostedBusy{After: min(time.Duration(seconds)*time.Second, longestHostedWait)}
+}
+
+func hostedRefusal(r upstream.Reply) error {
+	if r.Status == http.StatusTooManyRequests {
+		return hostedBusy(r.Header)
+	}
+	if r.Status == http.StatusBadRequest || r.Status == http.StatusUnprocessableEntity {
+		switch apierr.VendorCodeOf(r.Body) {
+		case "invalid_tool_schema":
+			return apierr.Invalid(400, "invalid_request", "This model could not compile the supplied function schema.").Naming("tools")
+		case "tool_choice_not_supported":
+			return apierr.Invalid(400, "unsupported_parameter", "This model cannot honor the requested tool choice with these tools and reasoning settings.").Naming("tool_choice")
+		case "strict_tools_not_supported":
+			return apierr.Invalid(400, "unsupported_parameter", "This model cannot guarantee a strict function schema.").Naming("tools")
+		case "tool_type_not_supported":
+			return apierr.Invalid(400, "unsupported_parameter", "This model accepts function tools only.").Naming("tools")
+		case "unknown_tool_choice":
+			return apierr.Invalid(400, "invalid_request", "tool_choice names a function that is not in tools.").Naming("tool_choice")
+		case "tool_result_without_call":
+			return apierr.Invalid(400, "invalid_request", "A tool message answers a tool_call_id that no tool call of the assistant message before it names.").Naming("messages")
+		case "max_tokens_too_large":
+			return apierr.Invalid(400, "invalid_parameter", "max_tokens is above this model's output limit.").Naming("max_tokens")
+		case "too_many_tools":
+			return apierr.Invalid(400, "invalid_request", "This model takes at most 512 tools in one request. Send fewer tools.").Naming("tools")
+		case "invalid_response_schema":
+			return apierr.Invalid(400, "invalid_request", "This model could not compile the response_format schema: it must be a JSON Schema object (draft 2020-12) whose references stay inside it.").Naming("response_format")
+		case "unsupported_response_schema":
+			return apierr.Invalid(400, "unsupported_parameter", unenforcedSchema(r.Body)).Naming("response_format")
+		}
+	}
+	return apierr.SanitizedUpstreamError(r.Status, r.Body)
+}
+
+var schemaKeyword = regexp.MustCompile(`^\$?[A-Za-z]{1,32}$`)
+
+func unenforcedSchema(body []byte) string {
+	var reply struct {
+		Error struct{ Param string }
+	}
+	json.Unmarshal(body, &reply)
+	what := "a keyword in the response_format schema"
+	if schemaKeyword.MatchString(reply.Error.Param) {
+		what = "the JSON Schema keyword " + reply.Error.Param + " in the response_format schema"
+	}
+	return "This model cannot enforce " + what + ", so its reply could break the schema. Send a schema without it, or use response_format json_object and check the reply yourself."
+}

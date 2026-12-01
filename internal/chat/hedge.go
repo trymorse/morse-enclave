@@ -16,6 +16,8 @@ import (
 type Hedge struct {
 	After                  time.Duration
 	PrefillTokensPerSecond int
+	NoRace                 bool
+	StallFloor             time.Duration
 }
 
 // StallWaits sizes the stall deadline from the hedge's wait. DefaultHedge then gives a call up after 30s of silence
@@ -27,8 +29,17 @@ const StallWaits = 10
 // first token late without a stall.
 var DefaultHedge = Hedge{After: 3 * time.Second, PrefillTokensPerSecond: 5000}
 
+func (h Hedge) Races() bool { return h.After > 0 && !h.NoRace }
+
 // Wait is how long a call with promptTokens may stay silent before the hedge, or 0 for never.
 func (h Hedge) Wait(promptTokens int) time.Duration {
+	if h.NoRace {
+		return 0
+	}
+	return h.silence(promptTokens)
+}
+
+func (h Hedge) silence(promptTokens int) time.Duration {
 	switch {
 	case h.After == 0:
 		return 0
@@ -39,7 +50,12 @@ func (h Hedge) Wait(promptTokens int) time.Duration {
 }
 
 // Stall is how long a call with promptTokens may stay silent before it is given up, or 0 for never.
-func (h Hedge) Stall(promptTokens int) time.Duration { return StallWaits * h.Wait(promptTokens) }
+func (h Hedge) Stall(promptTokens int) time.Duration {
+	if h.After == 0 {
+		return 0
+	}
+	return max(StallWaits*h.silence(promptTokens), h.StallFloor)
+}
 
 var errHedgeLost = errors.New("chat: the hedge's other call emitted first")
 

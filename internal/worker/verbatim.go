@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"sync/atomic"
+	"time"
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/e2ee/near"
+	"morse/backend/internal/upstream"
 )
 
 type verbatimValue func(json.RawMessage) bool
@@ -168,7 +171,7 @@ func promptToClient(params chat.E2EE) bool {
 }
 
 func (u Verbatim) serve(ctx context.Context, w *InProcess, o *openedChat, a attempt, reply *replyWriter) served {
-	s, unexpected := relay(ctx, reply, http.NewResponseController(reply), u.Route, a.call, o.protocol.params, o.promptComment, !o.protocol.scheme.SealsBody, o.afterCut)
+	s, unexpected := relay(ctx, reply, http.NewResponseController(reply), u.Route, a.call, o.protocol.params, o.promptComment, !o.protocol.scheme.SealsBody, o.afterCut, a.stallAfter)
 	for _, field := range unexpected {
 		w.reports.UnknownReplyField(a.call.Model, field)
 	}
@@ -220,12 +223,30 @@ func admitVerbatim(rel chat.Relayer, maxOutputTokens int, params chat.E2EE, req 
 
 // relay pads an event stream with comment lines unless the reply is sealed whole, as its frames take none. A
 // non-nil afterCut reads on after the caller left (see relayWriter.afterCut).
-func relay(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, rel chat.Relayer, c chat.Call, params chat.E2EE, lead []byte, pad bool, d *afterCut) (served, []string) {
+func relay(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, rel chat.Relayer, c chat.Call, params chat.E2EE, lead []byte, pad bool, d *afterCut, stall time.Duration) (served, []string) {
 	rw := &relayWriter{w: w, rc: rc, pad: pad, lead: lead, afterCut: d}
+	caller := ctx
+	var stalled atomic.Bool
+	if stall > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		giveUp := time.AfterFunc(stall, func() {
+			if caller.Err() == nil {
+				stalled.Store(true)
+				cancel()
+			}
+		})
+		defer giveUp.Stop()
+		rw.firstWrite = func() { giveUp.Stop() }
+	}
 	replied, err := rel.Relay(ctx, c, params, func(head chat.Relayed) io.Writer {
 		params.WriteApplied(w.Header().Set)
 		return rw.begin(head)
 	})
+	if stalled.Load() && rw.written == 0 {
+		err = upstream.Stalled(err)
+	}
 	events := replied.Events
 	if replied.Tokens > 0 {
 		events = replied.Tokens

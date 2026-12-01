@@ -20,6 +20,7 @@ type Host struct {
 	Name           string
 	ZDRHeader      string
 	admit          func(chat.Call) error
+	refuse         func(upstream.Reply) error
 	limitField     openaicompat.LimitField
 	thinkingField  string
 	sendsCacheKey  bool
@@ -52,7 +53,7 @@ var (
 	// why: Phala's zero data retention is a field of the request body, so it is forced on every request as the
 	// attested Phala route forces it (internal/phala), with the usage on each chunk that route asks for.
 	PhalaZDR    = Host{Name: "phala-zdr", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"provider": json.RawMessage(phala.Constraint)}, usageEachChunk: true, reasoningKeys: replaysReasoningContent, pinsPhala: true}
-	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
+	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, refuse: hostedRefusal}
 	Heabsy      = Host{Name: "heabsy", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
 	// why: Lyber is always sent a stream, even for a reply the client asked for whole, which the provider joins. It
 	// answers a request carrying seed with 400 unsupported_parameter (Nov 29, 2026), so a key's seed is left out, not
@@ -75,7 +76,7 @@ func (h Host) Endpoint(baseURL, key string, client *http.Client) upstream.Endpoi
 		}
 		auth.Set(h.ZDRHeader, ZDRValue)
 	}
-	return upstream.Endpoint{BaseURL: baseURL, Auth: auth, HTTP: client, AnswerWait: h.answerWait}
+	return upstream.Endpoint{BaseURL: baseURL, Auth: auth, HTTP: client, AnswerWait: h.answerWait, Refuse: h.refuse}
 }
 
 func (h Host) SwitchesThinking() bool { return h.thinkingField != "" }

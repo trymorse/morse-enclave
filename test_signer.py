@@ -69,7 +69,7 @@ class SignerTest(Fixture):
 
     def test_a_github_tree_off_the_allowlist_fails_and_signer_tree_allows_it(self):
         self.commit(".github/workflows/sign.yml", "name: sign\non: push\n")
-        self.last_push(activity_type="pr_merge", actor={"login": "youdaniel"})
+        self.last_push(activity_type="pr_merge", actor=ADMIN)
         tree = git(self.door.root / "pins", "rev-parse", "HEAD:.github").strip()
         self.fails(f"FAIL: morse-pins main has a .github tree {tree} that the allowlist does not name, in 1 commits from {self.door.head()} on")
         code, out = self.door.run("--signer-tree", tree)
@@ -201,10 +201,10 @@ class SignerTest(Fixture):
             before = self.door.head()
             self.door.edit_state(lambda s: s["tips"].update({"morse-pins": before}))
             self.commit(file, "changed by a person\n")
-            self.last_push(activity_type="pr_merge", actor={"login": "youdaniel"})
+            self.last_push(activity_type="pr_merge", actor=ADMIN)
             code, out = self.door.run("--ack-refused", before)
             self.assertEqual(code, 1, out)
-            self.assertIn(f"FAIL: the pr_merge by youdaniel at {PUSHED}, from {before} to {self.door.head()}, changes {file}: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
+            self.assertIn(f"FAIL: the pr_merge by an-admin at {PUSHED}, from {before} to {self.door.head()}, changes {file}: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
 
     ROUTES = '{"models": [ ],\n "aliases": []}\n'
     BASE = hashlib.sha256(b"the routes.json inside an image").hexdigest()
@@ -262,10 +262,10 @@ class SignerTest(Fixture):
             before = self.door.head()
             self.door.edit_state(lambda s: s["tips"].update({"morse-pins": before}))
             self.commit(file, "changed by a person\n")
-            self.last_push(activity_type="pr_merge", actor={"login": "youdaniel"})
+            self.last_push(activity_type="pr_merge", actor=ADMIN)
             code, out = self.door.run("--ack-refused", before)
             self.assertEqual(code, 1, out)
-            self.assertIn(f"FAIL: the pr_merge by youdaniel at {PUSHED}, from {before} to {self.door.head()}, changes {file}: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
+            self.assertIn(f"FAIL: the pr_merge by an-admin at {PUSHED}, from {before} to {self.door.head()}, changes {file}: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
 
     def test_the_signer_signs_its_pins_files_and_every_path_under_routes_and_v5(self):
         for path in ("enclave_pins.json", *signer.VENDOR_FILES, "routes/prod/routes.json", "routes/prod/base", "routes/dev/routes.json", "routes/staging/x", "routes/README",
@@ -331,7 +331,7 @@ class SignerTest(Fixture):
 
     def test_an_acknowledged_refused_push_stays_cleared_on_a_run_that_lost_its_state(self):
         self.commit("README", "x")
-        self.last_push(actor={"login": "youdaniel"})
+        self.last_push(actor=ADMIN)
         refused = self.door.head()
         self.fails(f"until --ack-refused {refused}")
         code, out = self.door.run("--ack-refused", refused)
@@ -402,21 +402,29 @@ class SignerTest(Fixture):
     def test_an_admins_merged_pull_request_may_change_the_signer_and_not_what_it_signs(self):
         tree = signer_tree("name: sign\non: schedule\n")
         self.commit(".github/workflows/sign.yml", "name: sign\non: schedule\n")
-        self.last_push(activity_type="pr_merge", actor={"login": "justinyshen"})
+        self.last_push(activity_type="pr_merge", actor=OTHER_ADMIN)
         code, out = self.door.run("--signer-tree", tree)
         self.assertEqual(code, 0, out)
         before = self.door.head()
         self.door.edit_state(lambda s: s["tips"].update({"morse-pins": before}))
         self.commit("enclave_pins.json", json.dumps(self.door.revoked("v1")))
-        self.last_push(activity_type="pr_merge", actor={"login": "youdaniel"})
+        self.last_push(activity_type="pr_merge", actor=ADMIN)
         code, out = self.door.run("--signer-tree", tree)
         self.assertEqual(code, 1, out)
-        self.assertIn(f"FAIL: the pr_merge by youdaniel at {PUSHED}, from {before} to {self.door.head()}, changes enclave_pins.json: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
+        self.assertIn(f"FAIL: the pr_merge by an-admin at {PUSHED}, from {before} to {self.door.head()}, changes enclave_pins.json: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
+
+    def test_an_admin_who_changed_their_login_is_still_an_admin_and_a_stranger_with_an_admins_login_is_not(self):
+        self.commit("README", "x")
+        self.last_push(activity_type="pr_merge", actor={"login": "a-new-login", "id": ADMIN["id"]})
+        self.passes()
+        self.commit("README", "y")
+        self.last_push(activity_type="pr_merge", actor={"login": ADMIN["login"], "id": 1})
+        self.fails(f"FAIL: morse-pins main had a pr_merge by {ADMIN['login']}")
 
     def test_an_admins_direct_push_fails(self):
         self.commit("README", "x")
-        self.last_push(actor={"login": "youdaniel"})
-        self.fails("FAIL: morse-pins main had a push by youdaniel")
+        self.last_push(actor=ADMIN)
+        self.fails("FAIL: morse-pins main had a push by an-admin")
 
     def test_a_publisher_push_that_changes_the_signer_fails(self):
         before = self.door.head()
@@ -430,10 +438,10 @@ class SignerTest(Fixture):
 
     def test_a_refused_push_fails_every_run_until_its_commit_is_acknowledged(self):
         self.commit("README", "x")
-        self.last_push(actor={"login": "youdaniel"})
+        self.last_push(actor=ADMIN)
         refused = self.door.head()
         for _ in range(3):
-            self.fails(f"FAIL: morse-pins main had a push by youdaniel at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {refused}")
+            self.fails(f"FAIL: morse-pins main had a push by an-admin at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {refused}")
         self.assertEqual(self.door.state()["tips"]["morse-pins"], refused)
         code, out = self.door.run("--ack-refused", "e" * 40)
         self.assertEqual(code, 1, out)
@@ -442,7 +450,7 @@ class SignerTest(Fixture):
         self.assertEqual(code, 0, out)
         self.passes()
         self.commit("README", "y")
-        self.door.activity_edit = lambda events: events[:-1] + [{**events[-1], "activity_type": "force_push", "actor": {"login": "justinyshen"}}]
+        self.door.activity_edit = lambda events: events[:-1] + [{**events[-1], "activity_type": "force_push", "actor": OTHER_ADMIN}]
         self.fails("FAIL: morse-pins main had a force_push by justinyshen")
         code, out = self.door.run("--ack-refused", refused)
         self.assertEqual(code, 1, out)
@@ -450,8 +458,8 @@ class SignerTest(Fixture):
 
     def test_a_force_push_fails(self):
         self.commit("README", "x")
-        self.last_push(activity_type="force_push", actor={"login": "youdaniel"})
-        self.fails("FAIL: morse-pins main had a force_push by youdaniel")
+        self.last_push(activity_type="force_push", actor=ADMIN)
+        self.fails("FAIL: morse-pins main had a force_push by an-admin")
 
     def test_a_history_that_ends_before_the_checkout_is_a_note_for_an_hour_then_fails_and_passes_when_listed(self):
         self.passes()
@@ -476,12 +484,12 @@ class SignerTest(Fixture):
     def test_an_unlisted_checkout_is_judged_by_its_pushes_once_listed(self):
         self.passes()
         self.commit("README", "x")
-        self.last_push(actor={"login": "youdaniel"})
+        self.last_push(actor=ADMIN)
         edit = self.door.activity_edit
         self.door.activity_edit = lambda events: events[:-1]
         self.passes("NOTE: the activity API lists no push that ends at the checkout's morse-pins main")
         self.door.activity_edit = edit
-        self.fails(f"FAIL: morse-pins main had a push by youdaniel at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {self.door.head()}")
+        self.fails(f"FAIL: morse-pins main had a push by an-admin at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {self.door.head()}")
         self.assertEqual(self.door.state()["tips"]["morse-pins"], self.door.head())
         self.assertIsNone(self.door.state()["unlisted_since"])
 
@@ -531,7 +539,7 @@ class SignerTest(Fixture):
         def edit(events):
             n = next((i for i, e in enumerate(events) if e["after"] == made.get("a")), len(events) - 1)
             events = [{**e, "timestamp": long_ago} if old and i <= n else e for i, e in enumerate(events)]
-            admin = [push(made["a"], made["b"], actor="youdaniel"), push(made["b"], made["a"], actor="youdaniel", kind="force_push")] if "b" in made else []
+            admin = [push(made["a"], made["b"], actor="an-admin"), push(made["b"], made["a"], actor="an-admin", kind="force_push")] if "b" in made else []
             return events[:n + 1] + admin + events[n + 1:]
         self.door.activity_edit = edit
         self.passes()
@@ -540,8 +548,8 @@ class SignerTest(Fixture):
         made["a"] = self.door.head()
         made["b"] = self.commit("README", "a direct push")
         self.door.git("reset", "-q", "--hard", made["a"])
-        refusals = (f"FAIL: morse-pins main had a push by youdaniel at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {made['b']}",
-                    f"FAIL: morse-pins main had a force_push by youdaniel at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {made['a']}")
+        refusals = (f"FAIL: morse-pins main had a push by an-admin at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {made['b']}",
+                    f"FAIL: morse-pins main had a force_push by an-admin at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {made['a']}")
         if run_between:
             self.fails(*refusals)
         self.commit("README", "the publisher's next push")
@@ -567,16 +575,16 @@ class SignerTest(Fixture):
         self.passes()
         a = self.door.head()
         b = self.commit("README", "a direct push")
-        self.last_push(actor={"login": "youdaniel"})
+        self.last_push(actor=ADMIN)
         self.fails(f"until --ack-refused {b}")
         self.door.git("reset", "-q", "--hard", a)
         made = {}
 
         def edit(events):
             n = next(i for i, e in enumerate(events) if e["after"] == a)
-            return events[:n + 1] + [push(a, b, actor="youdaniel"), push(b, a, actor="youdaniel", kind="force_push")] + events[n + 1:]
+            return events[:n + 1] + [push(a, b, actor="an-admin"), push(b, a, actor="an-admin", kind="force_push")] + events[n + 1:]
         self.door.activity_edit = edit
-        self.fails(f"FAIL: morse-pins main had a force_push by youdaniel at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {a}")
+        self.fails(f"FAIL: morse-pins main had a force_push by an-admin at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it, and this fails every run until --ack-refused {a}")
         for text in ("c", "d"):
             made[text] = self.commit("README", text)
             code, out = self.door.run()
@@ -589,7 +597,7 @@ class SignerTest(Fixture):
         self.assertNotIn("--ack-refused", self.check7(out))
 
     def test_a_new_watcher_whose_first_activity_read_fails_checks_the_window_on_its_next_run(self):
-        self.last_push(actor={"login": "youdaniel"})
+        self.last_push(actor=ADMIN)
         fetch = self.door.fetch_github
         self.door.fetch_github = lambda url: fetch(url) if url.startswith(check_door.signer_watch.RUNS_URL) else (_ for _ in ()).throw(urllib.error.HTTPError(url, 403, "rate limited", {}, None))
         code, out = self.door.run()
@@ -598,7 +606,7 @@ class SignerTest(Fixture):
         self.assertEqual(self.door.state()["tips"]["morse-pins"], self.door.head())
         self.assertIsNone(self.door.state()["last_push"])
         self.door.fetch_github = fetch
-        self.fails(f"FAIL: morse-pins main had a push by youdaniel at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it")
+        self.fails(f"FAIL: morse-pins main had a push by an-admin at {PUSHED}, and only a push by morse-pins-publisher[bot] or a pull request an admin merged may move it")
 
     def test_a_first_run_with_no_runs_in_the_window_leaves_the_next_run_a_first_run(self):
         self.door.runs = [run_of(1, self.door.head(), created=NOW - timedelta(days=20))]

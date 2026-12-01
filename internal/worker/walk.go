@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"morse/backend/internal/billing/measure"
+	"morse/backend/internal/health"
 	"morse/backend/internal/upstream"
 )
 
@@ -28,6 +29,13 @@ type leg struct {
 	ended               time.Time
 	retried, selfHedged bool
 }
+
+const (
+	aloneRetryWait   = time.Second
+	aloneRetryWithin = 10 * time.Second
+)
+
+var retriesAlone = map[health.Outcome]bool{health.UpstreamError: true, health.Unreachable: true}
 
 type legEnd struct {
 	*leg
@@ -56,7 +64,8 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	var won, stood, panicked *legEnd
 	var failed []legEnd
 	next, retries, hedges := 0, 0, 0
-	races := func(i int) bool { return i < len(granted) && granted[i].hedge(o.call).After > 0 }
+	retriedAlone := false
+	races := func(i int) bool { return i < len(granted) && granted[i].hedge(o.call).Races() }
 	var legs []*leg
 	start := func(role LegRole) {
 		i := next
@@ -115,6 +124,14 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			case end.rw.phase() == lost:
 			case end.failedOver():
 				failed = append(failed, end)
+				if g.RetryAlone && len(granted) == 1 && !retriedAlone && retriesAlone[end.m.Health.Outcome] && time.Since(end.opened) < aloneRetryWithin {
+					retriedAlone = true
+					select {
+					case <-time.After(aloneRetryWait):
+						next = 0
+					case <-ctx.Done():
+					}
+				}
 			case stood == nil || end.at < stood.at:
 				stood = &end
 			}

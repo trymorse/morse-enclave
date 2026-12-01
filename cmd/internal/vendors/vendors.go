@@ -257,18 +257,28 @@ func chatBy(newProvider newChatProvider) builder[routes.Chat] {
 		if err != nil {
 			return nil, err
 		}
-		served.Upstream = worker.Plain{Provider: newProvider(rt, c, key, d), BusyWaits: chat.BusyWaits, Hedge: hedgeFor(rt)}
+		served.Upstream = worker.Plain{Provider: newProvider(rt, c, key, d), BusyWaits: chat.BusyWaits, Hedge: hedgeFor(rt, c)}
 		served.Reasoning, served.ReasoningUncapped = rt.Upstream.(routes.Vendor).Provider.Reasoning(c.ReasoningEfforts), rt.ReasoningUncapped()
 		served.SilentWhileReasoning, served.IgnoresOutputLimit = rt.SilentWhileReasoning() && !c.ReasoningView.Summarizes(), rt.IgnoresOutputLimit()
 		return served, nil
 	}
 }
 
-func hedgeFor(rt routes.Route) chat.Hedge {
+func hedgeFor(rt routes.Route, c routes.Chat) chat.Hedge {
 	if rt.Hedgeable() {
 		return chat.DefaultHedge
 	}
-	return chat.Hedge{}
+	if _, vendor := rt.Upstream.(routes.Vendor); !vendor {
+		return chat.Hedge{}
+	}
+	h := chat.DefaultHedge
+	h.NoRace = true
+	if rt.SilentWhileReasoning() && !c.ReasoningView.Summarizes() {
+		if h.StallFloor = rt.AnswerWait(); h.StallFloor == 0 {
+			return chat.Hedge{}
+		}
+	}
+	return h
 }
 
 func openAIProvider(rt routes.Route, _ routes.Chat, key string, d Deps) chat.Provider {
@@ -304,7 +314,7 @@ func attestedChat(rt routes.Route, attested routes.Attested, key string, d Deps)
 	}
 	if !rt.Tier.Sealed() {
 		plain := gate.Plain(up)
-		upstream := worker.Plain{Provider: plain, Attester: plain, Hedge: hedgeFor(rt)}
+		upstream := worker.Plain{Provider: plain, Attester: plain, Hedge: hedgeFor(rt, rt.Serves.(routes.Chat))}
 		if attested.Attester.RetriesBusy() {
 			upstream.BusyWaits = chat.BusyWaits
 		}

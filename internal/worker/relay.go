@@ -21,7 +21,8 @@ type relayWriter struct {
 	// afterCut, on a reply sealed whole, takes a caller that left, by its context or a write that failed, as
 	// no reason to stop the relay: each write after is dropped and answered as written, so the relay reads on
 	// to the router's usage. err keeps why the caller left, which ends the request as its cut.
-	afterCut *afterCut
+	afterCut   *afterCut
+	firstWrite func()
 }
 
 func (rw *relayWriter) begin(head chat.Relayed) io.Writer {
@@ -58,6 +59,10 @@ func (rw *relayWriter) Write(p []byte) (int, error) {
 	}
 	if len(p) == 0 {
 		return 0, nil
+	}
+	if rw.firstWrite != nil {
+		rw.firstWrite()
+		rw.firstWrite = nil
 	}
 	if len(rw.lead) > 0 {
 		if _, rw.err = rw.w.Write(rw.lead); rw.err != nil {

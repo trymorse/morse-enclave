@@ -427,8 +427,13 @@ def fake_verify(statement, bundle_json, shards, authorities, policy, rekor_modul
     return signer.Signed(b["commit"], b["run"])
 
 
+ACTOR_IDS = {"an-admin": 39450656, "justinyshen": 36602652, "morse-pins-publisher[bot]": 352727102, "github-actions[bot]": 41898282}
+ADMIN = {"login": "an-admin", "id": ACTOR_IDS["an-admin"]}
+OTHER_ADMIN = {"login": "justinyshen", "id": ACTOR_IDS["justinyshen"]}
+
+
 def push(before, after, actor="morse-pins-publisher[bot]", kind="push"):
-    return {"id": int(hashlib.sha256(f"{before} {after} {kind}".encode()).hexdigest()[:12], 16), "activity_type": kind, "before": before, "after": after, "actor": {"login": actor}, "timestamp": PUSHED}
+    return {"id": int(hashlib.sha256(f"{before} {after} {kind}".encode()).hexdigest()[:12], 16), "activity_type": kind, "before": before, "after": after, "actor": {"login": actor, "id": ACTOR_IDS.get(actor)}, "timestamp": PUSHED}
 
 
 def run_of(number, sha, event="push", conclusion="success", branch="main", created=None, status="completed"):

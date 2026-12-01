@@ -108,7 +108,11 @@ func (u Verbatim) attester() chat.Attester { return u.Route }
 
 func (Verbatim) busyWaits() []time.Duration { return nil }
 
-func (Verbatim) hedge() chat.Hedge { return chat.Hedge{} }
+func (Verbatim) hedge() chat.Hedge {
+	h := chat.DefaultHedge
+	h.NoRace = true
+	return h
+}
 
 type Images struct {
 	media.ImageGenerator
