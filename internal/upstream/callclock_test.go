@@ -15,16 +15,21 @@ import (
 
 func TestACallClockTimesTheFirstCallsConnectionAndTheVendorsAnswerAndSeesTheNextReuseIt(t *testing.T) {
 	const held = 50 * time.Millisecond
+	sent := make(chan struct{}, 1)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-sent
 		time.Sleep(held)
 		io.WriteString(w, "{}")
 	}))
 	t.Cleanup(srv.Close)
 	vendor := upstream.Endpoint{BaseURL: srv.URL, HTTP: srv.Client()}
+	// why: the vendor's hold starts once the client reports the request sent; httptrace calls the clock's hook,
+	// added inside Open, before this one.
+	afterTheSend := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { sent <- struct{}{} }})
 	call := func() upstream.CallTimes {
 		t.Helper()
 		var clock upstream.CallClock
-		ctx := upstream.WithCallClock(context.Background(), &clock)
+		ctx := upstream.WithCallClock(afterTheSend, &clock)
 		for range 2 {
 			resp, err := vendor.Open(ctx, upstream.Request{Method: http.MethodPost, Body: []byte("{}")})
 			if err != nil {

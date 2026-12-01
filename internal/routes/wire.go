@@ -22,6 +22,8 @@ type common struct {
 	Lab           string       `json:"lab"`
 	OpenWeights   bool         `json:"open_weights"`
 	Uncensored    bool         `json:"uncensored"`
+	BaseModel     string       `json:"base_model"`
+	Method        string       `json:"method"`
 	Adult         bool         `json:"adult"`
 	Retention     string       `json:"retention"`
 	Kind          catalog.Kind `json:"kind"`

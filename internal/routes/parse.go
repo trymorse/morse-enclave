@@ -233,6 +233,9 @@ func (c common) route(serves Serves) (Route, error) {
 	if err := c.checkAdult(requires); err != nil {
 		return Route{}, err
 	}
+	if err := c.checkBaseModel(); err != nil {
+		return Route{}, err
+	}
 	if c.Flag != "" && !flagName.MatchString(c.Flag) {
 		return Route{}, fmt.Errorf("flag %q is no runtime flag name, which is lowercase words joined by _; leave it out to serve the model to everyone", c.Flag)
 	}
@@ -249,6 +252,8 @@ func (c common) route(serves Serves) (Route, error) {
 		Lab:           c.Lab,
 		OpenWeights:   c.OpenWeights,
 		Uncensored:    c.Uncensored,
+		BaseModel:     catalog.ModelID(c.BaseModel),
+		Method:        c.Method,
 		Adult:         c.Adult,
 		Retention:     retention,
 		ProviderName:  c.ProviderName,
@@ -264,6 +269,22 @@ func (c common) route(serves Serves) (Route, error) {
 		return Route{}, err
 	}
 	return rt, c.checkProviderName(up)
+}
+
+var Methods = []string{"abliterated", "fine-tuned"}
+
+func (c common) checkBaseModel() error {
+	switch {
+	case c.BaseModel != "" && !c.Uncensored:
+		return fmt.Errorf("names base_model %q and must be uncensored; a base_model is the model an uncensored build is made from", c.BaseModel)
+	case c.Method == "":
+		return nil
+	case c.BaseModel == "":
+		return fmt.Errorf("names method %q and must name the base_model it was applied to", c.Method)
+	case !slices.Contains(Methods, c.Method):
+		return fmt.Errorf("has method %q, which must be one of %s; leave it out when the supplier doesn't publish it", c.Method, strings.Join(Methods, ", "))
+	}
+	return nil
 }
 
 // why: an adult fine-tune is made for explicit output, so it is sold only where the uncensored line already is (a paid

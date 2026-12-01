@@ -89,7 +89,9 @@ type Route struct {
 	Lab           string
 	OpenWeights   bool
 	Uncensored    bool
-	Adult         bool `json:",omitempty"`
+	BaseModel     catalog.ModelID `json:",omitempty"`
+	Method        string          `json:",omitempty"`
+	Adult         bool            `json:",omitempty"`
 	Retention     catalog.Retention
 	ProviderName  string
 	Serves        Serves

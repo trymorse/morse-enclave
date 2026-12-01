@@ -68,6 +68,8 @@ type Server struct {
 	// NoRefresh is a server that never granted refresh tokens, so a user signs in again when a token expires. The
 	// hourly watch alerts on any other server that stops granting them.
 	NoRefresh bool
+	// why: Google's MCP servers answer initialize and tools/list without a token, and ask for one only for a tool's call.
+	ListsOpenly bool
 }
 
 // Servers are the plugins Morse offers. `make plugin-add` adds one, once `make plugin-probe` says its vendor is ready,
@@ -413,6 +415,33 @@ var Servers = []Server{
 		SecretEnv: "PLUGIN_JAM_CLIENT_SECRET",
 		RPM:       600,
 	},
+	google("google-calendar", "https://calendarmcp.googleapis.com/mcp/v1"),
+}
+
+// why: Google registers no client by itself, and its MCP servers take only a web client marked for an AI agent.
+var googleClients = map[string]string{
+	"dev":  "pending-dev-client.apps.googleusercontent.com",
+	"prod": "pending-prod-client.apps.googleusercontent.com",
+}
+
+const GoogleIssuer = "https://accounts.google.com"
+
+// why: Google grants a refresh token only to a sign-in that asks for offline access, which the web app's catalog adds.
+func google(id, mcp string) Server {
+	return Server{
+		ID:          id,
+		MCP:         mcp,
+		Protocol:    June2025,
+		Token:       "https://oauth2.googleapis.com/token",
+		Issuer:      GoogleIssuer,
+		Authorize:   "https://accounts.google.com/o/oauth2/v2/auth",
+		Revoke:      "https://oauth2.googleapis.com/revoke",
+		Clients:     googleClients,
+		Auth:        SecretPost,
+		SecretEnv:   "PLUGIN_GOOGLE_CLIENT_SECRET",
+		RPM:         600,
+		ListsOpenly: true,
+	}
 }
 
 // ClientDocuments are the client ids of a server that takes a client metadata document's URL as one: the document
@@ -500,7 +529,7 @@ func pinned(raw string) error {
 func SecretEnvs(servers []Server) []string {
 	var names []string
 	for _, s := range servers {
-		if s.SecretEnv != "" {
+		if s.SecretEnv != "" && !slices.Contains(names, s.SecretEnv) {
 			names = append(names, s.SecretEnv)
 		}
 	}

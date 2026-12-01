@@ -20,7 +20,7 @@ var (
 	endpointIDPattern = regexp.MustCompile(catalog.EndpointIDPattern)
 )
 
-var ModelFields = []string{"label", "lab", "open_weights", "uncensored", "adult", "kind", "reasoning_efforts", "always_reasons", "input_modalities", "hides_reasoning", "answers_in_reasoning", "tools", "characters", "markup", "app_only", "picks", "flag", "prices", "rebate_share_bps"}
+var ModelFields = []string{"label", "lab", "open_weights", "uncensored", "base_model", "method", "adult", "kind", "reasoning_efforts", "always_reasons", "input_modalities", "hides_reasoning", "answers_in_reasoning", "tools", "characters", "markup", "app_only", "picks", "flag", "prices", "rebate_share_bps"}
 
 var EndpointModelFields = []string{"app_only", "input_modalities", "reasoning_efforts"}
 
@@ -143,6 +143,9 @@ func flatten(data []byte) ([]served, error) {
 		}
 		models = append(models, m)
 	}
+	if err := baseModelsListed(models); err != nil {
+		return nil, err
+	}
 	names, err := aliasNames(file.Aliases, models)
 	if err != nil {
 		return nil, err
@@ -158,6 +161,20 @@ func flatten(data []byte) ([]served, error) {
 		fileOrder += len(m.endpoints)
 	}
 	return rts, nil
+}
+
+func baseModelsListed(models []model) error {
+	for _, m := range models {
+		raw, ok := m.fields["base_model"]
+		if !ok {
+			continue
+		}
+		var base catalog.ModelID
+		if json.Unmarshal(raw, &base) != nil || base == m.id || !slices.ContainsFunc(models, func(o model) bool { return o.id == base }) {
+			return fmt.Errorf("model %q has base_model %s, which must be the id of another model in the routes file", m.id, raw)
+		}
+	}
+	return nil
 }
 
 func parseModel(raw json.RawMessage) (model, error) {
