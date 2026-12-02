@@ -622,6 +622,9 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	if isRefusal && vendorFaults[m.Health.Outcome] {
 		w.reports.VendorRefused(string(a.route.model), refused.Host, refused.Status, refused.PlainCode)
 	}
+	if m.Health.Outcome == health.Unreachable || m.Health.Outcome == health.Stalled {
+		w.reports.VendorUnanswered(string(a.route.model), string(a.route.endpoint), m.Health.Outcome, !errors.Is(got.callErr, upstream.ErrNotSent))
+	}
 	if isRefusal && m.Health.Outcome == health.ContextOverflow {
 		m.Health.Window = refused.Window
 	}

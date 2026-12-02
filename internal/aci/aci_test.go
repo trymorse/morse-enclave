@@ -131,6 +131,29 @@ func TestParseKeysetRefusesAKeysetWithoutNotAfter(t *testing.T) {
 	}
 }
 
+// why: issue #1177, Phala lists its X25519 key again under the v2.1 algo with the same id and bytes.
+func TestParseKeysetReadsAV21KeyBesideTheV2KeyAndFindsTheV2Key(t *testing.T) {
+	pub := strings.Repeat("ab", 32)
+	keyset := `{"not_after":1794413028,"e2ee_public_keys":[` +
+		`{"key_id":"k1","algo":"` + liveE2EEAlgo + `","public_key":"` + pub + `"},` +
+		`{"key_id":"k1","algo":"` + liveE2EEAlgo + `-v2.1","public_key":"` + pub + `"}]}`
+	canonical, err := jcs.Canonicalize([]byte(keyset))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := `{"workload_keyset_digest":"` + aci.Sum(canonical).String() + `","attestation":{"workload_keyset":` + keyset + `}}`
+	ks, err := aci.ParseKeyset([]byte(report))
+	if err != nil {
+		t.Fatalf("a keyset with a v2.1 key did not parse: %v", err)
+	}
+	if len(ks.E2EEKeys) != 2 {
+		t.Errorf("e2ee keys %+v", ks.E2EEKeys)
+	}
+	if k, ok := ks.E2EEKey(liveE2EEAlgo); !ok || k.Algo != liveE2EEAlgo || hex.EncodeToString(k.Public) != pub {
+		t.Errorf("the v2 key was not found: %+v %v", k, ok)
+	}
+}
+
 func TestHashRoundTripsThroughItsTextForm(t *testing.T) {
 	h := aci.Sum([]byte("x"))
 	parsed, err := aci.ParseHash(h.String())

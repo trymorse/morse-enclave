@@ -438,6 +438,14 @@ const (
 
 var ErrNoImages = errors.New("media: the generation finished without an image")
 
+type EmptyReply struct {
+	Host, Reason string
+	Err          error
+}
+
+func (e EmptyReply) Error() string { return e.Err.Error() }
+func (e EmptyReply) Unwrap() error { return e.Err }
+
 func PollUntil(ctx context.Context, every time.Duration, step func(context.Context) (done bool, err error)) error {
 	for {
 		select {

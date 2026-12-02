@@ -1281,6 +1281,51 @@
       ]
     },
     {
+      "id": "inclusionai/ling-3.1-flash-uncensored",
+      "base_model": "inclusionai/ling-3.1-flash",
+      "flag": "lyber_models",
+      "input_modalities": [
+        "text"
+      ],
+      "lab": "inclusionAI",
+      "label": "Ling 3.1 Flash Uncensored",
+      "open_weights": true,
+      "reasoning_efforts": [
+        "none",
+        "high"
+      ],
+      "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 350000,
+          "cached_prompt_micros_per_mtok": 35000,
+          "completion_micros_per_mtok": 1200000
+        }
+      },
+      "uncensored": true,
+      "endpoints": [
+        {
+          "id": "lyber",
+          "api_key_env": "LYBER_API_KEY",
+          "base_url": "https://api.lyber.ai",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "max_output_tokens": 262144,
+          "openrouter_id": "inclusionai/ling-3.1-flash",
+          "provider": "lyber",
+          "provider_name": "lyber",
+          "quantization": "unknown",
+          "refuses_forced_tool_choice": true,
+          "response_formats": [
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "tier": "private",
+          "upstream_model": "ling-3.1-flash-abliterated"
+        }
+      ]
+    },
+    {
       "id": "z-ai/glm-5.3-uncensored",
       "base_model": "z-ai/glm-5.3",
       "input_modalities": [
@@ -9832,6 +9877,11 @@
     {
       "name": "hy4-uncensored",
       "model": "tencent/hy4-uncensored",
+      "endpoint": "lyber"
+    },
+    {
+      "name": "ling-3.1-flash-uncensored",
+      "model": "inclusionai/ling-3.1-flash-uncensored",
       "endpoint": "lyber"
     },
     {

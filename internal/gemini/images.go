@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -105,19 +106,32 @@ func (p *Images) generate(ctx context.Context, body []byte) (media.Images, error
 		}
 		return false, d.chunk(e)
 	})
-	return d.result(p.rates, err)
+	out, err := d.result(p.rates, err)
+	if len(out.List) == 0 && err != nil {
+		err = media.EmptyReply{Host: p.vendor.Host(), Reason: d.why(err), Err: err}
+	}
+	return out, err
 }
 
 type drawing struct {
-	out     media.Images
-	usage   *usageWire
-	ended   bool
-	refused bool
+	out           media.Images
+	usage         *usageWire
+	ended         bool
+	refused       bool
+	finish, block string
+	errored       *vendorError
 }
 
 func (d *drawing) chunk(e streamChunk) error {
 	d.usage = cmp.Or(e.UsageMetadata, d.usage)
+	if len(e.Candidates) > 0 && e.Candidates[0].FinishReason != "" {
+		d.finish = e.Candidates[0].FinishReason
+	}
+	if e.PromptFeedback != nil && e.PromptFeedback.BlockReason != "" {
+		d.block = e.PromptFeedback.BlockReason
+	}
 	if e.Error != nil {
+		d.errored = e.Error
 		return e.Error.refusal()
 	}
 	for _, p := range e.parts() {
@@ -150,6 +164,26 @@ func (d *drawing) result(r rates, err error) (media.Images, error) {
 		err = media.ErrNoImages
 	}
 	return d.out, err
+}
+
+func (d *drawing) why(err error) string {
+	switch {
+	case d.errored != nil && d.errored.Status != "":
+		return "stream_error_" + upstream.PlainCode(strings.ToLower(d.errored.Status))
+	case d.errored != nil:
+		return "stream_error_" + strconv.Itoa(d.errored.Code)
+	case d.block != "":
+		return "blocked_" + upstream.PlainCode(strings.ToLower(d.block))
+	case d.finish != "":
+		return "finish_" + upstream.PlainCode(strings.ToLower(d.finish))
+	case errors.Is(err, sse.ErrTruncated):
+		return "stream_truncated"
+	case errors.Is(err, upstream.ErrMalformed):
+		return "chunk_unreadable"
+	case errors.Is(err, media.ErrNoImages):
+		return "stream_ended_no_finish"
+	}
+	return "other"
 }
 
 func (r rates) cost(u *usageWire) money.Reported {

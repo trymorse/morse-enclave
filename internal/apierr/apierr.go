@@ -220,6 +220,7 @@ type vendorReply struct {
 	codes   []string
 	message string
 	denial  string
+	topCode string
 }
 
 func readVendorReply(body []byte) (vendorReply, bool) {
@@ -228,18 +229,20 @@ func readVendorReply(body []byte) (vendorReply, bool) {
 		Message  json.RawMessage `json:"message"`
 		Reason   json.RawMessage `json:"reason"`
 		Metadata json.RawMessage `json:"metadata"`
+		Code     json.RawMessage `json:"code"`
 	}
 	if json.Unmarshal(body, &top) != nil {
 		return vendorReply{}, false
 	}
+	// why: xAI answers {"code":"...","error":"<message>"}, so the code sits beside a string error, not inside an object.
 	if message := text(top.Error); message != "" {
-		return vendorReply{message: message}, true
+		return vendorReply{message: message, topCode: text(top.Code)}, true
 	}
 	var nested struct {
 		Code, Type, Message json.RawMessage
 	}
 	json.Unmarshal(top.Error, &nested)
-	r := vendorReply{codes: []string{text(nested.Code), text(nested.Type)}, message: text(nested.Message)}
+	r := vendorReply{codes: []string{text(nested.Code), text(nested.Type)}, message: text(nested.Message), topCode: text(top.Code)}
 	if text(top.Reason) == "ACCESS_DENY" {
 		// why: another host's metadata is a string or a list; decoding it as an object failed the whole body.
 		var metadata struct {
@@ -282,6 +285,14 @@ func VendorCodeOf(vendorBody []byte) string {
 		}
 	}
 	return ""
+}
+
+func VendorCodeToLog(vendorBody []byte) string {
+	if code := VendorCodeOf(vendorBody); code != "" {
+		return code
+	}
+	reply, _ := readVendorReply(vendorBody)
+	return reply.topCode
 }
 
 func StatedWindow(status int, vendorBody []byte) int {

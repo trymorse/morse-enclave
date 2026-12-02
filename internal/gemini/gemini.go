@@ -75,7 +75,8 @@ type blob struct {
 
 // Google's error object carries the HTTP status it would have answered with, as a number.
 type vendorError struct {
-	Code int `json:"code"`
+	Code   int    `json:"code"`
+	Status string `json:"status"`
 }
 
 func (e vendorError) refusal() apierr.Error { return apierr.SanitizedUpstreamError(e.Code, nil) }

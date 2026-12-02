@@ -198,9 +198,9 @@ var capabilities = map[Provider]capability{
 	ProviderLyber: {
 		kinds:             servedAt{catalog.KindChat: privateOnly},
 		zdrAt:             privateOnly,
-		zdrWhy:            "because Lyber's privacy policy (https://lyber.ai/privacy, updated 2026-11-24) serves its Kimi, DeepSeek and HY4 models through Inference.net with full zero data retention, processing prompts and outputs transiently with no content logging or retention, and its own usage ledger keeps no prompt or output, which is zero data retention per Lyber's terms (Tektonik Labs, LLC, https://lyber.ai/terms) only for those models; no per-request header",
+		zdrWhy:            "because Lyber's privacy policy (https://lyber.ai/privacy, updated 2026-11-30) serves its Kimi, DeepSeek, HY4 and Ling 3.1 Flash models through Inference.net with full zero data retention, processing prompts and outputs transiently with no content logging or retention, and its own usage ledger keeps no prompt or output, which is zero data retention per Lyber's terms (Tektonik Labs, LLC, https://lyber.ai/terms) only for those models; no per-request header",
 		zdrLink:           "https://lyber.ai/privacy",
-		zdrLinkChecked:    "2026-11-27",
+		zdrLinkChecked:    "2026-12-02",
 		zdrHeld:           HeldPublishedTerms,
 		needsKey:          true,
 		refusesDryAccount: true,

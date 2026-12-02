@@ -16,15 +16,18 @@ type Cache[T any] struct {
 	RefreshAhead time.Duration
 
 	ahead atomic.Bool
+	begun atomic.Uint64
 
 	latest atomic.Pointer[cached[T]]
 	group  Group[refresh[T]]
 }
 
 type cached[T any] struct {
+	began     uint64
 	value     T
 	fetchedAt time.Time
 	triedAt   time.Time
+	startedAt time.Time
 	err       error
 }
 
@@ -53,6 +56,49 @@ func (c *Cache[T]) Read(ctx context.Context, now time.Time) (value T, fetched bo
 	return c.refresh(ctx, now, true)
 }
 
+func (c *Cache[T]) Newer(ctx context.Context, now time.Time) (T, error) {
+	arrival := c.begun.Load()
+	began := time.Now()
+	at := func() time.Time { return now.Add(elapsed(began)) }
+	if c.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
+		defer cancel()
+	}
+	for {
+		r, err := c.group.Do(ctx, "", c.Timeout, func(flight context.Context) (refresh[T], error) {
+			prev := c.latest.Load()
+			if prev == nil || prev.began > arrival {
+				if prev != nil {
+					return refresh[T]{cached: prev}, nil
+				}
+				start := at()
+				return c.fetch(flight, start, start), nil
+			}
+			if gap := prev.startedAt.Add(c.MinRefetch).Sub(at()); gap > 0 {
+				select {
+				case <-time.After(gap):
+				case <-flight.Done():
+					return refresh[T]{cached: prev}, flight.Err()
+				}
+			}
+			start := at()
+			return c.fetch(flight, start, start), nil
+		})
+		if err != nil {
+			if e := c.latest.Load(); e != nil {
+				return e.value, err
+			}
+			var zero T
+			return zero, err
+		}
+		if r.began > arrival {
+			return r.value, r.err
+		}
+		// why: the flight joined was a Refresh that kept the value refused; ask again for one fetched since.
+	}
+}
+
 func (c *Cache[T]) FetchedAt() time.Time {
 	if e := c.latest.Load(); e != nil {
 		return e.fetchedAt
@@ -67,8 +113,6 @@ func (c *Cache[T]) young(now time.Time) *cached[T] {
 	return nil
 }
 
-// Refresh fetches unless the last attempt is younger than MinRefetch, and fetched reports whether it did. Its
-// value is the latest one fetched, even when err reports that the last attempt failed or that ctx ended first.
 func (c *Cache[T]) Refresh(ctx context.Context, now time.Time) (value T, fetched bool, err error) {
 	return c.refresh(ctx, now, false)
 }
@@ -76,26 +120,21 @@ func (c *Cache[T]) Refresh(ctx context.Context, now time.Time) (value T, fetched
 // why: a reader that found no young value (ifStale) asks again inside the flight: the fetch it would have
 // joined can finish between its check and its turn, and its value is young by then.
 func (c *Cache[T]) refresh(ctx context.Context, now time.Time, ifStale bool) (value T, fetched bool, err error) {
+	// why: the flight starts on its own goroutine, so the gap is judged from the moment it starts, as now plus the time
+	// since this call began: the same reading Newer takes. The fetch is stamped with now itself, the caller's clock.
+	began := time.Now()
 	r, err := c.group.Do(ctx, "", c.Timeout, func(ctx context.Context) (refresh[T], error) {
 		if ifStale {
 			if e := c.young(now); e != nil {
 				return refresh[T]{cached: e}, nil
 			}
 		}
+		at := now.Add(elapsed(began))
 		prev := c.latest.Load()
-		if prev != nil && now.Sub(prev.triedAt) < c.MinRefetch {
+		if prev != nil && at.Sub(prev.startedAt) < c.MinRefetch {
 			return refresh[T]{cached: prev}, nil
 		}
-		value, err := c.Fetch(ctx)
-		next := &cached[T]{triedAt: now, err: err}
-		switch {
-		case err == nil:
-			next.value, next.fetchedAt = value, now
-		case prev != nil:
-			next.value, next.fetchedAt = prev.value, prev.fetchedAt
-		}
-		c.latest.Store(next)
-		return refresh[T]{cached: next, fetched: true}, nil
+		return c.fetch(ctx, now, at), nil
 	})
 	if err != nil {
 		if e := c.latest.Load(); e != nil {
@@ -104,6 +143,25 @@ func (c *Cache[T]) refresh(ctx context.Context, now time.Time, ifStale bool) (va
 		return value, false, err
 	}
 	return r.value, r.fetched, r.err
+}
+
+func elapsed(began time.Time) time.Duration {
+	return time.Since(began).Truncate(time.Millisecond)
+}
+
+func (c *Cache[T]) fetch(ctx context.Context, now, started time.Time) refresh[T] {
+	prev := c.latest.Load()
+	began := c.begun.Add(1)
+	value, err := c.Fetch(ctx)
+	next := &cached[T]{triedAt: now, startedAt: started, err: err, began: began}
+	switch {
+	case err == nil:
+		next.value, next.fetchedAt = value, now
+	case prev != nil:
+		next.value, next.fetchedAt = prev.value, prev.fetchedAt
+	}
+	c.latest.Store(next)
+	return refresh[T]{cached: next, fetched: true}
 }
 
 func (c *Cache[T]) refreshAhead(now time.Time) {

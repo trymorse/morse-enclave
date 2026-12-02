@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"morse/backend/internal/health"
 	"sync"
 	"time"
 
@@ -45,6 +46,7 @@ type InProcess struct {
 	keepaliveEvery    time.Duration
 	videoSubmit       time.Duration
 	proofBudget       time.Duration
+	retryAloneWait    time.Duration
 	counters          counters
 	sealing           sealedState
 	nonces            sealedNonces
@@ -67,6 +69,7 @@ type Reporter interface {
 	Failed(route string, err error)
 	LookupBusy(service string)
 	VendorRefused(model, host string, status int, code string)
+	VendorUnanswered(model, endpoint string, outcome health.Outcome, sent bool)
 	UpstreamErrorChunk(model string, code chat.ErrorCode)
 	VendorUsageMissing(model string)
 	VideoRefused(model, reason string)
@@ -74,13 +77,14 @@ type Reporter interface {
 
 type NopReporter struct{}
 
-func (NopReporter) UnknownReplyField(string, string)          {}
-func (NopReporter) Failed(string, error)                      {}
-func (NopReporter) LookupBusy(string)                         {}
-func (NopReporter) VendorRefused(string, string, int, string) {}
-func (NopReporter) UpstreamErrorChunk(string, chat.ErrorCode) {}
-func (NopReporter) VendorUsageMissing(string)                 {}
-func (NopReporter) VideoRefused(string, string)               {}
+func (NopReporter) UnknownReplyField(string, string)                      {}
+func (NopReporter) Failed(string, error)                                  {}
+func (NopReporter) LookupBusy(string)                                     {}
+func (NopReporter) VendorRefused(string, string, int, string)             {}
+func (NopReporter) VendorUnanswered(string, string, health.Outcome, bool) {}
+func (NopReporter) UpstreamErrorChunk(string, chat.ErrorCode)             {}
+func (NopReporter) VendorUsageMissing(string)                             {}
+func (NopReporter) VideoRefused(string, string)                           {}
 
 type Config struct {
 	Models            map[string]Model
@@ -94,6 +98,7 @@ type Config struct {
 	Keepalive         time.Duration
 	VideoSubmit       time.Duration
 	ProofBudget       time.Duration
+	RetryAloneWait    time.Duration
 	Unpinned          func() []attested.UnpinnedRelease
 	VendorPins        func() *VendorPinsLag
 	VendorPinsMode    string
@@ -123,7 +128,7 @@ func NewInProcess(cfg Config) (*InProcess, error) {
 		speakers:  map[string]speech.Speaker{},
 		endpoints: map[string]catalog.EndpointID{},
 		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired,
-		now: cfg.Now, keepaliveEvery: cmp.Or(cfg.Keepalive, keepalive), videoSubmit: cmp.Or(cfg.VideoSubmit, videoSubmitTimeout), proofBudget: cmp.Or(cfg.ProofBudget, proofBudget), opened: map[Handle]*entry{},
+		now: cfg.Now, keepaliveEvery: cmp.Or(cfg.Keepalive, keepalive), videoSubmit: cmp.Or(cfg.VideoSubmit, videoSubmitTimeout), proofBudget: cmp.Or(cfg.ProofBudget, proofBudget), retryAloneWait: cmp.Or(cfg.RetryAloneWait, aloneRetryWait), opened: map[Handle]*entry{},
 		tiers: map[string]catalog.Tier{}, runs: map[Handle]*taskRun{}, taskLife: taskrun.RunLife,
 	}
 	if w.now == nil {

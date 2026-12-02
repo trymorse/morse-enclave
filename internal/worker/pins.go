@@ -58,7 +58,18 @@ func (w *InProcess) pinsListed(ctx context.Context, route chatRoute, req *chat.R
 	if !ok {
 		return nil
 	}
-	listed, err := w.pinLists.get(pinListKey{route.model, route.endpoint}, s).Current(ctx, w.now())
+	cache := w.pinLists.get(pinListKey{route.model, route.endpoint}, s)
+	pins := phala.PinnedSessions(req)
+	listed, err := cache.Current(ctx, w.now())
+	if err == nil && !allListed(listed, pins) {
+		// why: a device pins to sessions the proxy's list gave it moments ago, so a pin this list lacks may be a
+		// session the cached list predates; read the gateway once more (a read begun after this check, after the retry gap every read shares), and judge every
+		// pin against that one list before refusing.
+		listed, err = cache.Newer(ctx, w.now())
+		if err == nil && !allListed(listed, pins) {
+			return errSessionNotListed
+		}
+	}
 	var refusal apierr.Error
 	switch {
 	case errors.As(err, &refusal):
@@ -66,12 +77,16 @@ func (w *InProcess) pinsListed(ctx context.Context, route chatRoute, req *chat.R
 	case err != nil:
 		return apierr.ErrUpstreamUnavailable
 	}
-	for _, id := range phala.PinnedSessions(req) {
+	return nil
+}
+
+func allListed(listed []chat.ListedSession, pins []string) bool {
+	for _, id := range pins {
 		if !slices.ContainsFunc(listed, func(l chat.ListedSession) bool { return l.ID == id }) {
-			return errSessionNotListed
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 func (o Opening) context() context.Context {

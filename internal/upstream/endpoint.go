@@ -255,12 +255,14 @@ func (e Endpoint) confirm(resp *http.Response) error {
 
 func (e Endpoint) refuse(r Reply) error {
 	window := apierr.StatedWindow(r.Status, r.Body)
-	code, host := PlainCode(apierr.VendorCodeOf(r.Body)), e.host()
+	code, host := PlainCode(apierr.VendorCodeToLog(r.Body)), e.host()
 	if e.Refuse != nil {
 		return Refused{Status: r.Status, Err: e.Refuse(r), Window: window, PlainCode: code, Host: host}
 	}
 	return Refused{Status: r.Status, Err: apierr.SanitizedUpstreamError(r.Status, r.Body), Window: window, PlainCode: code, Host: host}
 }
+
+func (e Endpoint) Host() string { return e.host() }
 
 func (e Endpoint) host() string {
 	u, err := url.Parse(e.BaseURL)

@@ -119,6 +119,9 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	if refused, isRefusal := errors.AsType[upstream.Refused](err); isRefusal && vendorFaults[m.Health.Outcome] {
 		w.reports.VendorRefused(o.req.Model, refused.Host, refused.Status, refused.PlainCode)
 	}
+	if empty, ok := errors.AsType[media.EmptyReply](err); ok {
+		w.reports.VendorRefused(o.req.Model, empty.Host, http.StatusOK, upstream.PlainCode(empty.Reason))
+	}
 	if rw.unsent(err) {
 		refuse(ctx, rw, err)
 	}

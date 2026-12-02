@@ -32,6 +32,7 @@ const (
 	routeFailed
 	lookupVendorBusy
 	vendorRefused
+	vendorUnanswered
 	upstreamErrorChunk
 	unknownReplyField
 	vendorUsageMissing
@@ -72,6 +73,7 @@ var messages = [...]struct {
 	routeFailed:               {"route failed", slog.LevelWarn},
 	lookupVendorBusy:          {"lookup vendor busy", slog.LevelWarn},
 	vendorRefused:             {"vendor refused", slog.LevelWarn},
+	vendorUnanswered:          {"vendor unanswered", slog.LevelWarn},
 	upstreamErrorChunk:        {"upstream error chunk", slog.LevelWarn},
 	unknownReplyField:         {"e2ee reply carried a field the gate does not know", slog.LevelWarn},
 	vendorUsageMissing:        {"sealed reply ended with no vendor usage, billed on its frames", slog.LevelWarn},
@@ -107,6 +109,8 @@ type fields struct {
 	Scope      string
 	Service    string
 	Host       string
+	Endpoint   string
+	Sent       *bool
 	Outcome    *health.Outcome
 	Status     int
 	Code       *chat.ErrorCode
@@ -153,6 +157,12 @@ func (l *logger) log(m message, f fields) {
 	}
 	if f.Host != "" {
 		attrs = append(attrs, slog.String("host", f.Host))
+	}
+	if f.Endpoint != "" {
+		attrs = append(attrs, slog.String("endpoint", f.Endpoint))
+	}
+	if f.Sent != nil {
+		attrs = append(attrs, slog.Bool("sent", *f.Sent))
 	}
 	if f.Outcome != nil {
 		attrs = append(attrs, slog.String("outcome", f.Outcome.String()))
@@ -247,6 +257,10 @@ func (l *logger) LookupBusy(service string) { l.log(lookupVendorBusy, fields{Ser
 
 func (l *logger) VendorRefused(model, host string, status int, code string) {
 	l.log(vendorRefused, fields{Route: model, Host: host, Status: status, VendorCode: code})
+}
+
+func (l *logger) VendorUnanswered(model, endpoint string, outcome health.Outcome, sent bool) {
+	l.log(vendorUnanswered, fields{Route: model, Endpoint: endpoint, Outcome: &outcome, Sent: &sent})
 }
 
 func (l *logger) UpstreamErrorChunk(model string, code chat.ErrorCode) {
