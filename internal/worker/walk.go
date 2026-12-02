@@ -124,7 +124,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			case end.rw.phase() == lost:
 			case end.failedOver():
 				failed = append(failed, end)
-				if g.RetryAlone && len(granted) == 1 && !retriedAlone && retriesAlone[end.m.Health.Outcome] && time.Since(end.opened) < aloneRetryWithin {
+				if g.RetryAlone && len(granted) == 1 && !retriedAlone && retriesAlone[health.RetryOutcome(end.got.callErr, end.m.Health.Outcome)] && time.Since(end.opened) < aloneRetryWithin {
 					retriedAlone = true
 					select {
 					case <-time.After(aloneRetryWait):

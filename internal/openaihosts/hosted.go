@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/health"
 	"morse/backend/internal/upstream"
 )
 
@@ -32,7 +33,20 @@ func hostedBusy(h http.Header) HostedBusy {
 	return HostedBusy{After: min(time.Duration(seconds)*time.Second, longestHostedWait)}
 }
 
+// why: a gateway whose engine is not ready answers 503, which the client sees as upstream_busy like any vendor's
+// 503, but it is an outage and not a full host, so provider_health records it as upstream_error and the busy alarm
+// counts only the 429s of full slots. The lone endpoint's quick retry still treats it as busy, as it did before.
+type hostedNotReady struct{ reply apierr.Error }
+
+func (n hostedNotReady) Error() string               { return n.reply.Error() }
+func (n hostedNotReady) Unwrap() error               { return n.reply }
+func (hostedNotReady) HealthOutcome() health.Outcome { return health.UpstreamError }
+func (hostedNotReady) RetriesAs() health.Outcome     { return health.UpstreamBusy }
+
 func hostedRefusal(r upstream.Reply) error {
+	if r.Status == http.StatusServiceUnavailable {
+		return hostedNotReady{apierr.SanitizedUpstreamError(r.Status, r.Body)}
+	}
 	if r.Status == http.StatusTooManyRequests {
 		return hostedBusy(r.Header)
 	}

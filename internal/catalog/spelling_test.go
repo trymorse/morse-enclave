@@ -4,11 +4,10 @@ import "testing"
 
 func TestMorseinferenceAPINamesSpellThePrivateTierZDRAndTakeNoOtherName(t *testing.T) {
 	for host, want := range map[string]Spelling{
-		"api.morseinference.com":     ZDRSpelling,
-		"api-dev.morseinference.com": ZDRSpelling,
-		"inference.trymorse.ai":      TierSpelling,
-		"":                           TierSpelling,
-		"morseinference.com.evil":    TierSpelling,
+		"api.morseinference.com":  ZDRSpelling,
+		"inference.trymorse.ai":   TierSpelling,
+		"":                        TierSpelling,
+		"morseinference.com.evil": TierSpelling,
 	} {
 		if got := SpellingAt(host); got != want {
 			t.Errorf("SpellingAt(%q) = %d, want %d", host, got, want)

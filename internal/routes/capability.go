@@ -168,7 +168,7 @@ var capabilities = map[Provider]capability{
 	// path takes apierr.SanitizedUpstreamError's default mapping of a 401 or 402 to upstream_unavailable. No dry
 	// account has answered a request yet.
 	ProviderMorph: {
-		kinds:             servedAt{catalog.KindChat: privateOnly},
+		kinds:             servedAt{catalog.KindChat: anonAndPrivate},
 		zdrAt:             privateOnly,
 		zdrWhy:            "because Morph documents no zero retention header or setting, so a Morph route stands on Morph's zero data retention terms for the account that owns the route's key",
 		zdrLink:           "https://www.morphllm.com/zdr",

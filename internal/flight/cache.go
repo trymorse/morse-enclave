@@ -41,7 +41,7 @@ func (c *Cache[T]) Current(ctx context.Context, now time.Time) (T, error) {
 		}
 		return e.value, nil
 	}
-	value, _, err := c.Refresh(ctx, now)
+	value, _, err := c.refresh(ctx, now, true)
 	return value, err
 }
 
@@ -50,7 +50,7 @@ func (c *Cache[T]) Read(ctx context.Context, now time.Time) (value T, fetched bo
 	if e := c.young(now); e != nil {
 		return e.value, false, e.err
 	}
-	return c.Refresh(ctx, now)
+	return c.refresh(ctx, now, true)
 }
 
 func (c *Cache[T]) FetchedAt() time.Time {
@@ -70,7 +70,18 @@ func (c *Cache[T]) young(now time.Time) *cached[T] {
 // Refresh fetches unless the last attempt is younger than MinRefetch, and fetched reports whether it did. Its
 // value is the latest one fetched, even when err reports that the last attempt failed or that ctx ended first.
 func (c *Cache[T]) Refresh(ctx context.Context, now time.Time) (value T, fetched bool, err error) {
+	return c.refresh(ctx, now, false)
+}
+
+// why: a reader that found no young value (ifStale) asks again inside the flight: the fetch it would have
+// joined can finish between its check and its turn, and its value is young by then.
+func (c *Cache[T]) refresh(ctx context.Context, now time.Time, ifStale bool) (value T, fetched bool, err error) {
 	r, err := c.group.Do(ctx, "", c.Timeout, func(ctx context.Context) (refresh[T], error) {
+		if ifStale {
+			if e := c.young(now); e != nil {
+				return refresh[T]{cached: e}, nil
+			}
+		}
 		prev := c.latest.Load()
 		if prev != nil && now.Sub(prev.triedAt) < c.MinRefetch {
 			return refresh[T]{cached: prev}, nil

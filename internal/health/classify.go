@@ -59,8 +59,24 @@ func (o Outcome) FailsOver() bool { return failsOver[o] }
 
 func (o Outcome) TripsBreaker() bool { return tripsBreaker[o] }
 
+// why: a refusal may name the outcome it is recorded under and the outcome the lone endpoint's retry treats it as, so
+// what telemetry counts can differ from how a chat is retried.
+type Hinted interface {
+	HealthOutcome() Outcome
+	RetriesAs() Outcome
+}
+
+func RetryOutcome(err error, recorded Outcome) Outcome {
+	var hinted Hinted
+	if errors.As(err, &hinted) {
+		return hinted.RetriesAs()
+	}
+	return recorded
+}
+
 func Classify(e Evidence) Outcome {
 	var refusal apierr.Error
+	var hinted Hinted
 	cut := e.Cut != NotCut
 	switch {
 	case e.Err == nil && !cut:
@@ -79,6 +95,8 @@ func Classify(e Evidence) Outcome {
 		return Deadline
 	case cut && errors.Is(e.Err, context.Canceled):
 		return cutOutcomes[e.Cut]
+	case errors.As(e.Err, &hinted):
+		return hinted.HealthOutcome()
 	case errors.As(e.Err, &refusal):
 		outcome := ofRefusal(refusal)
 		if e.Began && breaksMidstream[outcome] {

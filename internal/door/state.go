@@ -30,7 +30,7 @@ import (
 
 var hosts = map[string][]string{
 	"prod": {"inference.trymorse.ai", "api.morseinference.com"},
-	"dev":  {"inference.watermark.ac", "api-dev.morseinference.com"},
+	"dev":  {"inference.watermark.ac"},
 }
 
 func Hosts(environment string) []string { return slices.Clone(hosts[environment]) }
@@ -209,7 +209,8 @@ func (d *Door) hostOf(r *http.Request) string {
 		}
 	}
 	switch {
-	case slices.Contains(named, own[1]):
+	// why: prod's second name is the API host; dev has only its first, so the second-name case is absent there.
+	case len(own) > 1 && slices.Contains(named, own[1]):
 		return own[1]
 	case len(named) > 0:
 		return named[0]
