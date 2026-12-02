@@ -101,7 +101,6 @@
     },
     {
       "id": "amazon/ergo-1.0",
-      "app_only": true,
       "input_modalities": [
         "text"
       ],
@@ -109,12 +108,12 @@
       "label": "Amazon Ergo 1.0",
       "open_weights": true,
       "picks": [
-        "anon"
+        "private"
       ],
       "reasoning_efforts": [],
       "always_reasons": true,
       "prices": {
-        "anon": {
+        "private": {
           "prompt_micros_per_mtok": 1000000,
           "cached_prompt_micros_per_mtok": 30000,
           "completion_micros_per_mtok": 3000000
@@ -138,12 +137,13 @@
             "json_object",
             "json_schema"
           ],
+          "retention": "zdr",
           "sampling": [
             "frequency_penalty",
             "presence_penalty",
             "top_k"
           ],
-          "tier": "anon",
+          "tier": "private",
           "upstream_model": "morph-ergo"
         }
       ]
