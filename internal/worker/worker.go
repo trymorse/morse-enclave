@@ -247,6 +247,9 @@ type ChatGrant struct {
 	CacheKeys    map[catalog.EndpointID]string `json:",omitempty"`
 	KeyPrice     *money.Price                  `json:",omitempty"`
 	VeilPrice    money.VeilRate                `json:",omitempty"`
+	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post
+	// reach a vendor at most once; a worker that does not allow it refuses the post rather than run it without the cap.
+	OneAttempt bool `json:",omitempty"`
 }
 
 func (ChatGrant) kind() grantKind { return grantsChat }

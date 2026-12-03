@@ -48,6 +48,9 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	if err := egress(req); err != nil {
 		return nil, err
 	}
+	if err := attempt(req); err != nil {
+		return nil, err
+	}
 	var wrote atomic.Bool
 	chat := req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/chat/completions")
 	if limit := dispatchLimit.Load(); chat && limit != nil {

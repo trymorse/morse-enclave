@@ -552,7 +552,7 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		return unrunnable(reply)
 	}
 	granted, ok := o.granted(cg.Endpoints)
-	if !ok || cg.PromptBound <= 0 {
+	if !ok || cg.PromptBound <= 0 || cg.OneAttempt && !w.oneAttempt {
 		return unrunnable(reply)
 	}
 	ctx := o.cuts.run
@@ -572,6 +572,11 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		}
 		o.veilTook = time.Since(scanned)
 		ctx = upstream.WithEgress(ctx, o.veil.veil.Egress)
+	}
+	if cg.OneAttempt {
+		// why: scoped to the walk alone, so the Privacy Veil's filter calls above and the proof, count and sample
+		// follow-ups below, which reach a vendor without resending the chat, stay outside it.
+		ctx = upstream.WithOneAttempt(ctx)
 	}
 	end := o.walk(ctx, w, granted, cg, rw)
 	a, got, e, m := end.a, end.got, end.e, end.m

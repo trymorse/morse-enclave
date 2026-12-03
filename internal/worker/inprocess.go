@@ -24,6 +24,7 @@ import (
 
 type InProcess struct {
 	phalaPinsRequired bool
+	oneAttempt        bool
 	chats             map[string]chatName
 	retired           map[string]string
 	images            map[string]media.ImageGenerator
@@ -107,6 +108,7 @@ type Config struct {
 	PromptCheck       *PromptCheck
 	Clips             *SealedClips
 	PhalaPinsRequired bool
+	OneAttempt        bool
 }
 
 // why: core and mobile still send sealed Phala chats unpinned (MORS-736), so prod admits them until those clients
@@ -115,6 +117,13 @@ func PhalaPinsRequiredIn(environment string) bool { return environment != "prod"
 
 // why: lets the commands' build checks read the rule each built worker holds, without sending it a chat.
 func (w *InProcess) PhalaPinsRequired() bool { return w.phalaPinsRequired }
+
+// why: a prod worker never runs a chat under the one-attempt validation control, so a grant that asks for it there is
+// refused, and the relay learns from Served that the control is missing before it sends one; the standalone worker and
+// the proxy's in-process one both set OneAttempt from their environment here.
+func OneAttemptIn(environment string) bool { return environment != "prod" }
+
+func (w *InProcess) OneAttempt() bool { return w.oneAttempt }
 
 func NewInProcess(cfg Config) (*InProcess, error) {
 	for name, m := range cfg.Models {
@@ -127,7 +136,7 @@ func NewInProcess(cfg Config) (*InProcess, error) {
 		searches: map[string]web.Searcher{}, fetches: map[string]web.Fetcher{}, researchers: map[string]research.Researcher{}, transcribers: map[string]transcriber{},
 		speakers:  map[string]speech.Speaker{},
 		endpoints: map[string]catalog.EndpointID{},
-		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired,
+		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt,
 		now: cfg.Now, keepaliveEvery: cmp.Or(cfg.Keepalive, keepalive), videoSubmit: cmp.Or(cfg.VideoSubmit, videoSubmitTimeout), proofBudget: cmp.Or(cfg.ProofBudget, proofBudget), retryAloneWait: cmp.Or(cfg.RetryAloneWait, aloneRetryWait), opened: map[Handle]*entry{},
 		tiers: map[string]catalog.Tier{}, runs: map[Handle]*taskRun{}, taskLife: taskrun.RunLife,
 	}

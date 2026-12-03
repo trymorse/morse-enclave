@@ -216,6 +216,7 @@ func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (
 		PromptCheck:       promptCheck,
 		Clips:             clips,
 		PhalaPinsRequired: worker.PhalaPinsRequiredIn(environment),
+		OneAttempt:        worker.OneAttemptIn(environment),
 	})
 	if err != nil {
 		return built{}, err

@@ -208,6 +208,7 @@ type Served struct {
 	Digest      string `json:"digest"`
 	Wire        int    `json:"wire"`
 	SealedClips bool   `json:"sealed_clips,omitempty"`
+	OneAttempt  bool   `json:"one_attempt,omitempty"`
 }
 
 type evidenceRequest struct {
