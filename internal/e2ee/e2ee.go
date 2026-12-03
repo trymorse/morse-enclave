@@ -10,21 +10,24 @@ import (
 	"strings"
 
 	"morse/backend/internal/chat"
+	"morse/backend/internal/seal"
 )
 
 const (
-	HeaderVersion   = "X-E2EE-Version"
-	HeaderClientKey = "X-Client-Pub-Key"
-	HeaderModelKey  = "X-Model-Pub-Key"
-	HeaderNonce     = "X-E2EE-Nonce"
-	HeaderTimestamp = "X-E2EE-Timestamp"
-	HeaderLegacy    = "X-Signing-Algo"
-	HeaderApplied   = "X-E2EE-Applied"
-	HeaderAlgo      = "X-E2EE-Algo"
-	HeaderPrompt    = "X-E2EE-Prompt"
-	PromptToClient  = "client"
-	Version         = "2"
-	Protocol        = "phala-aci-v2"
+	HeaderVersion    = "X-E2EE-Version"
+	HeaderClientKey  = "X-Client-Pub-Key"
+	HeaderModelKey   = "X-Model-Pub-Key"
+	HeaderNonce      = "X-E2EE-Nonce"
+	HeaderTimestamp  = "X-E2EE-Timestamp"
+	HeaderLegacy     = "X-Signing-Algo"
+	HeaderApplied    = "X-E2EE-Applied"
+	HeaderAlgo       = "X-E2EE-Algo"
+	HeaderPrompt     = "X-E2EE-Prompt"
+	PromptToClient   = "client"
+	Version          = "2"
+	Version21        = "2.1"
+	HeaderRequestKey = "X-E2EE-Request-Key"
+	Protocol         = "phala-aci-v2"
 )
 
 const (
@@ -34,6 +37,10 @@ const (
 )
 
 var RequestHeaders = [...]string{HeaderVersion, HeaderClientKey, HeaderModelKey, HeaderNonce, HeaderTimestamp}
+
+var RequestHeaders21 = [...]string{HeaderVersion, HeaderClientKey, HeaderModelKey, HeaderNonce, HeaderTimestamp, HeaderRequestKey}
+
+const requestKeyHexLen = 248
 
 type Suite uint8
 
@@ -93,6 +100,7 @@ type Params struct {
 	timestamp      string
 	ts             int64
 	promptToClient bool
+	requestKey     string
 }
 
 func NewParams(client *ecdh.PrivateKey, model *ecdh.PublicKey, ts int64) (Params, error) {
@@ -112,6 +120,17 @@ func NewParams(client *ecdh.PrivateKey, model *ecdh.PublicKey, ts int64) (Params
 }
 
 func (p Params) Suite() Suite { return p.suite }
+
+func (p Params) Version() string {
+	if p.requestKey != "" {
+		return Version21
+	}
+	return Version
+}
+
+func (p Params) IsV21() bool { return p.requestKey != "" }
+
+func (p Params) SealsMAC() bool { return p.IsV21() }
 
 func (p Params) PromptToClient() bool { return p.promptToClient }
 
@@ -148,9 +167,11 @@ type Error struct {
 func (e *Error) Error() string { return "e2ee: " + e.Type + ": " + e.Message }
 
 var (
-	ErrHeaderMissing    = &Error{"e2ee_header_missing", "E2EE v2 needs X-E2EE-Version, X-Client-Pub-Key, X-Model-Pub-Key, X-E2EE-Nonce, and X-E2EE-Timestamp."}
-	ErrLegacy           = &Error{"e2ee_invalid_version", "X-Signing-Algo selects the legacy protocol. This proxy serves E2EE v2 only."}
-	ErrInvalidVersion   = &Error{"e2ee_invalid_version", "X-E2EE-Version must be 2."}
+	ErrHeaderMissing    = &Error{"e2ee_header_missing", "E2EE needs X-E2EE-Version, X-Client-Pub-Key, X-Model-Pub-Key, X-E2EE-Nonce, and X-E2EE-Timestamp."}
+	ErrLegacy           = &Error{"e2ee_invalid_version", "X-Signing-Algo selects the legacy protocol. This proxy serves E2EE v2, and 2.1 where it is on."}
+	ErrInvalidVersion   = &Error{"e2ee_invalid_version", "X-E2EE-Version must be 2, or 2.1 where this proxy serves it."}
+	ErrInvalidHeader    = &Error{seal.RefusalInvalidHeader.Type, seal.RefusalInvalidHeader.Message}
+	ErrRequestKey       = &Error{seal.RefusalRequestKey.Type, seal.RefusalRequestKey.Message}
 	ErrInvalidKey       = &Error{"e2ee_invalid_public_key", "A public key is not valid hex of a supported suite's length."}
 	ErrInvalidNonce     = &Error{"e2ee_invalid_nonce", "X-E2EE-Nonce must be exactly 64 hexadecimal characters."}
 	ErrInvalidTimestamp = &Error{"e2ee_invalid_timestamp", "X-E2EE-Timestamp must be Unix seconds."}
@@ -158,9 +179,9 @@ var (
 	ErrNonceReused      = &Error{"e2ee_nonce_reused", "X-E2EE-Nonce was already used by an earlier request. Seal every request under a fresh nonce."}
 )
 
-var ErrNotApplied = errors.New("e2ee: upstream did not confirm E2EE v2 with the requested suite")
+var ErrNotApplied = errors.New("e2ee: upstream did not confirm E2EE with the requested version and suite")
 
-var Scheme = &chat.Scheme{Name: Protocol, Version: Version, Headers: []string{HeaderVersion, HeaderClientKey, HeaderModelKey, HeaderNonce, HeaderTimestamp, HeaderLegacy, HeaderAlgo, HeaderPrompt}, Parse: parse, ErrHeaderMissing: ErrHeaderMissing, Vendor: "Phala", ProviderRule: `must carry provider as {"aci_verified":true,"zdr":true} with aci_session_ids added and nothing else`}
+var Scheme = &chat.Scheme{Name: Protocol, Version: Version, Headers: []string{HeaderVersion, HeaderClientKey, HeaderModelKey, HeaderNonce, HeaderTimestamp, HeaderRequestKey, HeaderLegacy, HeaderAlgo, HeaderPrompt}, Parse: parse, ErrHeaderMissing: ErrHeaderMissing, Vendor: "Phala", ProviderRule: `must carry provider as {"aci_verified":true,"zdr":true} with aci_session_ids added and nothing else`}
 
 func parse(get func(name string) string) (chat.E2EE, bool, error) {
 	params, sealed, err := ParseHeaders(get)
@@ -178,18 +199,24 @@ func ParseHeaders(get func(name string) string) (params Params, sealed bool, err
 			present++
 		}
 	}
-	if present == 0 {
+	requestKey := get(HeaderRequestKey)
+	if present == 0 && requestKey == "" {
 		return Params{}, false, nil
 	}
 	if present < len(RequestHeaders) {
 		return Params{}, true, ErrHeaderMissing
 	}
 	version, clientKey, modelKey, nonce, timestamp := values[0], values[1], values[2], values[3], values[4]
-	if version != Version {
+	switch {
+	case version == Version && requestKey != "", version == Version21 && requestKey == "":
+		return Params{}, true, ErrRequestKey
+	case version == Version21 && !validRequestKey(requestKey):
+		return Params{}, true, ErrInvalidHeader
+	case version != Version && version != Version21:
 		return Params{}, true, ErrInvalidVersion
 	}
 	suite, ok := suiteOfKey(modelKey)
-	if !ok {
+	if !ok || version == Version21 && suite != X25519 {
 		return Params{}, true, ErrInvalidKey
 	}
 	if clientSuite, ok := suiteOfKey(clientKey); !ok || clientSuite != suite {
@@ -202,28 +229,61 @@ func ParseHeaders(get func(name string) string) (params Params, sealed bool, err
 	if err != nil {
 		return Params{}, true, ErrInvalidTimestamp
 	}
-	return Params{suite: suite, clientKey: clientKey, modelKey: modelKey, nonce: nonce, timestamp: timestamp, ts: ts, promptToClient: get(HeaderPrompt) == PromptToClient}, true, nil
+	return Params{suite: suite, clientKey: clientKey, modelKey: modelKey, nonce: nonce, timestamp: timestamp, ts: ts, promptToClient: get(HeaderPrompt) == PromptToClient, requestKey: requestKey}, true, nil
+}
+
+func validRequestKey(value string) bool {
+	if len(value) != requestKeyHexLen {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if c := value[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func CheckRequest(values func(name string) []string) error {
+	switch seal.CheckE2EEHeaders(values) {
+	case nil:
+		return nil
+	case seal.RefusalRequestKey:
+		return ErrRequestKey
+	}
+	return ErrInvalidHeader
 }
 
 func (p Params) Forward(set func(name, value string)) {
-	set(HeaderVersion, Version)
+	set(HeaderVersion, p.Version())
 	set(HeaderClientKey, p.clientKey)
 	set(HeaderModelKey, p.modelKey)
 	set(HeaderNonce, p.nonce)
 	set(HeaderTimestamp, p.timestamp)
+	if p.requestKey != "" {
+		set(HeaderRequestKey, p.requestKey)
+	}
 }
 
 func (p Params) Confirm(get func(name string) string) error {
-	if get(HeaderApplied) != "true" || get(HeaderVersion) != Version || get(HeaderAlgo) != p.suite.Algo() {
+	if get(HeaderApplied) != "true" || get(HeaderVersion) != p.Version() || get(HeaderAlgo) != p.Algo() {
 		return ErrNotApplied
 	}
 	return nil
 }
 
+// why: Phala lists its 2.1 key under the suite name with a -v2.1 suffix (issue #1177), so a 2.1 reply names that.
+func (p Params) Algo() string {
+	if p.IsV21() {
+		return p.suite.Algo() + "-" + "v" + Version21
+	}
+	return p.suite.Algo()
+}
+
 func (p Params) WriteApplied(set func(name, value string)) {
 	set(HeaderApplied, "true")
-	set(HeaderVersion, Version)
-	set(HeaderAlgo, p.suite.Algo())
+	set(HeaderVersion, p.Version())
+	set(HeaderAlgo, p.Algo())
 }
 
 func (p Params) IsCiphertext(rawJSON []byte) bool { return p.suite.IsCiphertext(rawJSON) }

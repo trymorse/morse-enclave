@@ -69,8 +69,12 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 }
 
 func ErrorBody(resp *http.Response) []byte {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, apierr.MaxErrorBody))
+	body, _ := errorBody(resp)
 	return body
+}
+
+func errorBody(resp *http.Response) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(resp.Body, apierr.MaxErrorBody))
 }
 
 func transportFailure(ctx context.Context, err error, sent bool) error {

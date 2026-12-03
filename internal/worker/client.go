@@ -105,7 +105,7 @@ func (c *Client) Open(ctx context.Context, o Opening) (Admission, error) {
 	req.Header.Set(headerMethod, o.Method)
 	req.Header.Set(headerPath, o.Path)
 	req.Header.Set(headerQuery, o.Query)
-	setOpening(req.Header, o.Cast, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil)
+	setOpening(req.Header, o.Cast, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21)
 	data, _, err := c.callOpen(ctx, req)
 	if err != nil {
 		return nil, err
@@ -133,7 +133,8 @@ func (c *Client) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmissi
 		return SealedAdmission{}, err
 	}
 	req.Header.Set("Content-Type", seal.ContentType)
-	setOpening(req.Header, o.Cast, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil)
+	req.Header.Set(headerWire, strconv.Itoa(WireVersion))
+	setOpening(req.Header, o.Cast, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21)
 	data, header, err := c.callOpen(ctx, req)
 	switch {
 	case err != nil:

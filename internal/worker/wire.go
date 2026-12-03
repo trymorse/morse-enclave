@@ -199,7 +199,10 @@ func (p pollRequest) context(ctx context.Context) (context.Context, context.Canc
 	return context.WithDeadline(ctx, p.Deadline)
 }
 
-const WireVersion = 6
+// why: WireVersion moves with every field a relay must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it.
+const WireVersion = 7
+
+const headerWire = "X-Worker-Wire"
 
 type Served struct {
 	Digest      string `json:"digest"`
@@ -242,21 +245,22 @@ type sessionsWire struct {
 }
 
 type openingWire struct {
-	Prompts     []chat.PromptHash `json:"prompts,omitempty"`
-	Rules       string            `json:"rules,omitempty"`
-	Launch      *chat.Launch      `json:"launch,omitempty"`
-	Own         *chat.OwnFrame    `json:"own,omitempty"`
-	Writing     *chat.Writing     `json:"writing,omitempty"`
-	KeyCaller   bool              `json:"key_caller,omitempty"`
-	KeyFloor    string            `json:"key_floor,omitempty"`
-	KeySettings bool              `json:"key_settings,omitempty"`
-	CallerHost  string            `json:"caller_host,omitempty"`
-	Veil        VeilOpening       `json:"privacy_veil,omitzero"`
-	keyFloor    catalog.Tier
+	Prompts      []chat.PromptHash `json:"prompts,omitempty"`
+	Rules        string            `json:"rules,omitempty"`
+	Launch       *chat.Launch      `json:"launch,omitempty"`
+	Own          *chat.OwnFrame    `json:"own,omitempty"`
+	Writing      *chat.Writing     `json:"writing,omitempty"`
+	KeyCaller    bool              `json:"key_caller,omitempty"`
+	KeyFloor     string            `json:"key_floor,omitempty"`
+	KeySettings  bool              `json:"key_settings,omitempty"`
+	CallerHost   string            `json:"caller_host,omitempty"`
+	Veil         VeilOpening       `json:"privacy_veil,omitzero"`
+	PhalaE2EEV21 bool              `json:"phala_e2ee_v21,omitempty"`
+	keyFloor     catalog.Tier
 }
 
-func setOpening(header http.Header, c chat.Cast, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost string, veil VeilOpening) {
-	o := openingWire{Prompts: c.Prompts(), Rules: c.Rules(), Launch: f.Launch, Own: f.Own, Writing: f.Writing, KeyCaller: keyCaller, KeySettings: keySettings, CallerHost: callerHost, Veil: veil}
+func setOpening(header http.Header, c chat.Cast, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost string, veil VeilOpening, v21 bool) {
+	o := openingWire{Prompts: c.Prompts(), Rules: c.Rules(), Launch: f.Launch, Own: f.Own, Writing: f.Writing, KeyCaller: keyCaller, KeySettings: keySettings, CallerHost: callerHost, Veil: veil, PhalaE2EEV21: v21}
 	if keyFloor.Valid() {
 		o.KeyFloor = keyFloor.String()
 	}

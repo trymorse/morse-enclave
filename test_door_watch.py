@@ -18,6 +18,7 @@ import unittest
 import unittest.mock
 import urllib.error
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -101,13 +102,14 @@ class Watcher:
         self.root = Path(root)
         (self.root / "stand_in.py").write_text(STAND_IN)
 
-    def run(self, *attempts, alerts=True, restored=True, setup=None, sent=True):
+    def run(self, *attempts, alerts=True, restored=True, setup=None, sent=True, restored_at=None):
         (self.root / "script.json").write_text(json.dumps(list(attempts)))
         for name in ("outputs", "summary", "alert.md", "ct-alert.md"):
             (self.root / name).unlink(missing_ok=True)
         argv = ["--state", str(self.root / "door-state"), "--run-url", RUN_URL, "--alert-body", str(self.root / "alert.md"), "--ct-alert-body", str(self.root / "ct-alert.md")]
         argv += ["--alerts"] if alerts else []
         argv += ["--restored", "door-watch-1-1"] if restored else []
+        argv += ["--restored-at", restored_at] if restored and restored_at else []
         if setup is not None:
             (self.root / "setup.txt").write_text(setup[1])
             argv += ["--setup-code", str(setup[0]), "--setup-log", str(self.root / "setup.txt")]
@@ -202,6 +204,26 @@ class WatchTest(unittest.TestCase):
                 self.assertIn(f"exited 2 and left {named} unenforced on three runs in a row, as its NOT ENFORCED lines say", runs[2].body)
                 self.assertEqual("EventBridge's ClockEvery5Minutes" in runs[2].body, event_bridge)
                 self.assertIn(output, runs[2].body)
+
+    # MORS-2564: a state restored from a run 40 minutes back, not the clock, kept check 6 unenforced on December 2.
+    def test_an_unenforced_check_6_names_the_run_it_restored_and_its_age_and_blames_the_clock_only_when_the_state_was_fresh(self):
+        url = "https://github.com/o/r/actions/runs/46131949501"
+        for minutes_ago, stale in ((40, True), (5, False)):
+            with self.subTest(minutes_ago=minutes_ago):
+                self.watcher = Watcher(tempfile.mkdtemp(dir=self.tmp.name))
+                at = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+                runs = [self.watcher.run(unenforced(6, output=GAP), restored_at=at) for _ in range(3)]
+                self.assertEqual(runs[2].alert, "unenforced")
+                self.assertIn(f"restored its state from run door-watch-1-1, saved {minutes_ago} minutes before it started", runs[2].body)
+                self.assertNotIn("more than 7 minutes apart", runs[2].body)
+                self.assertEqual("EventBridge's ClockEvery5Minutes" in runs[2].body, not stale)
+                self.assertEqual("whatever the clock did" in runs[2].body, stale)
+        alert = door_watch.compose("unenforced", door_watch.Run(2, GAP, "unenforced", unenforced=(6,)), "46131562478", url, "2026-12-02T16:30:00Z", datetime(2026, 12, 2, 17, 10, tzinfo=timezone.utc))
+        self.assertIn("restored its state from run 46131562478 (https://github.com/o/r/actions/runs/46131562478), saved 40 minutes before it started", alert.body)
+
+    def test_a_failed_check_6_names_the_run_it_restored_and_its_age(self):
+        alert = door_watch.compose("failed", door_watch.Run(1, "", "failed", failed=(6,)), "46131562478", RUN_URL, "2026-12-02T16:30:00Z", datetime(2026, 12, 2, 16, 33, tzinfo=timezone.utc))
+        self.assertIn("This run restored its state from run 46131562478, saved 3 minutes before it started", alert.body)
 
     def test_a_passing_run_restarts_the_streak(self):
         runs = self.runs([unread()] * 3, [unread()] * 3, passed(), [unread()] * 3, [unread()] * 3)

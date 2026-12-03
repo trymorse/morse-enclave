@@ -59,13 +59,15 @@ var (
 	// answers a request carrying seed with 400 unsupported_parameter (Nov 29, 2026), so a key's seed is left out, not
 	// refused: a seed picks one of the replies the request allows, so a reply without one still answers it.
 	Lyber = Host{Name: "lyber", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, streamsOnly: true, noSeed: true}
+	// why: Bedrock's Chat Completions takes the output limit as max_completion_tokens, the OpenAI field.
+	Bedrock = Host{Name: "bedrock", limitField: openaicompat.MaxCompletionTokens, reasoningKeys: replaysReasoningContent}
 	// why: Abliteration documents prompt_cache_key as the routing hint that keeps a conversation's requests on a warm
 	// cache (https://docs.abliteration.ai/capabilities/prompt-caching.md).
 	Abliteration = Host{Name: "abliteration", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent}
 )
 
 func Hosts() []Host {
-	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration, MorseHosted}
+	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration, Bedrock, MorseHosted}
 }
 
 func (h Host) Endpoint(baseURL, key string, client *http.Client) upstream.Endpoint {

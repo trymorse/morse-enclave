@@ -35,6 +35,8 @@ const (
 	aloneRetryWithin = 10 * time.Second
 )
 
+// why: Phala refuses a 2.1 request it has seen, so a resend would fail as a replay and hide the first failure; the
+// single-endpoint retry therefore skips a 2.1 chat.
 var retriesAlone = map[health.Outcome]bool{health.UpstreamError: true, health.Unreachable: true}
 
 type legEnd struct {
@@ -124,7 +126,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			case end.rw.phase() == lost:
 			case end.failedOver():
 				failed = append(failed, end)
-				if g.RetryAlone && len(granted) == 1 && !retriedAlone && retriesAlone[health.RetryOutcome(end.got.callErr, end.m.Health.Outcome)] && time.Since(end.opened) < aloneRetryWithin {
+				if g.RetryAlone && !isV21(o.protocol.params) && len(granted) == 1 && !retriedAlone && retriesAlone[health.RetryOutcome(end.got.callErr, end.m.Health.Outcome)] && time.Since(end.opened) < aloneRetryWithin {
 					retriedAlone = true
 					select {
 					case <-time.After(w.retryAloneWait):

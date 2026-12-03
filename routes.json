@@ -114,9 +114,9 @@
       "always_reasons": true,
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 1000000,
-          "cached_prompt_micros_per_mtok": 30000,
-          "completion_micros_per_mtok": 3000000
+          "prompt_micros_per_mtok": 1200000,
+          "cached_prompt_micros_per_mtok": 36000,
+          "completion_micros_per_mtok": 3600000
         }
       },
       "uncensored": false,
@@ -145,6 +145,73 @@
           ],
           "tier": "private",
           "upstream_model": "morph-ergo"
+        },
+        {
+          "id": "bedrock",
+          "unnamed": true,
+          "api_key_env": "BEDROCK_API_KEY",
+          "base_url": "https://bedrock-runtime.us-east-2.amazonaws.com/openai",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "max_output_tokens": 131072,
+          "openrouter_id": "amazon/ergo-1.0",
+          "owned_by": "Amazon",
+          "provider": "bedrock",
+          "provider_name": "bedrock",
+          "quantization": "unknown",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "presence_penalty",
+            "top_k"
+          ],
+          "tier": "private",
+          "upstream_model": "us.amazon.ergo-1.0"
+        }
+      ]
+    },
+    {
+      "id": "amazon/ergo-1.0-uncensored",
+      "base_model": "amazon/ergo-1.0",
+      "flag": "lyber_models",
+      "input_modalities": [
+        "text"
+      ],
+      "lab": "Amazon",
+      "label": "Amazon Ergo 1.0 Uncensored",
+      "open_weights": true,
+      "reasoning_efforts": [],
+      "always_reasons": true,
+      "prices": {
+        "anon": {
+          "prompt_micros_per_mtok": 1250000,
+          "cached_prompt_micros_per_mtok": 400000,
+          "completion_micros_per_mtok": 4200000
+        }
+      },
+      "uncensored": true,
+      "endpoints": [
+        {
+          "id": "lyber",
+          "api_key_env": "LYBER_API_KEY",
+          "base_url": "https://api.lyber.ai",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "max_output_tokens": 131072,
+          "openrouter_id": "amazon/ergo-1.0",
+          "owned_by": "Amazon",
+          "provider": "lyber",
+          "provider_name": "lyber",
+          "quantization": "unknown",
+          "response_formats": [
+            "json_schema"
+          ],
+          "tier": "anon",
+          "upstream_model": "ergo-abliterated"
         }
       ]
     },
@@ -9803,6 +9870,11 @@
       "name": "ergo-1.0",
       "model": "amazon/ergo-1.0",
       "endpoint": "morph"
+    },
+    {
+      "name": "ergo-1.0-uncensored",
+      "model": "amazon/ergo-1.0-uncensored",
+      "endpoint": "lyber"
     },
     {
       "name": "glm-5.2",

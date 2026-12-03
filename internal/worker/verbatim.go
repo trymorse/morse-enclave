@@ -93,6 +93,15 @@ func (u Verbatim) admit(o *openedChat, _ chat.Cast) error {
 		return errExamplesSealed
 	}
 	switch {
+	case isV21(o.protocol.params):
+		// why: a 2.1 body is bound by a digest the client sealed, so the relay changes no byte of it: the device
+		// puts a character's rules in as its own first system message, and gets them from the sealed-rules route.
+		switch {
+		case o.launch != nil:
+			o.character = o.launch.Character()
+		case o.own != nil:
+			o.character = o.own.Character()
+		}
 	case o.launch != nil:
 		if err := u.sealLaunch(o, o.launch.Prompt); err != nil {
 			return err
@@ -163,6 +172,11 @@ func (u Verbatim) sealLaunch(o *openedChat, prompt string) error {
 
 type clientSealer interface {
 	SealPromptForClient(sealed chat.E2EE, prompt string) (string, error)
+}
+
+func isV21(params chat.E2EE) bool {
+	p, ok := params.(e2ee.Params)
+	return ok && p.IsV21()
 }
 
 func promptToClient(params chat.E2EE) bool {
@@ -272,7 +286,7 @@ func (rw *relayWriter) reply(events int) measure.Reply {
 }
 
 var (
-	errE2EEContentNotEncrypted = apierr.Invalid(http.StatusBadRequest, "e2ee_content_not_encrypted", "Every message must carry only role and content, and content must be one E2EE v2 ciphertext string.")
+	errE2EEContentNotEncrypted = apierr.Invalid(http.StatusBadRequest, "e2ee_content_not_encrypted", "Every message must carry only role and content, and content must be one ciphertext string sealed under the version you asked for.")
 	errE2EEOutputLimitRequired = apierr.Invalid(http.StatusBadRequest, "e2ee_output_limit_required", "On e2ee models, set max_tokens or max_completion_tokens to a positive integer, because the proxy forwards the body verbatim and cannot add a limit, so the upstream's own default would govern how much it generates.")
 	errCharacterSealedBody     = apierr.Invalid(http.StatusBadRequest, "character_unsealable", "This e2ee model seals the whole request on the device, so the proxy can't put a character's prompt in front of it. Chat with the character on another e2ee model.")
 	ErrE2EENotApplied          = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "e2ee_not_applied", Message: "The upstream did not confirm end-to-end encryption, so the proxy withheld its reply."}

@@ -118,6 +118,7 @@ var (
 	ErrUnattested            = Error{Status: 503, Type: "upstream_error", Code: "upstream_unattested", Message: "The attested model endpoint could not be verified. Try again shortly."}
 	ErrUpstreamRetention     = Error{Status: 502, Type: "upstream_error", Code: "upstream_retention", Message: "The model provider did not confirm zero data retention."}
 	ErrModelNotFound         = Invalid(404, "model_not_found", "The requested model does not exist.")
+	ErrModelPaused           = Error{Status: 503, Type: "server_error", Code: "model_paused", Message: "The host that served this model stopped serving it, so Morse has paused it. Choose another model."}
 	ErrInvalidBody           = Invalid(400, "invalid_request_body", "Request body must be a JSON object with a non-empty string model.")
 	ErrUnavailable           = Error{Status: 503, Type: "server_error", Code: "service_unavailable", Message: "The service is temporarily unable to authorize requests. Try again shortly."}
 	ErrShuttingDown          = Error{Status: 503, Type: "server_error", Code: "service_unavailable", Message: "The service is restarting and cut this request before it began. Retry it."}

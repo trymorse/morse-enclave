@@ -114,8 +114,9 @@ type Opening struct {
 	Body   io.Reader
 	Cast   chat.Cast
 	Framing
-	KeyCaller bool
-	KeyFloor  catalog.Tier
+	KeyCaller    bool
+	KeyFloor     catalog.Tier
+	PhalaE2EEV21 bool
 	// PrivacyVeil is the relay's word on a chat's Veil. A sealed chat's own ask comes from its head, in veilHead and
 	// veilPartition, where the relay can't reach it.
 	PrivacyVeil VeilOpening
@@ -126,6 +127,7 @@ type Opening struct {
 	CallerHost    string
 	cek           *[32]byte
 	veilHead      json.RawMessage
+	creditsOnly   bool
 	veilPartition string
 	clipKey       string
 	ctx           context.Context
@@ -182,6 +184,7 @@ type ChatAdmission struct {
 	Character     chat.Character
 	// PrivacyVeil is set when the chat asked for the Veil, which scans it when it runs.
 	PrivacyVeil *VeilAdmission `json:",omitempty"`
+	CreditsOnly bool           `json:",omitempty"`
 	SealedNonce string         `json:",omitempty"`
 	// why: a sealed Phala chat's pinned session ids reach the gateway, never the model, so the prompt estimate and
 	// its hold leave them out; PromptSize keeps them, since it bounds what a smaller host must carry.

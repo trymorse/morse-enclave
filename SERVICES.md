@@ -5,6 +5,7 @@ The worker calls these services.
 Model and media vendors that serve the developer API, and the Morse Chat app too:
 
 - Abliteration, `api.abliteration.ai`
+- Amazon Bedrock, `bedrock-runtime.us-east-2.amazonaws.com`
 - DeepInfra, `api.deepinfra.com`
 - Heabsy, `api.heabsy.com`
 - Isoquant, `api.isoquant.ai`

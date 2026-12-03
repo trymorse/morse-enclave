@@ -1,6 +1,6 @@
 """Runs check-door.py on a schedule: retries a run that could not read its evidence, counts the runs in a row that ended the same way, and decides the alert a run sends.
 
-Usage: python3 door_watch.py --state <dir> [--alerts] [--restored <source>] --run-url <url> --alert-body alert.md [--setup-code N --setup-log setup.txt] -- <check-door.py command>
+Usage: python3 door_watch.py --state <dir> [--alerts] [--restored <source> [--restored-at <time>]] --run-url <url> --alert-body alert.md [--setup-code N --setup-log setup.txt] -- <check-door.py command>
 
 It passes --verdict to the command, so the kind of each run comes from check-door.py's JSON verdict. It reruns only a
 run whose reads of CT, Rekor, TUF or DNS raised. GitHub is retried inside check-door.py (github_read.py, after 2s and 5s), and a
@@ -32,6 +32,7 @@ from pathlib import Path
 ATTEMPTS = 3
 RETRY_WAIT = 20
 ALERT_AFTER = 3
+RUN_GAP_MINUTES = 7
 CT_ALERT_AFTER = 36
 LOST = "found no state saved by an earlier run, so the checks that the Rekor shards and the morse-pins and morse-records histories only grow restarted from this run"
 
@@ -172,8 +173,21 @@ def alert_for(kind, count, restored):
     return None
 
 
-def compose(alert, run, restored, run_url):
+def restored_note(restored, restored_at, run_url, now):
+    """(the restored run, with its page when run_url is a run's, and its age in minutes before this run); None when restored_at is no time."""
+    try:
+        age = int((now - datetime.fromisoformat(restored_at.replace("Z", "+00:00"))).total_seconds() // 60)
+    except ValueError:
+        return None
+    where = f"run {restored}" + (f" ({run_url.rsplit('/', 1)[0]}/{restored})" if "/actions/runs/" in run_url else "")
+    return where, age
+
+
+def compose(alert, run, restored, run_url, restored_at="", now=None):
     label, hours = "door-watch", 1
+    saved = restored_note(restored, restored_at, run_url, now or datetime.now(timezone.utc)) if restored and restored_at else None
+    stale = saved is not None and saved[1] > RUN_GAP_MINUTES
+    origin = f" This run restored its state from {saved[0]}, saved {saved[1]} minutes before it started." if saved else ""
     hosts = " and ".join(run.hosts)
     match alert:
         case "failed":
@@ -184,7 +198,7 @@ def compose(alert, run, restored, run_url):
             if 1 in failed:
                 what += f". A certificate for {' and '.join(run.certificate_hosts) or 'a name of the door'} whose key no verified record attests can be a rogue certificate: read check 1 first"
             if 6 in failed:
-                what += ". Check 6 failing usually means /v1/attestation listed a boot that has no verified record of a key it held 2 hours after this watcher first saw it, or one from an image no record can admit. The FAIL lines below give the cause, which can also be a bad or stale --ack-boot, a clock behind the last run, or a live document that could not be read. A boot that died before it could log its record never will, and once its entry is in UNRECORDED-BOOTS.md, --ack-boot acknowledges it"
+                what += ". Check 6 failing usually means /v1/attestation listed a boot that has no verified record of a key it held 2 hours after this watcher first saw it, or one from an image no record can admit. The FAIL lines below give the cause, which can also be a bad or stale --ack-boot, a clock behind the last run, or a live document that could not be read. A boot that died before it could log its record never will, and once its entry is in UNRECORDED-BOOTS.md, --ack-boot acknowledges it" + origin
             if not restored:
                 what += f". It also {LOST}"
         case "unread":
@@ -195,7 +209,11 @@ def compose(alert, run, restored, run_url):
             title = f"The inference door's watcher has not enforced {checks}" + (f" for {hosts}" if hosts else "")
             what = f"left {checks} unenforced on three runs in a row, as its NOT ENFORCED lines say"
             if 6 in run.unenforced:
-                what += ". Check 6 unenforced means runs are more than 7 minutes apart and a boot listed only between two of them without a record cannot show. Check that EventBridge's ClockEvery5Minutes starts the clock workflow, which dispatches this one"
+                what += f". Check 6 unenforced means the last state this watcher kept is more than {RUN_GAP_MINUTES} minutes older than this run, and a boot listed only between the two without a record cannot show{origin}"
+                if stale:
+                    what += f". The restored state's age explains it: a restore of an older run's state, such as when GitHub's lists lag, shows this way whatever the clock did. Check that the newest door-state artifact of the repository is that run's before looking at the clock"
+                else:
+                    what += ". Check that EventBridge's ClockEvery5Minutes starts the clock workflow, which dispatches this one"
         case "lost":
             title, what = "The inference door's watcher lost its kept state", LOST
     return Alert(label, title, hours, f"check-door.py exited {run.code} and {what}, in {run_url}\n\n```\n{run.output}```\n")
@@ -212,6 +230,7 @@ def main(argv=None):
     parser.add_argument("--state", required=True, help="the directory check-door.py keeps its state in, where this keeps the streak")
     parser.add_argument("--alerts", action="store_true", help="decide an alert and fail a run that failed a check or could not read its evidence; without it no run alerts or fails")
     parser.add_argument("--restored", default="", help="where the state was restored from, such as the run that saved it; empty when no earlier run's state was found")
+    parser.add_argument("--restored-at", default="", help="when the run named by --restored saved its state, as GitHub gives it, so an alert can say how old the restored state was")
     parser.add_argument("--run-url", default="", help="the run's URL, for the alert's body")
     parser.add_argument("--alert-body", required=True, help="the file to write the alert's body to")
     parser.add_argument("--ct-alert-body", required=True, help="the file to write the alert's body to when a CT source could not be read on CT_ALERT_AFTER or more runs in a row and has not been alerted")
@@ -246,7 +265,7 @@ def main(argv=None):
         append(os.environ.get("GITHUB_OUTPUT"), "ct_resolved=true\n")
     alert = alert_for(run.kind, count, args.restored)
     if alert:
-        sent = compose(alert, run, args.restored, args.run_url)
+        sent = compose(alert, run, args.restored, args.run_url, args.restored_at)
         Path(args.alert_body).write_text(sent.body)
         append(os.environ.get("GITHUB_OUTPUT"), f"alert={alert}\nlabel={sent.label}\ntitle={sent.title}\nhours={sent.hours}\n")
     return 1 if run.kind in ("failed", "unread") else 0

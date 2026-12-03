@@ -38,6 +38,7 @@ var byCode = map[string]Outcome{
 	apierr.ErrRemoteMedia.Code:           ClientError,
 	apierr.ErrRequestTooLarge.Code:       ClientError,
 	apierr.ErrModelNotFound.Code:         ClientError,
+	apierr.ErrModelPaused.Code:           ClientError,
 	apierr.ErrInvalidBody.Code:           ClientError,
 	apierr.ErrUnavailable.Code:           Shutdown,
 	apierr.ErrUnavailableHere.Code:       ClientError,

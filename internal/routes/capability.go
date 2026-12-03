@@ -178,6 +178,18 @@ var capabilities = map[Provider]capability{
 		refusesDryAccount: true,
 		openAIHost:        true,
 	},
+	// why: Bedrock has no retention header; Ergo's model card says it runs with ZDR and ZOA. AWS bills afterwards, so a
+	// dry account is no account refusal.
+	ProviderBedrock: {
+		kinds:          servedAt{catalog.KindChat: privateOnly},
+		zdrAt:          privateOnly,
+		zdrWhy:         "because the model card of Amazon Ergo 1.0, the one model bedrockModels in cmd/proxy lists, says it runs on Bedrock with zero data retention and zero operator access, so your data is never accessed or used to train models; no per-request header",
+		zdrLink:        "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html",
+		zdrLinkChecked: "2026-12-01",
+		zdrHeld:        HeldPublishedTerms,
+		needsKey:       true,
+		openAIHost:     true,
+	},
 	// why: Abliteration serves its own fine-tunes, so a route whose lab is Abliteration is on its maker's own API. It
 	// answers a dry account with 402 (https://docs.abliteration.ai/api/errors.md).
 	ProviderAbliteration: {
@@ -196,7 +208,7 @@ var capabilities = map[Provider]capability{
 	// HY4; HY4 Flash is not confirmed), so a route may name only a model lyberZDRModels in cmd/proxy lists. It answers
 	// a dry account with 402 insufficient_credit (https://lyber.ai/docs/api/errors).
 	ProviderLyber: {
-		kinds:             servedAt{catalog.KindChat: privateOnly},
+		kinds:             servedAt{catalog.KindChat: anonAndPrivate},
 		zdrAt:             privateOnly,
 		zdrWhy:            "because Lyber's privacy policy (https://lyber.ai/privacy, updated 2026-11-30) serves its Kimi, DeepSeek, HY4 and Ling 3.1 Flash models through Inference.net with full zero data retention, processing prompts and outputs transiently with no content logging or retention, and its own usage ledger keeps no prompt or output, which is zero data retention per Lyber's terms (Tektonik Labs, LLC, https://lyber.ai/terms) only for those models; no per-request header",
 		zdrLink:           "https://lyber.ai/privacy",

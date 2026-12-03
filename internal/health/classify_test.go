@@ -33,6 +33,7 @@ var sentinelOutcomes = map[string]struct {
 	"ErrUnattested":            {apierr.ErrUnattested, Unattested},
 	"ErrUpstreamRetention":     {apierr.ErrUpstreamRetention, Retention},
 	"ErrModelNotFound":         {apierr.ErrModelNotFound, ClientError},
+	"ErrModelPaused":           {apierr.ErrModelPaused, ClientError},
 	"ErrInvalidBody":           {apierr.ErrInvalidBody, ClientError},
 	"ErrPromptRefused":         {apierr.ErrPromptRefused, ContentFilter},
 	"ErrPromptCheckDown":       {apierr.ErrPromptCheckDown, ClientError},

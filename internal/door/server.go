@@ -20,6 +20,7 @@ import (
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/clip"
 	"morse/backend/internal/dialect"
+	"morse/backend/internal/e2ee"
 	"morse/backend/internal/enum"
 	"morse/backend/internal/seal"
 	"morse/backend/internal/upstream"
@@ -418,6 +419,12 @@ func (s *Server) pass(pattern string, rt route) http.HandlerFunc {
 			}
 			if body, err = s.readBody(w, r, rt.limit, f); err != nil {
 				refuseOwn(w, bodyRefusal(w, err))
+				return
+			}
+		}
+		if rt.passage == sealedPassage {
+			if err := e2ee.CheckRequest(r.Header.Values); err != nil {
+				refuseOwn(w, apierr.Invalid(http.StatusBadRequest, err.(*e2ee.Error).Type, err.(*e2ee.Error).Message))
 				return
 			}
 		}

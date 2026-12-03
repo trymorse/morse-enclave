@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+
+	"morse/backend/internal/privacyveil"
 )
 
 // VeilText is one run of a request's text that a Privacy Veil scans, and the role of the message it is in.
@@ -40,9 +42,6 @@ func (e *ErrUnveilable) Error() string {
 	return "chat: " + e.Param + " is a part the Privacy Veil cannot carry"
 }
 
-// VeilTexts lists every text Veiled rewrites, in the order it rewrites them, each with the role of its message, and
-// a tool definition's texts under system, as the caller writes them as it writes a system prompt. It refuses a part
-// of a type, or with a key, that could carry text it would miss.
 func (r *Request) VeilTexts() ([]VeilText, error) {
 	msgs, err := r.Messages()
 	if err != nil {
@@ -58,10 +57,10 @@ func (r *Request) VeilTexts() ([]VeilText, error) {
 	var texts []VeilText
 	_, err = r.rewrite(func(role, s string) string {
 		if s != "" {
-			texts = append(texts, VeilText{Role: role, Text: s})
+			texts = append(texts, VeilText{Role: role, Text: privacyveil.Readable(s)})
 		}
 		return s
-	})
+	}, func(n string) string { return n })
 	return texts, err
 }
 
@@ -144,17 +143,13 @@ func (r *Request) With(name string, raw json.RawMessage) *Request {
 	return &out
 }
 
-// Veiled is the request with each text VeilTexts lists rewritten by veil: its messages' texts, and each description,
-// title, enum, const, default and example string of its tools. Each assistant tool call is rebuilt as its id, type,
-// name and arguments, so it carries nothing else, and its arguments stay JSON: a number veil changes becomes a
-// string. Tool names, ids and schema keys are left alone.
 func (r *Request) Veiled(veil func(string) string) (*Request, error) {
-	return r.rewrite(func(_, s string) string { return veil(s) })
+	return r.rewrite(func(_, s string) string { return privacyveil.RewriteText(s, veil) }, veil)
 }
 
 // rewrite is the one walk of a request's text that both VeilTexts and Veiled make, so the Veil scans exactly what it
 // rewrites.
-func (r *Request) rewrite(veil func(role, s string) string) (*Request, error) {
+func (r *Request) rewrite(veil func(role, s string) string, bound func(string) string) (*Request, error) {
 	msgs, err := r.Messages()
 	if err != nil {
 		return nil, err
@@ -188,7 +183,7 @@ func (r *Request) rewrite(veil func(role, s string) string) (*Request, error) {
 	list.WriteByte(']')
 	out := r.withMessages(list.Bytes())
 	if tools, ok := r.fields["tools"]; ok {
-		veiledTools, err := rewriteTools(tools, func(s string) string { return veil("system", s) })
+		veiledTools, err := rewriteTools(tools, func(s string) string { return veil("system", s) }, bound)
 		if err != nil {
 			return nil, err
 		}
@@ -241,38 +236,15 @@ func veiledArguments(arguments string, veil func(string) string) string {
 	return string(out)
 }
 
-// toolTextKeys are the keys of a tool definition whose string values a model reads as text.
-var toolTextKeys = []string{"description", "title", "enum", "const", "default", "examples"}
-
-func rewriteTools(tools json.RawMessage, veil func(string) string) (json.RawMessage, error) {
+func rewriteTools(tools json.RawMessage, text, bound func(string) string) (json.RawMessage, error) {
 	var list []any
 	dec := json.NewDecoder(bytes.NewReader(tools))
 	dec.UseNumber()
 	if err := dec.Decode(&list); err != nil {
 		return nil, errMalformedMessages
 	}
-	for i := range list {
-		list[i] = rewriteToolValue(list[i], false, veil)
-	}
+	privacyveil.RewriteDefinitions(list, text, bound)
 	return json.Marshal(list)
-}
-
-func rewriteToolValue(v any, text bool, veil func(string) string) any {
-	switch x := v.(type) {
-	case string:
-		if text {
-			return veil(x)
-		}
-	case []any:
-		for i := range x {
-			x[i] = rewriteToolValue(x[i], text, veil)
-		}
-	case map[string]any:
-		for _, key := range slices.Sorted(maps.Keys(x)) {
-			x[key] = rewriteToolValue(x[key], text || slices.Contains(toolTextKeys, key), veil)
-		}
-	}
-	return v
 }
 
 var errNotJSON = errors.New("chat: not one JSON value")

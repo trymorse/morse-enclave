@@ -19,6 +19,7 @@ import (
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/clip"
+	"morse/backend/internal/e2ee"
 	"morse/backend/internal/health"
 	"morse/backend/internal/plugins"
 	"morse/backend/internal/research"
@@ -38,6 +39,7 @@ var SealedBodyCaps = map[string]int{
 
 var (
 	ErrSealedKeyUnknown  = apierr.Invalid(http.StatusMisdirectedRequest, "sealed_key_unknown", "No entry is sealed to this instance's key. Seal the request to every key in instances and send it once more.")
+	ErrRelayTooOld       = apierr.Invalid(http.StatusServiceUnavailable, "relay_out_of_date", "This call is paid in credits only and the relay in front of the worker is from before that ask. Try again once the relay is updated.")
 	ErrSealedInvalid     = apierr.Invalid(http.StatusBadRequest, "sealed_invalid", "The sealed request does not open, or its inner request is not one the proxy serves sealed.")
 	errSealedStale       = apierr.Invalid(http.StatusBadRequest, "sealed_stale", "The sealed request's ts is more than 120 seconds from the proxy's clock, which proxy_time gives, or before the proxy started.")
 	errSealedReplay      = apierr.Invalid(http.StatusBadRequest, "sealed_replay", "This sealed request was opened before.")
@@ -97,11 +99,12 @@ type SealedOpening struct {
 	Body []byte
 	Cast chat.Cast
 	Framing
-	KeyCaller   bool
-	KeyFloor    catalog.Tier
-	PrivacyVeil VeilOpening
-	KeySettings bool
-	CallerHost  string
+	KeyCaller    bool
+	KeyFloor     catalog.Tier
+	PrivacyVeil  VeilOpening
+	KeySettings  bool
+	CallerHost   string
+	PhalaE2EEV21 bool
 }
 
 type SealedAdmission struct {
@@ -177,16 +180,24 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 	if !ok {
 		return refuse(ErrSealedInvalid.Envelope(), ErrSealedInvalid.Status)
 	}
+	if req.Seen != nil {
+		repeatsA21Header := slices.ContainsFunc(e2ee.RequestHeaders21[:], func(h string) bool { return len(req.Seen.Values(h)) > 1 })
+		if target.Path == "/v1/chat/completions" && slices.Contains(req.Seen.Values(e2ee.HeaderVersion), e2ee.Version21) && repeatsA21Header {
+			refusal := protocolRefusal(e2ee.ErrInvalidHeader)
+			return refuse(refusal.Envelope(), refusal.Status)
+		}
+		return refuse(ErrSealedInvalid.Envelope(), ErrSealedInvalid.Status)
+	}
 	if limit, capped := SealedBodyCaps[pattern]; capped && len(req.Body) > limit {
 		return refuse(apierr.ErrRequestTooLarge.Envelope(), apierr.ErrRequestTooLarge.Status)
 	}
 	header := http.Header{}
 	for name, value := range req.Headers {
-		header.Set(name, value)
+		header.Add(name, value)
 	}
 	cek := req.CEK
 	admitted, err := w.Open(ctx, Opening{Method: req.Method, Path: target.Path, Query: target.RawQuery, Header: ContentHeaders(header), Body: bytes.NewReader(req.Body), Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
-		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, cek: &cek, veilHead: req.PrivacyVeil, veilPartition: req.PrivacyVeilPartition, clipKey: header.Get(clip.KeyHeader)})
+		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, cek: &cek, veilHead: req.PrivacyVeil, creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: header.Get(clip.KeyHeader)})
 	if err != nil {
 		refusal := refusalWire(contentRefusal(err))
 		return refuse(refusal.Envelope(), refusal.Status)

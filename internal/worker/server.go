@@ -125,7 +125,7 @@ func (s *Server) opening(header http.Header) (Opening, error) {
 	if err != nil {
 		return Opening{}, err
 	}
-	return Opening{Cast: s.casts.of(o.Prompts, o.Rules), Framing: Framing{Launch: o.Launch, Own: o.Own, Writing: o.Writing}, KeyCaller: o.KeyCaller, KeyFloor: o.keyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.Veil}, nil
+	return Opening{Cast: s.casts.of(o.Prompts, o.Rules), Framing: Framing{Launch: o.Launch, Own: o.Own, Writing: o.Writing}, KeyCaller: o.KeyCaller, KeyFloor: o.keyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.Veil, PhalaE2EEV21: o.PhalaE2EEV21}, nil
 }
 
 func (s *Server) open(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +157,7 @@ func (s *Server) openSealed(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, apierr.ErrRequestTooLarge)
 		return
 	}
-	opened, err := s.inner.OpenSealed(r.Context(), SealedOpening{Body: body, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil})
+	opened, err := s.inner.OpenSealed(r.Context(), SealedOpening{Body: body, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21})
 	if refused, ok := errors.AsType[SealedRefusal](err); ok {
 		w.Header().Set("Content-Type", seal.ContentType)
 		w.Write(refused.Reply)
@@ -169,6 +169,12 @@ func (s *Server) openSealed(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		apierr.WriteError(w, refusalWire(err))
+		return
+	}
+	// why: a relay serving from before the credits-only field passes the startup version check but would reserve the included use; one that does not state this wire version never gets an admission that asks for credits only.
+	if chat, ok := opened.Admission.(ChatAdmission); ok && chat.CreditsOnly && r.Header.Get(headerWire) != strconv.Itoa(WireVersion) {
+		s.inner.Cut(opened.Admission.Handle(), measure.CutByProxy)
+		apierr.WriteError(w, ErrRelayTooOld)
 		return
 	}
 	setOpenTook(w.Header(), timed.took(began))

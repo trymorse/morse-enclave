@@ -142,6 +142,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if o.KeyCaller && p.scheme != nil {
 		return nil, catalog.ErrKeyE2EE
 	}
+	if err := refuseV21(o); err != nil {
+		return nil, err
+	}
 	reply := func() dialect.Encoder { return dialect.ChatCompletions{} }
 	if !d.Native() {
 		decoded, err := w.decode(o, p, d)
@@ -245,7 +248,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		admitted: admitted{w.keep(o, oc)}, Model: name.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
 		PromptSize: oc.call.Size(), PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
 		Stream: req.Stream, Compaction: compaction, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
-		Attachments: attachments, AttachmentBytes: attachmentBytes,
+		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly,
 	}
 	if oc.veil != nil {
 		admission.PrivacyVeil = oc.veil.admission()
@@ -968,4 +971,14 @@ func (w *InProcess) decode(o Opening, p protocol, d dialect.Dialect) (dialect.De
 		return dialect.Decoded{}, contentRefusal(err)
 	}
 	return decoded, nil
+}
+
+func refuseV21(o Opening) error {
+	if !o.PhalaE2EEV21 && slices.Contains(o.Header.Values(e2ee.HeaderVersion), e2ee.Version21) {
+		return protocolRefusal(e2ee.ErrInvalidVersion)
+	}
+	if err := e2ee.CheckRequest(func(name string) []string { return o.Header.Values(name) }); err != nil {
+		return protocolRefusal(err)
+	}
+	return nil
 }

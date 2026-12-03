@@ -33,6 +33,10 @@ func unknownFieldsOf(data []byte, params chat.E2EE) (unknown []string, sealed bo
 	if raw, ok := reply["choices"]; ok && json.Unmarshal(raw, &choices) != nil {
 		return nil, false
 	}
+	macs := macOf(params)
+	if !macs(reply) {
+		return nil, false
+	}
 	if unknown, sealed = unknownOf(reply, replyFields, nil); !sealed {
 		return nil, false
 	}
@@ -61,6 +65,28 @@ func unknownFieldsOf(data []byte, params chat.E2EE) (unknown []string, sealed bo
 		}
 	}
 	return unknown, true
+}
+
+const macField = "e2ee_mac"
+
+// why: the client holds the key a 2.1 e2ee_mac is checked with, so the relay checks only that each success object carries one, in lowercase hex.
+func macOf(params chat.E2EE) func(map[string]json.RawMessage) bool {
+	if m, ok := params.(interface{ SealsMAC() bool }); !ok || !m.SealsMAC() {
+		return func(map[string]json.RawMessage) bool { return true }
+	}
+	return func(object map[string]json.RawMessage) bool {
+		var mac string
+		if json.Unmarshal(object[macField], &mac) != nil || len(mac) != 64 {
+			return false
+		}
+		for i := 0; i < len(mac); i++ {
+			if c := mac[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return false
+			}
+		}
+		delete(object, macField)
+		return true
+	}
 }
 
 func unknownOf(object map[string]json.RawMessage, known map[string]bool, unknown []string) ([]string, bool) {

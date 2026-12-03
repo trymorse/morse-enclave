@@ -87,9 +87,10 @@ func (r Request) body() (int64, func() (io.ReadCloser, error)) {
 }
 
 type Reply struct {
-	Status int
-	Header http.Header
-	Body   []byte
+	Status  int
+	Header  http.Header
+	Body    []byte
+	BodyErr error
 }
 
 type Refused struct {
@@ -151,7 +152,8 @@ func (e Endpoint) Open(ctx context.Context, r Request) (*http.Response, error) {
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, e.refuse(Reply{Status: resp.StatusCode, Header: resp.Header, Body: ErrorBody(resp)})
+		body, bodyErr := errorBody(resp)
+		return nil, e.refuse(Reply{Status: resp.StatusCode, Header: resp.Header, Body: body, BodyErr: bodyErr})
 	}
 	if err := e.confirm(resp); err != nil {
 		resp.Body.Close()
@@ -180,7 +182,7 @@ func (e Endpoint) call(ctx context.Context, r Request, limit int64) (Reply, erro
 	defer resp.Body.Close()
 	reply := Reply{Status: resp.StatusCode, Header: resp.Header}
 	if resp.StatusCode/100 != 2 {
-		reply.Body = ErrorBody(resp)
+		reply.Body, reply.BodyErr = errorBody(resp)
 		return reply, nil
 	}
 	if err := e.confirm(resp); err != nil {
