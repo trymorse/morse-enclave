@@ -31,6 +31,7 @@ type Host struct {
 	streamsOnly    bool
 	pinsPhala      bool
 	noSeed         bool
+	noParallel     bool
 }
 
 // why: each host's chat template reads an assistant message's earlier reasoning from reasoning_content, and Wafer's
@@ -58,10 +59,10 @@ var (
 	PhalaZDR    = Host{Name: "phala-zdr", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"provider": json.RawMessage(phala.Constraint)}, usageEachChunk: true, reasoningKeys: replaysReasoningContent, pinsPhala: true}
 	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, refuse: hostedRefusal}
 	Heabsy      = Host{Name: "heabsy", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
-	// why: Lyber is always sent a stream, even for a reply the client asked for whole, which the provider joins. It
-	// answers a request carrying seed with 400 unsupported_parameter (Nov 29, 2026), so a key's seed is left out, not
-	// refused: a seed picks one of the replies the request allows, so a reply without one still answers it.
-	Lyber = Host{Name: "lyber", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, streamsOnly: true, noSeed: true}
+	// why: Lyber is always sent a stream, and a whole reply is joined from it. It answers seed (Nov 29, 2026) and
+	// parallel_tool_calls, true or false (Dec 4, 2026), with 400 unsupported_parameter, so both are left out, not
+	// refused: a reply without them still answers, and the reply to a false is still cut to one call here.
+	Lyber = Host{Name: "lyber", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, streamsOnly: true, noSeed: true, noParallel: true}
 	// why: Bedrock's Chat Completions takes the output limit as max_completion_tokens, the OpenAI field.
 	Bedrock = Host{Name: "bedrock", limitField: openaicompat.MaxCompletionTokens, reasoningKeys: replaysReasoningContent}
 	// why: Abliteration documents prompt_cache_key as the routing hint that keeps a conversation's requests on a warm
@@ -107,5 +108,6 @@ func (h Host) NewChat(baseURL, key, model string, fixes catalog.Fixes, client *h
 		CacheKeyHeader:  h.cacheKeyHeader,
 		StreamsOnly:     h.streamsOnly,
 		NoSeed:          h.noSeed,
+		NoParallel:      h.noParallel,
 	}
 }

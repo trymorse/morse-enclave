@@ -82,6 +82,7 @@ type Provider struct {
 	Admit           func(chat.Call) error
 	StreamsOnly     bool
 	NoSeed          bool
+	NoParallel      bool
 	Headers         func(chat.Call) http.Header
 	ChargeFields    []string
 	Bill            func(usage json.RawMessage) (json.RawMessage, error)
@@ -616,6 +617,9 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	}
 	if p.NoSeed {
 		keep = slices.DeleteFunc(keep, func(name string) bool { return name == "seed" })
+	}
+	if p.NoParallel {
+		keep = slices.DeleteFunc(keep, func(name string) bool { return name == "parallel_tool_calls" })
 	}
 	return c.EncodeOnly(keep, set), nil
 }
