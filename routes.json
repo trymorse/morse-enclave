@@ -9747,10 +9747,10 @@
       "tools": true
     },
     {
-      "id": "liquid-ai/lfm3-1.7b-uncensored",
-      "lab": "FrostWolfAI",
-      "label": "LFM3 1.7B Uncensored",
-      "flag": "lfm3_model",
+      "id": "prism-ml/ternary-bonsai-2.5-27b-uncensored",
+      "lab": "Morse-AI",
+      "label": "Ternary Bonsai 2.5 27B Uncensored",
+      "flag": "ternary_bonsai_model",
       "input_modalities": [
         "text"
       ],
@@ -9767,9 +9767,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 80000,
-          "cached_prompt_micros_per_mtok": 80000,
-          "completion_micros_per_mtok": 200000
+          "prompt_micros_per_mtok": 150000,
+          "cached_prompt_micros_per_mtok": 150000,
+          "completion_micros_per_mtok": 500000
         }
       },
       "endpoints": [
@@ -9779,11 +9779,11 @@
           "provider_name": "morse-hosted",
           "api_key_env": "MORSE_INFERENCE_UPSTREAM_KEY",
           "base_url": "https://3roo2aor-8182.thundercompute.net",
-          "context_tokens": 131072,
-          "default_max_tokens": 8192,
+          "context_tokens": 262144,
+          "default_max_tokens": 32768,
           "default_reasoning_effort": "medium",
-          "max_output_tokens": 8192,
-          "quantization": "int4",
+          "max_output_tokens": 32768,
+          "quantization": "unknown",
           "response_formats": [
             "json_object",
             "json_schema"
@@ -9798,7 +9798,69 @@
             "repetition_penalty",
             "top_k"
           ],
-          "upstream_model": "lfm3-1.7b-abliterated",
+          "upstream_model": "ternary-bonsai-2.5-27b-uncensored",
+          "owned_by": "morse"
+        }
+      ],
+      "tools": true
+    },
+    {
+      "id": "qwen/qwen4-35b-a3b-uncensored",
+      "lab": "Morse-AI",
+      "label": "Qwen4 35B A3B Uncensored",
+      "flag": "qwen4_35b_uncensored_model",
+      "picks": [
+        "private"
+      ],
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "open_weights": true,
+      "uncensored": true,
+      "reasoning_efforts": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 200000,
+          "cached_prompt_micros_per_mtok": 200000,
+          "completion_micros_per_mtok": 700000
+        }
+      },
+      "endpoints": [
+        {
+          "id": "a100",
+          "provider": "morse-hosted",
+          "provider_name": "morse-hosted",
+          "api_key_env": "MORSE_INFERENCE_UPSTREAM_KEY",
+          "base_url": "https://g5oy6bch-8182.thundercompute.net",
+          "context_tokens": 1048576,
+          "default_max_tokens": 32768,
+          "default_reasoning_effort": "high",
+          "max_output_tokens": 32768,
+          "quantization": "int8",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "tier": "private",
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "logit_bias",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "upstream_model": "qwen4-35b-a3b-uncensored",
           "owned_by": "morse"
         }
       ],
@@ -11136,11 +11198,6 @@
     {
       "name": "nokeepai/inkling-2-mini-unbound-v3",
       "to": "thinkingmachines/inkling-2-mini-uncensored",
-      "since": "2026-11-29"
-    },
-    {
-      "name": "frostwolfai/lfm3-1.7b-abliterated",
-      "to": "liquid-ai/lfm3-1.7b-uncensored",
       "since": "2026-11-29"
     }
   ],
