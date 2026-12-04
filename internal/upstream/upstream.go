@@ -58,15 +58,27 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 			return nil, notSent(err)
 		}
 	}
+	watch := watchOf(req)
+	if watch != nil {
+		watch.begin()
+	}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{WroteHeaders: func() {
-		wrote.Store(true)
+		if !wrote.Swap(true) && watch != nil {
+			watch.wrote()
+		}
 		if chat {
 			chatHeadersWritten.Add(1)
 		}
 	}}))
 	resp, err := noRedirects(client).Do(req)
 	if err != nil {
+		if watch != nil {
+			watch.end(wrote.Load())
+		}
 		return nil, transportFailure(req.Context(), err, wrote.Load())
+	}
+	if watch != nil {
+		resp.Body = &watchedBody{ReadCloser: resp.Body, end: func() { watch.end(wrote.Load()) }}
 	}
 	return resp, nil
 }

@@ -58,7 +58,7 @@ func someSPKI() []byte {
 func TestTheDocumentRequestCarriesTheEnvironmentTheHPKEKeyAndTheEnclavesOwnTLSSPKIAndNoCallerBytes(t *testing.T) {
 	key, spki := somePublicKey(), someSPKI()
 	sess := &recordingSession{reply: response.Response{Attestation: &response.Attestation{Document: []byte("cose")}}}
-	doc, err := NSM{open: func() (session, error) { return sess, nil }}.Attest(context.Background(), "prod", key, spki, nil)
+	doc, err := NSM{open: func() (session, error) { return sess, nil }}.Attest(context.Background(), "prod", key, nil, spki, nil)
 	if err != nil || string(doc) != "cose" {
 		t.Fatalf("document %q, %v", doc, err)
 	}
@@ -88,12 +88,12 @@ func TestAModuleErrorOrAnEmptyReplyIsAnError(t *testing.T) {
 		"no field":     {reply: response.Response{}},
 		"send failed":  {err: errors.New("ioctl")},
 	} {
-		_, err := NSM{open: func() (session, error) { return sess, nil }}.Attest(context.Background(), "dev", somePublicKey(), someSPKI(), nil)
+		_, err := NSM{open: func() (session, error) { return sess, nil }}.Attest(context.Background(), "dev", somePublicKey(), nil, someSPKI(), nil)
 		if err == nil || !strings.HasPrefix(err.Error(), "nitro: ") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	_, err := NSM{open: func() (session, error) { return nil, errors.New("no device") }}.Attest(context.Background(), "dev", somePublicKey(), someSPKI(), nil)
+	_, err := NSM{open: func() (session, error) { return nil, errors.New("no device") }}.Attest(context.Background(), "dev", somePublicKey(), nil, someSPKI(), nil)
 	if err == nil {
 		t.Error("an unopenable module attested")
 	}
@@ -101,7 +101,7 @@ func TestAModuleErrorOrAnEmptyReplyIsAnError(t *testing.T) {
 
 func TestTheStandInNamesItselfAndCarriesBothKeysForADevClient(t *testing.T) {
 	key, spki := somePublicKey(), someSPKI()
-	doc, err := Dev{}.Attest(context.Background(), "dev", key, spki, nil)
+	doc, err := Dev{}.Attest(context.Background(), "dev", key, nil, spki, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

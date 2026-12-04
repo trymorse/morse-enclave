@@ -52,20 +52,27 @@ func (o *Outcome) UnmarshalText(text []byte) error { return outcomeNames.Unmarsh
 
 func Outcomes() []Outcome { return outcomeNames.Values() }
 
-type PublicKey [32]byte
+type PublicKey string
+
+const (
+	X25519KeySize = 32
+	XWingKeySize  = seal.XWingPublicKeySize
+)
+
+func (k PublicKey) Bytes() []byte { return []byte(k) }
 
 var keyEncoding = base64.RawURLEncoding.Strict()
 
 func (k PublicKey) MarshalText() ([]byte, error) {
-	return []byte(keyEncoding.EncodeToString(k[:])), nil
+	return []byte(keyEncoding.EncodeToString([]byte(k))), nil
 }
 
 func (k *PublicKey) UnmarshalText(text []byte) error {
 	raw, err := keyEncoding.DecodeString(string(text))
-	if err != nil || len(raw) != len(k) {
-		return fmt.Errorf("worker: a task key is 32 bytes in unpadded base64url, not %q", text)
+	if err != nil || (len(raw) != X25519KeySize && len(raw) != XWingKeySize) {
+		return fmt.Errorf("worker: a task key is 32 or %d bytes in unpadded base64url, not %q", XWingKeySize, text)
 	}
-	copy(k[:], raw)
+	*k = PublicKey(raw)
 	return nil
 }
 
@@ -153,7 +160,7 @@ type Sealed struct {
 var (
 	ErrInvalid         = apierr.Invalid(http.StatusBadRequest, "invalid_task", "The request does not have the shape this task route takes. A bundle is one strict JSON object with the fields and limits the task contract gives, ids are lowercase UUIDs, key ids are 16 lowercase hex digits, and limit is a whole number from 1 to 100.")
 	ErrTooLarge        = apierr.Invalid(http.StatusRequestEntityTooLarge, "task_too_large", "A task's bundle is at most 98304 bytes. Send a shorter prompt, or a smaller memory snapshot in system.")
-	ErrKeysInvalid     = apierr.Invalid(http.StatusBadRequest, "task_keys_invalid", "keys must hold 1 to 4 distinct X25519 public keys, each 32 bytes in unpadded base64url, none of them a low-order point.")
+	ErrKeysInvalid     = apierr.Invalid(http.StatusBadRequest, "task_keys_invalid", "keys must hold 1 to 4 distinct public keys, each an X25519 key of 32 bytes or an X-Wing key of 1216 bytes in unpadded base64url, no X25519 key a low-order point.")
 	ErrScheduleInvalid = apierr.Invalid(http.StatusBadRequest, "task_schedule_invalid", "The schedule is not one Morse runs: cron is 5 fields with a single minute, day of month and day of week not both set, and a preset's cron has its preset's shape; once carries once_local and no cron.")
 
 	ErrEpochUnknown  = apierr.Invalid(http.StatusMisdirectedRequest, "task_epoch_unknown", "This worker holds no task key of that epoch. A device must seal the task again.")

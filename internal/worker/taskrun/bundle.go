@@ -3,6 +3,7 @@ package taskrun
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/json"
 	"io"
@@ -198,11 +199,20 @@ func keysUsable(keys []PublicKey) bool {
 		if slices.Contains(keys[:i], k) {
 			return false
 		}
-		pub, err := ecdh.X25519().NewPublicKey(k[:])
-		if err != nil {
-			return false
-		}
-		if _, err := probeKey.ECDH(pub); err != nil {
+		switch len(k) {
+		case X25519KeySize:
+			pub, err := ecdh.X25519().NewPublicKey(k.Bytes())
+			if err != nil {
+				return false
+			}
+			if _, err := probeKey.ECDH(pub); err != nil {
+				return false
+			}
+		case XWingKeySize:
+			if _, err := hpke.MLKEM768X25519().NewPublicKey(k.Bytes()); err != nil {
+				return false
+			}
+		default:
 			return false
 		}
 	}
@@ -212,7 +222,7 @@ func keysUsable(keys []PublicKey) bool {
 func KeyIDs(keys []PublicKey) []seal.KeyID {
 	ids := make([]seal.KeyID, len(keys))
 	for i, k := range keys {
-		ids[i] = seal.KeyIDOf(k[:])
+		ids[i] = seal.KeyIDOf(k.Bytes())
 	}
 	return ids
 }

@@ -60,6 +60,7 @@ const (
 	privacyVeilReplyScans
 	clipUploadStored
 	clipUploadRefused
+	chatCutStep
 )
 
 var messages = [...]struct {
@@ -102,6 +103,7 @@ var messages = [...]struct {
 	privacyVeilReplyScans:     {"privacy veil reply scans", slog.LevelInfo},
 	clipUploadStored:          {"clip upload stored sealed", slog.LevelInfo},
 	clipUploadRefused:         {"clip upload refused", slog.LevelWarn},
+	chatCutStep:               {"chat cut step", slog.LevelInfo},
 }
 
 type fields struct {
@@ -124,6 +126,7 @@ type fields struct {
 	Drift      string
 	Pins       []slog.Attr
 	Routes     []slog.Attr
+	Cut        *worker.CutEvent
 }
 
 const unlisted = "unlisted"
@@ -197,6 +200,13 @@ func (l *logger) log(m message, f fields) {
 	if f.Drift != "" {
 		attrs = append(attrs, slog.String("drift", f.Drift))
 	}
+	if c := f.Cut; c != nil {
+		attrs = append(attrs, slog.Uint64("call", c.Call), slog.String("seal", c.Seal), slog.String("step", c.Step.String()))
+		if c.Step == worker.CutTriggered {
+			attrs = append(attrs, slog.Int("vendor_open", c.Open), slog.Int("vendor_sent", c.Sent))
+		}
+		attrs = append(attrs, slog.Int64("since_trigger_us", c.Since.Microseconds()))
+	}
 	attrs = append(attrs, f.Pins...)
 	attrs = append(attrs, f.Routes...)
 	l.out.LogAttrs(context.Background(), messages[m].level, messages[m].text, attrs...)
@@ -238,6 +248,16 @@ func (l *logger) routesData(e routesdata.Event) {
 		attrs = append(attrs, slog.String("err", e.Err.Error()))
 	}
 	l.log(m, fields{Routes: attrs})
+}
+
+// why: a live check that a stopped chat's vendor request ends reads these lines from the served dev worker. A line
+// timed to one chat would tell a prod host when a person stopped it, so only a dev worker, whose chats are tests,
+// writes them.
+func cutRecordIn(environment string, l *logger) func(worker.CutEvent) {
+	if environment != "dev" {
+		return nil
+	}
+	return func(e worker.CutEvent) { l.log(chatCutStep, fields{Route: e.Model, Reason: e.Reason, Cut: &e}) }
 }
 
 func (l *logger) configFailed(err error) {

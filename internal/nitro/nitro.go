@@ -20,7 +20,7 @@ import (
 const devicePath = "/dev/nsm"
 
 type Attester interface {
-	Attest(ctx context.Context, environment string, publicKey, tls, nonce []byte) ([]byte, error)
+	Attest(ctx context.Context, environment string, publicKey, xwingPublicKey, tls, nonce []byte) ([]byte, error)
 	Time(document []byte) (time.Time, error)
 	Peer(document []byte, expect verify.Expectation) ([]byte, verify.Key, error)
 }
@@ -43,13 +43,17 @@ type NSM struct {
 	open func() (session, error)
 }
 
-func (n NSM) Attest(_ context.Context, environment string, publicKey, tls, nonce []byte) ([]byte, error) {
+func (n NSM) Attest(_ context.Context, environment string, publicKey, xwingPublicKey, tls, nonce []byte) ([]byte, error) {
 	sess, err := n.open()
 	if err != nil {
 		return nil, fmt.Errorf("nitro: %w", err)
 	}
 	defer sess.Close()
-	res, err := sess.Send(&request.Attestation{UserData: verify.UserData(environment, publicKey), PublicKey: tls, Nonce: nonce})
+	userData := verify.UserData(environment, publicKey)
+	if xwingPublicKey != nil {
+		userData = verify.UserDataXWing(environment, publicKey, xwingPublicKey)
+	}
+	res, err := sess.Send(&request.Attestation{UserData: userData, PublicKey: tls, Nonce: nonce})
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("nitro: %w", err)
@@ -63,8 +67,8 @@ func (n NSM) Attest(_ context.Context, environment string, publicKey, tls, nonce
 
 type Dev struct{}
 
-func (Dev) Attest(_ context.Context, environment string, publicKey, tls, nonce []byte) ([]byte, error) {
-	return verify.StandIn{Environment: environment, PublicKey: publicKey, TLS: tls, Nonce: nonce, IssuedAt: time.Now()}.Document(), nil
+func (Dev) Attest(_ context.Context, environment string, publicKey, xwingPublicKey, tls, nonce []byte) ([]byte, error) {
+	return verify.StandIn{Environment: environment, PublicKey: publicKey, XWingPublicKey: xwingPublicKey, TLS: tls, Nonce: nonce, IssuedAt: time.Now()}.Document(), nil
 }
 
 func (NSM) Time(document []byte) (time.Time, error) { return verify.TimestampUnverified(document) }
@@ -93,7 +97,7 @@ func (Dev) Peer(document []byte, expect verify.Expectation) ([]byte, verify.Key,
 	if err := verify.P256(s.TLS); err != nil {
 		return nil, verify.Key{}, err
 	}
-	return s.TLS, verify.Key{PublicKey: s.PublicKey, TLS: s.TLS, Nonce: s.Nonce, IssuedAt: s.IssuedAt}, nil
+	return s.TLS, verify.Key{PublicKey: s.PublicKey, XWingSHA256: s.XWingSHA256, TLS: s.TLS, Nonce: s.Nonce, IssuedAt: s.IssuedAt}, nil
 }
 
 type Self struct {
@@ -103,7 +107,7 @@ type Self struct {
 }
 
 func (s Self) Attest(ctx context.Context, tls, nonce []byte) ([]byte, error) {
-	return s.Attester.Attest(ctx, s.Environment, s.Identity.PublicKey(), tls, nonce)
+	return s.Attester.Attest(ctx, s.Environment, s.Identity.PublicKey(), s.Identity.XWingPublicKey(), tls, nonce)
 }
 
 func (s Self) Time(document []byte) (time.Time, error) { return s.Attester.Time(document) }
@@ -113,3 +117,5 @@ func (s Self) Peer(document []byte, expect verify.Expectation) ([]byte, verify.K
 }
 
 func (s Self) Open(sealed []byte) (seal.Request, error) { return s.Identity.Open(sealed) }
+
+func (s Self) XWingPublicKey() []byte { return s.Identity.XWingPublicKey() }

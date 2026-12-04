@@ -119,9 +119,10 @@ func (SealedRefusal) Error() string { return "worker: refused a sealed request" 
 // Attested is the worker's attestation. TaskEpoch names the task key it settled on, and is nil while the worker waits
 // to take its key from a peer enclave.
 type Attested struct {
-	Document  []byte
-	KeyID     seal.KeyID
-	TaskEpoch *taskseal.Epoch
+	Document       []byte
+	KeyID          seal.KeyID
+	TaskEpoch      *taskseal.Epoch
+	XWingPublicKey []byte
 }
 
 type KeyUnknown struct{ Holds seal.KeyID }
@@ -145,7 +146,7 @@ func (w *InProcess) Attestation(ctx context.Context) (Attested, error) {
 	if err != nil {
 		return Attested{}, err
 	}
-	a := Attested{Document: document, KeyID: w.sealing.identity.KeyID(), TaskEpoch: &taskseal.Epoch{}}
+	a := Attested{Document: document, KeyID: w.sealing.identity.KeyID(), TaskEpoch: &taskseal.Epoch{}, XWingPublicKey: w.sealing.identity.XWingPublicKey()}
 	if w.sealing.tasks != nil {
 		a.TaskEpoch = nil
 		if epoch, settled := w.sealing.tasks.State(); settled {

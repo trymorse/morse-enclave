@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"go/build"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -110,7 +111,11 @@ func TestEveryVariableTheWorkerReadsIsACredentialOrAnImageSettingAndTheHostSuppl
 	files, _ := filepath.Glob("../worker/*.go")
 	read := map[string]bool{}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
+		// why: a file behind a build tag the enclave image's build never sets, such as standinvendors, is no part of
+		// the worker the enclave runs.
+		if shipped, err := build.Default.MatchFile(filepath.Dir(f), filepath.Base(f)); err != nil {
+			t.Fatal(err)
+		} else if !shipped || strings.HasSuffix(f, "_test.go") {
 			continue
 		}
 		src, err := os.ReadFile(f)

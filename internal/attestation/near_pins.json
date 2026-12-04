@@ -105,6 +105,10 @@
       {
         "name": "dstack-0.5.12-9798eb0e",
         "compose_hash": "9798eb0eb1d32ab8500c922eccd4cd4871e03b9f0fa903353ed10df476249143"
+      },
+      {
+        "name": "dstack-0.5.12-df348574",
+        "compose_hash": "df3485749c69900edaef1bf91ea02ea1b96fe9ebf9a5ab57dd7d4e5b21ed4d12"
       }
     ],
     "images": [

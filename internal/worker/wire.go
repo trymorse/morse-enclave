@@ -31,6 +31,7 @@ const (
 	headerContentLength = "Worker-Content-Length"
 	headerVendorStatus  = "Worker-Vendor-Status"
 	headerKeyID         = "Worker-Key-Id"
+	headerXWingKey      = "Worker-XWing-Key"
 	headerTaskEpoch     = "Worker-Task-Epoch"
 	headerTaskKey       = "Worker-Task-Key"
 	taskKeyPending      = "pending"

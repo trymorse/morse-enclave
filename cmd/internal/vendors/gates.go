@@ -68,7 +68,7 @@ func (gs *Gates) gate(route string, by *attester.Vendor, up attester.Upstream) (
 	scope := v.Scope(up)
 	first, ok := gs.gates[scope]
 	if !ok {
-		first = gateEntry{gate: v.NewGate(up, gs.observedBy(by)), route: route, up: up}
+		first = gateEntry{gate: newGate(v, by, up, gs.observedBy(by)), route: route, up: up}
 		gs.gates[scope] = first
 	}
 	if err := v.Share(first.up, up); err != nil {

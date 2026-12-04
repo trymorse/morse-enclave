@@ -112,6 +112,7 @@ type openedChat struct {
 	promptBytes   int
 	// afterCut is set while a reply sealed whole runs (see outlivesCut).
 	afterCut *afterCut
+	record   *cutRecord
 	// veil is set on a chat that asked for the Privacy Veil, from /open until its run ends, and veilMeasure once it ran.
 	veil        *openedVeil
 	veilMeasure *VeilMeasure
@@ -236,6 +237,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if err != nil {
 		return nil, err
 	}
+	oc.record = newCutRecord(w.cutRecord, string(name.model), p)
 	var sealedNonce string
 	if params, ok := p.params.(e2ee.Params); ok {
 		if err := w.nonces.admit(params, w.now()); err != nil {
@@ -244,8 +246,10 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		sealedNonce = params.Nonce()
 	}
 	attachments, attachmentBytes, _ := oc.call.Attachments()
+	h := w.keep(o, oc)
+	oc.record.kept(h)
 	admission := ChatAdmission{
-		admitted: admitted{w.keep(o, oc)}, Model: name.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
+		admitted: admitted{h}, Model: name.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
 		PromptSize: oc.call.Size(), PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
 		Stream: req.Stream, Compaction: compaction, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
 		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly,
@@ -468,14 +472,6 @@ func requestOf(body io.Reader, p protocol) (*chat.Request, error) {
 
 var vendorFaults = map[health.Outcome]bool{health.UpstreamBusy: true, health.UpstreamUnavailable: true, health.UpstreamRefused: true, health.UpstreamError: true}
 
-// cut ends the run with its caller, but for a reply sealed whole, whose usage comes only after its last frame:
-// that one reads on for cutGrace first.
-func (o *openedChat) cut(reason measure.Cut) { o.cuts.cut(reason, !o.outlivesCut()) }
-
-func (o *openedChat) outlivesCut() bool {
-	return o.protocol.scheme != nil && o.protocol.scheme.SealsBody
-}
-
 type attempt struct {
 	route       chatRoute
 	call        chat.Call
@@ -556,8 +552,9 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		return unrunnable(reply)
 	}
 	ctx := o.cuts.run
+	defer o.record.finish()
 	if o.outlivesCut() {
-		o.afterCut = newAfterCut(ctx, o.cuts.client)
+		o.afterCut = newAfterCut(ctx, o.cuts.client, o.record)
 		defer o.afterCut.stop()
 		ctx = o.afterCut.ctx
 	}
@@ -577,6 +574,9 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		// why: scoped to the walk alone, so the Privacy Veil's filter calls above and the proof, count and sample
 		// follow-ups below, which reach a vendor without resending the chat, stay outside it.
 		ctx = upstream.WithOneAttempt(ctx)
+	}
+	if o.record != nil {
+		ctx = upstream.WithWatch(ctx, o.record.watch)
 	}
 	end := o.walk(ctx, w, granted, cg, rw)
 	a, got, e, m := end.a, end.got, end.e, end.m

@@ -120,21 +120,19 @@ func (c *Cache[T]) Refresh(ctx context.Context, now time.Time) (value T, fetched
 // why: a reader that found no young value (ifStale) asks again inside the flight: the fetch it would have
 // joined can finish between its check and its turn, and its value is young by then.
 func (c *Cache[T]) refresh(ctx context.Context, now time.Time, ifStale bool) (value T, fetched bool, err error) {
-	// why: the flight starts on its own goroutine, so the gap is judged from the moment it starts, as now plus the time
-	// since this call began: the same reading Newer takes. The fetch is stamped with now itself, the caller's clock.
-	began := time.Now()
 	r, err := c.group.Do(ctx, "", c.Timeout, func(ctx context.Context) (refresh[T], error) {
 		if ifStale {
 			if e := c.young(now); e != nil {
 				return refresh[T]{cached: e}, nil
 			}
 		}
-		at := now.Add(elapsed(began))
+		// why: unlike Newer's, this flight starts at once, so the gap is judged on now alone. Adding the real time the
+		// goroutine took to start moved a caller's own clock: the provider board's 30s rule failed when it started 2ms late.
 		prev := c.latest.Load()
-		if prev != nil && at.Sub(prev.startedAt) < c.MinRefetch {
+		if prev != nil && now.Sub(prev.startedAt) < c.MinRefetch {
 			return refresh[T]{cached: prev}, nil
 		}
-		return c.fetch(ctx, now, at), nil
+		return c.fetch(ctx, now, now), nil
 	})
 	if err != nil {
 		if e := c.latest.Load(); e != nil {

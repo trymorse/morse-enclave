@@ -34,11 +34,11 @@ func (r *Run[A]) sealed(outcome phase, now time.Time) (Finished, error) {
 	}
 	resultJSON := fitResult(&result)
 	for _, k := range b.Keys {
-		sealed, err := taskseal.SealResult(k[:], task, run, resultJSON)
+		sealed, err := taskseal.SealResult(k.Bytes(), task, run, resultJSON)
 		if err != nil {
 			return Finished{}, apierr.ErrUnavailable
 		}
-		f.Results = append(f.Results, Sealed{Key: seal.KeyIDOf(k[:]), Sealed: sealed})
+		f.Results = append(f.Results, Sealed{Key: seal.KeyIDOf(k.Bytes()), Sealed: sealed})
 	}
 	f.Outcome = outcomeOf
 	if outcomeOf != OK {
@@ -46,11 +46,11 @@ func (r *Run[A]) sealed(outcome phase, now time.Time) (Finished, error) {
 	}
 	previewJSON := previewOf(b, runID, result.Content)
 	for _, k := range b.Keys {
-		sealed, err := taskseal.SealPreview(k[:], task, run, previewJSON)
+		sealed, err := taskseal.SealPreview(k.Bytes(), task, run, previewJSON)
 		if err != nil {
 			return Finished{}, apierr.ErrUnavailable
 		}
-		f.Previews = append(f.Previews, Sealed{Key: seal.KeyIDOf(k[:]), Sealed: sealed})
+		f.Previews = append(f.Previews, Sealed{Key: seal.KeyIDOf(k.Bytes()), Sealed: sealed})
 	}
 	b.Last = &Last{Run: runID, At: result.RanAt, Text: cutRunes(result.Content, MaxLastRunes)}
 	data, err := AtRest(b)

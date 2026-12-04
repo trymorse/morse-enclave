@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -381,6 +382,9 @@ func (s *Server) attestation(w http.ResponseWriter, r *http.Request) {
 	keyID, _ := attested.KeyID.MarshalText()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set(headerKeyID, string(keyID))
+	if len(attested.XWingPublicKey) > 0 {
+		w.Header().Set(headerXWingKey, base64.StdEncoding.EncodeToString(attested.XWingPublicKey))
+	}
 	if attested.TaskEpoch == nil {
 		w.Header().Set(headerTaskKey, taskKeyPending)
 	} else {

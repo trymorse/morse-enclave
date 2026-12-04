@@ -130,6 +130,8 @@ type Door struct {
 	tasks       TaskKeys
 }
 
+type XWingKeyed interface{ XWingPublicKey() []byte }
+
 type Enclave interface {
 	Attest(ctx context.Context, tls, nonce []byte) ([]byte, error)
 	Time(document []byte) (time.Time, error)
@@ -332,6 +334,7 @@ type Answer struct {
 	Certificate       *AnswerCertificate `json:"certificate,omitempty"`
 	Document          []byte             `json:"document"`
 	TaskKeys          *TaskKeysAnswer    `json:"task_keys,omitempty"`
+	XWingPublicKey    []byte             `json:"xwing_public_key,omitempty"`
 }
 
 type AnswerOrigin struct {
@@ -481,6 +484,9 @@ func (d *Door) answer(c *custody, document []byte, now time.Time) Answer {
 	if chain != nil {
 		leaf := chain[0]
 		a.Certificate = &AnswerCertificate{Issuer: leaf.Issuer.String(), Serial: leaf.SerialNumber.Text(16), NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter}
+	}
+	if k, ok := d.enclave.(XWingKeyed); ok {
+		a.XWingPublicKey = k.XWingPublicKey()
 	}
 	if d.tasks != nil {
 		tasks := d.taskKeysAnswer()

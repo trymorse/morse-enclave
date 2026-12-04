@@ -75,6 +75,9 @@ func verdictOf(callErr error) ending {
 		return completed
 	case errors.Is(callErr, upstream.ErrUnreachable), errors.Is(callErr, context.DeadlineExceeded):
 		return failed
+	// why: the vendor took the request and drew nothing, so the charge records a failed try, not a refused one.
+	case errors.Is(callErr, apierr.ErrNoImage):
+		return failed
 	case errors.As(callErr, &refusal):
 		return rejected
 	}

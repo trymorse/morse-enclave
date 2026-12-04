@@ -420,8 +420,8 @@ var Servers = []Server{
 
 // why: Google registers no client by itself, and its MCP servers take only a web client marked for an AI agent.
 var googleClients = map[string]string{
-	"dev":  "pending-dev-client.apps.googleusercontent.com",
-	"prod": "pending-prod-client.apps.googleusercontent.com",
+	"dev":  "471642290560-h5bkv86u89ai7jv7td3d9a01spph1ghs.apps.googleusercontent.com",
+	"prod": "392702127667-tcf08a8t48pf4goucmc9t6r00sq5ahrk.apps.googleusercontent.com",
 }
 
 const GoogleIssuer = "https://accounts.google.com"

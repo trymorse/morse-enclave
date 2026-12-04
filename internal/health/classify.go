@@ -34,6 +34,7 @@ var byCode = map[string]Outcome{
 	apierr.ErrUnattested.Code:            Unattested,
 	apierr.ErrContextLengthExceeded.Code: ContextOverflow,
 	apierr.ErrContentFilter.Code:         ContentFilter,
+	apierr.ErrNoImage.Code:               ClientError,
 	apierr.ErrInvalidRequest.Code:        ClientError,
 	apierr.ErrRemoteMedia.Code:           ClientError,
 	apierr.ErrRequestTooLarge.Code:       ClientError,

@@ -33,8 +33,9 @@ type Pins struct {
 }
 
 type Handoff struct {
-	Receiver []byte `json:"receiver"`
-	Pins     Pins   `json:"pins"`
+	Receiver      []byte `json:"receiver"`
+	ReceiverXWing []byte `json:"receiver_xwing,omitempty"`
+	Pins          Pins   `json:"pins"`
 }
 
 type Handed struct {
@@ -91,7 +92,14 @@ func (d *Door) handOver(ctx context.Context, k HandedKey, in admitted, req Hando
 	if refused != nil {
 		return Handed{}, refused
 	}
-	blob, _, err := seal.Seal([][]byte{receiver.PublicKey}, seal.Head{Method: http.MethodPut, Path: k.Path, TS: in.now.Unix()}, body)
+	sealTo := receiver.PublicKey
+	if receiver.XWingSHA256 != ([32]byte{}) {
+		if sha256.Sum256(req.ReceiverXWing) != receiver.XWingSHA256 || len(req.ReceiverXWing) != seal.XWingPublicKeySize {
+			return Handed{}, refuse(http.StatusUnprocessableEntity, "receiver_refused", "the receiver's X-Wing key is not the one its document attests")
+		}
+		sealTo = req.ReceiverXWing
+	}
+	blob, _, err := seal.Seal([][]byte{sealTo}, seal.Head{Method: http.MethodPut, Path: k.Path, TS: in.now.Unix()}, body)
 	if err != nil {
 		return Handed{}, refuse(http.StatusUnprocessableEntity, "unsealed", "%v", err)
 	}

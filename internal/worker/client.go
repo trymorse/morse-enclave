@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,14 +167,20 @@ func (c *Client) Attestation(ctx context.Context) (Attested, error) {
 	if err := keyID.UnmarshalText([]byte(header.Get(headerKeyID))); err != nil {
 		return Attested{}, fmt.Errorf("worker: /attestation named no key: %w", err)
 	}
+	var xwing []byte
+	if text := header.Get(headerXWingKey); text != "" {
+		if xwing, err = base64.StdEncoding.DecodeString(text); err != nil {
+			return Attested{}, fmt.Errorf("worker: /attestation's X-Wing key: %w", err)
+		}
+	}
 	if header.Get(headerTaskKey) == taskKeyPending && header.Get(headerTaskEpoch) == "" {
-		return Attested{Document: data, KeyID: keyID}, nil
+		return Attested{Document: data, KeyID: keyID, XWingPublicKey: xwing}, nil
 	}
 	var epoch taskseal.Epoch
 	if err := epoch.UnmarshalText([]byte(header.Get(headerTaskEpoch))); err != nil {
 		return Attested{}, fmt.Errorf("worker: /attestation named no task epoch: %w", err)
 	}
-	return Attested{Document: data, KeyID: keyID, TaskEpoch: &epoch}, nil
+	return Attested{Document: data, KeyID: keyID, TaskEpoch: &epoch, XWingPublicKey: xwing}, nil
 }
 
 func (c *Client) Run(ctx context.Context, h Handle, g Grant, reply http.ResponseWriter) Measured {

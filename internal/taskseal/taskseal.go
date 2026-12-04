@@ -32,6 +32,9 @@ import (
 
 const (
 	Version = 1
+	// why: a version 2 envelope is 0x02 || kid(8) || enc(1120) || ct, HPKE with KEM MLKEM768-X25519 (0x647a) to a 1216-byte
+	// device key (private key: its 32-byte seed), aad 0x02 || kid || task || run, same infos and padding.
+	VersionXWing = 2
 
 	EpochInfo   = "morse-task-epoch-v1"
 	BundleAAD   = "morse-task-bundle-v1"
@@ -47,8 +50,9 @@ const (
 	// MaxBundleSize bounds a bundle at rest, as the relay stores it.
 	MaxBundleSize = 128 << 10
 
-	BundleOverhead   = headSize + nonceSize + tagSize
-	EnvelopeOverhead = headSize + encSize + tagSize
+	BundleOverhead        = headSize + nonceSize + tagSize
+	EnvelopeOverhead      = headSize + encSize + tagSize
+	EnvelopeOverheadXWing = headSize + encSizeXWing + tagSize
 
 	// The most JSON each carries, after the 4-byte length its padding starts with.
 	MaxBundleJSON  = (MaxBundleSize-BundleOverhead)/Unit*Unit - lengthSize
@@ -57,13 +61,14 @@ const (
 )
 
 const (
-	epochSize  = 8
-	secretSize = 32
-	headSize   = 1 + epochSize
-	nonceSize  = 12
-	encSize    = 32
-	tagSize    = 16
-	lengthSize = 4
+	epochSize    = 8
+	secretSize   = 32
+	headSize     = 1 + epochSize
+	nonceSize    = 12
+	encSize      = 32
+	encSizeXWing = 1120
+	tagSize      = 16
+	lengthSize   = 4
 )
 
 var (
@@ -78,6 +83,7 @@ var (
 
 var (
 	kem  = hpke.DHKEM(ecdh.X25519())
+	xkem = hpke.MLKEM768X25519()
 	kdf  = hpke.HKDFSHA256()
 	aead = hpke.AES256GCM()
 )
@@ -202,6 +208,26 @@ func hpkeEncrypt(pk hpke.PublicKey, info, aad, padded []byte) ([]byte, []byte, e
 	return enc, ct, err
 }
 
+func OverheadOf(envelope []byte) int {
+	switch {
+	case len(envelope) > 0 && envelope[0] == Version:
+		return EnvelopeOverhead
+	case len(envelope) > 0 && envelope[0] == VersionXWing:
+		return EnvelopeOverheadXWing
+	}
+	return 0
+}
+
+func suiteOf(pub []byte) (suite hpke.KEM, version byte, encLen int, err error) {
+	switch len(pub) {
+	case 32:
+		return kem, Version, encSize, nil
+	case seal.XWingPublicKeySize:
+		return xkem, VersionXWing, encSizeXWing, nil
+	}
+	return nil, 0, 0, fmt.Errorf("taskseal: a device key is 32 or %d bytes, not %d", seal.XWingPublicKeySize, len(pub))
+}
+
 func sealFor(encrypt encrypter, pub []byte, info string, task, run [16]byte, plaintext []byte) ([]byte, error) {
 	f, err := framingOf(info)
 	if err != nil {
@@ -211,11 +237,21 @@ func sealFor(encrypt encrypter, pub []byte, info string, task, run [16]byte, pla
 	if err != nil {
 		return nil, err
 	}
-	return envelopeOf(encrypt, pub, headOf(seal.KeyIDOf(pub)), info, task, run, padded)
+	_, version, _, err := suiteOf(pub)
+	if err != nil {
+		return nil, err
+	}
+	head := headOf(seal.KeyIDOf(pub))
+	head[0] = version
+	return envelopeOf(encrypt, pub, head, info, task, run, padded)
 }
 
 func envelopeOf(encrypt encrypter, pub, head []byte, info string, task, run [16]byte, padded []byte) ([]byte, error) {
-	pk, err := kem.NewPublicKey(pub)
+	suite, _, encLen, err := suiteOf(pub)
+	if err != nil {
+		return nil, err
+	}
+	pk, err := suite.NewPublicKey(pub)
 	if err != nil {
 		return nil, err
 	}
@@ -223,37 +259,40 @@ func envelopeOf(encrypt encrypter, pub, head []byte, info string, task, run [16]
 	if err != nil {
 		return nil, err
 	}
-	if len(enc) != encSize {
+	if len(enc) != encLen {
 		return nil, fmt.Errorf("taskseal: a %d-byte encapsulated key", len(enc))
 	}
 	return slices.Concat(head, enc, ct), nil
 }
 
-// Open opens an envelope sealed to the X25519 key priv makes, as info says, for this task and run, and returns its
-// JSON.
 func Open(priv []byte, info string, task, run [16]byte, envelope []byte) ([]byte, error) {
 	f, err := framingOf(info)
 	if err != nil {
 		return nil, err
 	}
-	sk, err := kem.NewPrivateKey(priv)
+	overhead := OverheadOf(envelope)
+	if overhead == 0 || len(envelope) < overhead {
+		return nil, fmt.Errorf("%w: not a version %d or %d envelope", ErrInvalid, Version, VersionXWing)
+	}
+	suite, encLen := kem, encSize
+	if envelope[0] == VersionXWing {
+		suite, encLen = xkem, encSizeXWing
+	}
+	sk, err := suite.NewPrivateKey(priv)
 	if err != nil {
 		return nil, err
-	}
-	if len(envelope) < EnvelopeOverhead || envelope[0] != Version {
-		return nil, fmt.Errorf("%w: not a version %d envelope", ErrInvalid, Version)
 	}
 	if seal.KeyID(envelope[1:headSize]) != seal.KeyIDOf(sk.PublicKey().Bytes()) {
 		return nil, ErrKeyUnknown
 	}
-	if !f.holds(len(envelope) - EnvelopeOverhead) {
+	if !f.holds(len(envelope) - overhead) {
 		return nil, fmt.Errorf("%w: an envelope of %d bytes", ErrInvalid, len(envelope))
 	}
-	recipient, err := hpke.NewRecipient(envelope[headSize:headSize+encSize], sk, kdf, aead, []byte(info))
+	recipient, err := hpke.NewRecipient(envelope[headSize:headSize+encLen], sk, kdf, aead, []byte(info))
 	if err != nil {
 		return nil, fmt.Errorf("%w: the encapsulated key", ErrInvalid)
 	}
-	padded, err := recipient.Open(envelopeAAD(envelope[:headSize], task, run), envelope[headSize+encSize:])
+	padded, err := recipient.Open(envelopeAAD(envelope[:headSize], task, run), envelope[headSize+encLen:])
 	if err != nil {
 		return nil, fmt.Errorf("%w: not to this key for this task and run", ErrInvalid)
 	}

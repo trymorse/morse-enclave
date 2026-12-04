@@ -22,6 +22,7 @@ var sentinelOutcomes = map[string]struct {
 }{
 	"ErrContextLengthExceeded": {apierr.ErrContextLengthExceeded, ContextOverflow},
 	"ErrContentFilter":         {apierr.ErrContentFilter, ContentFilter},
+	"ErrNoImage":               {apierr.ErrNoImage, ClientError},
 	"ErrInvalidRequest":        {apierr.ErrInvalidRequest, ClientError},
 	"ErrMalformedRequest":      {apierr.ErrMalformedRequest, ClientError},
 	"ErrRemoteMedia":           {apierr.ErrRemoteMedia, ClientError},

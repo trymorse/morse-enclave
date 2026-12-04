@@ -53,9 +53,10 @@ type LimitField uint8
 const (
 	MaxCompletionTokens LimitField = iota
 	MaxTokens
+	BothLimitFields
 )
 
-var limitFieldNames = [...]string{MaxCompletionTokens: "max_completion_tokens", MaxTokens: "max_tokens"}
+var limitFieldNames = [...][]string{MaxCompletionTokens: {"max_completion_tokens"}, MaxTokens: {"max_tokens"}, BothLimitFields: {"max_completion_tokens", "max_tokens"}}
 
 var (
 	errNotAnObject = errors.New("openaicompat: upstream sent a reply that is not a JSON object")
@@ -574,7 +575,9 @@ func (p *Provider) completeByStream(ctx context.Context, c chat.Call) (chat.Chun
 
 func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	set := pinned(p.Model, p.Force)
-	set[limitFieldNames[p.LimitField]] = json.RawMessage(strconv.Itoa(c.OutputLimit))
+	for _, name := range limitFieldNames[p.LimitField] {
+		set[name] = json.RawMessage(strconv.Itoa(c.OutputLimit))
+	}
 	if effort, ok := c.ForwardedEffort(); ok {
 		set["reasoning_effort"], _ = json.Marshal(effort)
 	}

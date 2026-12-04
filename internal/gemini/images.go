@@ -160,6 +160,10 @@ func (d *drawing) result(r rates, err error) (media.Images, error) {
 		d.out.Cost = d.out.Cost.Delivered()
 	case err == nil && d.refused:
 		err = apierr.ErrContentFilter
+	// why: Google calls IMAGE_OTHER a miscellaneous stop, so it is neither a refusal, which the apps take to mean the same
+	// prompt fails again, nor the vendor's failure.
+	case err == nil && (d.finish == "IMAGE_OTHER" || d.finish == "NO_IMAGE"):
+		err = apierr.ErrNoImage
 	case err == nil:
 		err = media.ErrNoImages
 	}

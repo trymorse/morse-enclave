@@ -92,7 +92,10 @@ func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (
 	if err != nil {
 		return built{}, fmt.Errorf("PROXY_ROUTES_FILE: %w", err)
 	}
-	rts := file.Routes
+	rts, err := vendors.StandInRoutes(getenv, file.Routes)
+	if err != nil {
+		return built{}, err
+	}
 	bootSum := sha256.Sum256(boot)
 	digest := hex.EncodeToString(bootSum[:])
 	environment := getenv("PROXY_ENVIRONMENT")
@@ -147,6 +150,9 @@ func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (
 		return self.Time(document)
 	}
 	transport, client := vendors.NewClient()
+	if err := standIns(getenv, environment, attester, transport); err != nil {
+		return built{}, err
+	}
 	gates := vendors.NewGates(transport, client, attestation.NVIDIAPolicy(), log.attestation)
 	var checker *tee.PromptChecker
 	pins := vendorpins.New(vendorpins.Config{
@@ -217,6 +223,7 @@ func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (
 		Clips:             clips,
 		PhalaPinsRequired: worker.PhalaPinsRequiredIn(environment),
 		OneAttempt:        worker.OneAttemptIn(environment),
+		CutRecord:         cutRecordIn(environment, log),
 	})
 	if err != nil {
 		return built{}, err
@@ -309,7 +316,7 @@ func routeNames(rts []routes.Route) []string {
 	var names []string
 	for _, served := range rts {
 		for _, rt := range served.Upstreams() {
-			names = append(names, rt.Model)
+			names = append(names, rt.Model, string(rt.ID))
 		}
 	}
 	return names
