@@ -52,9 +52,6 @@ func (w *replyWriter) phase() replyPhase { return w.at }
 
 func (w *replyWriter) enter(next replyPhase) {
 	w.at = next
-	if next == bodyBegun {
-		w.firstBody = time.Now()
-	}
 }
 
 func (w *replyWriter) unsent(callErr error) bool { return callErr != nil && w.at == unclaimed }
@@ -101,6 +98,11 @@ func (w *replyWriter) Write(p []byte) (int, error) {
 	}
 	if len(p) > 0 && w.claim != nil && w.firstByte.Load() == 0 {
 		w.firstByte.Store(int64(max(time.Since(w.since), 1)))
+	}
+	if len(p) > 0 && w.firstBody.IsZero() {
+		// why: stamped before the header goes out, which the proxy times as its first write. A later stamp counts a slow
+		// header write as the vendor's wait, which puts the proxy's dispatch mark before the hand-off and drops its sample.
+		w.firstBody = time.Now()
 	}
 	w.sendHeader(cmp.Or(w.heldCode, http.StatusOK))
 	if w.at == lost {

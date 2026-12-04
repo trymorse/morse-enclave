@@ -36,6 +36,8 @@ type PhalaReport struct {
 	Keyset     aci.Keyset
 	VMConfig   VMConfig
 	Endpoint   Endpoint[aci.SPKI]
+	// why: it is not an error of the verifier: only the pins know whether a release vouches for the refused file.
+	Refusal error
 }
 
 // VMConfig is the vm_config string a host serializes beside its quote, as dstack does. It is empty when the
@@ -136,14 +138,16 @@ func (p Policy) VerifyPhalaUnboundToHost(ctx context.Context, raw []byte, nonce 
 		return PhalaReport{}, err
 	}
 	prov := a.SourceProvenance
-	l, err := checkProvenance(a.Evidence.AppCompose, prov.RepoURL, prov.RepoCommit)
-	if err != nil {
-		return PhalaReport{}, err
+	release, refusal := PhalaRelease(a.Evidence.AppCompose, prov.RepoURL, prov.RepoCommit)
+	if errors.Is(refusal, errSourceClaim) {
+		return PhalaReport{}, refusal
 	}
+	release.ComposeHash = w.ComposeHash
 	return PhalaReport{
 		OSMeasurement:  w.OSMeasurement,
 		GatewayAnchors: w.GatewayAnchors,
-		Release:        Release{Source: l.repoURL + sourceCommitSep + l.commit, ComposeHash: w.ComposeHash, LauncherImage: l.image},
+		Release:        release,
+		Refusal:        refusal,
 		InstanceID:     w.InstanceID,
 		RTMR3:          w.RTMR3,
 		Keyset:         keyset,
@@ -196,21 +200,62 @@ func (p Policy) measure(ctx context.Context, ev dstackEvidence, want [quoteRepor
 	}, nil
 }
 
-// checkProvenance reads the source the measured compose's launcher builds and requires the report to
-// claim that source, so the release names what the quote measured rather than what the gateway says.
-func checkProvenance(compose, repoURL, repoCommit string) (launcher, error) {
-	c, err := ParseAppCompose(compose)
-	if err != nil {
-		return launcher{}, fmt.Errorf("%w: %w", ErrProvenance, err)
+var errSourceClaim = errors.New("the report claims another source")
+
+// why: a refused file shows its launcher image only when it writes the claimed source, so no refusal names
+// an image the compose does not tie to that source.
+func PhalaRelease(compose, repoURL, repoCommit string) (Release, error) {
+	release := Release{Source: repoURL + sourceCommitSep + repoCommit}
+	l, err := checkProvenance(compose, repoURL, repoCommit)
+	if err == nil {
+		release.LauncherImage = l.image
+		return release, nil
 	}
-	l, err := c.launcher()
+	if c, parsed := ParseAppCompose(compose); parsed == nil {
+		if l, read := c.namedLauncher(); read == nil && l.repoURL == repoURL && l.commit == repoCommit {
+			release.LauncherImage = l.image
+		}
+		if override := c.sourceOverride(); override != nil && !errors.Is(err, ErrSourceOverride) {
+			err = fmt.Errorf("%w; %w", err, override)
+		}
+	}
+	return release, err
+}
+
+func checkProvenance(compose, repoURL, repoCommit string) (launcher, error) {
+	l, plain, allowed, err := plainLauncher(compose)
 	if err != nil {
 		return launcher{}, fmt.Errorf("%w: %w", ErrProvenance, err)
 	}
 	if l.repoURL != repoURL || l.commit != repoCommit {
-		return launcher{}, fmt.Errorf("%w: the launcher service %s builds %s%s%s, the report claims %s%s%s", ErrProvenance, l.service, l.repoURL, sourceCommitSep, l.commit, repoURL, sourceCommitSep, repoCommit)
+		return launcher{}, fmt.Errorf("%w: %w: the launcher service %s builds %s%s%s, the report claims %s%s%s", ErrProvenance, errSourceClaim, l.service, l.repoURL, sourceCommitSep, l.commit, repoURL, sourceCommitSep, repoCommit)
+	}
+	if err := checkDeployerOverrides(plain, allowed); err != nil {
+		return launcher{}, fmt.Errorf("%w: %w", ErrProvenance, err)
 	}
 	return l, nil
+}
+
+func plainLauncher(compose string) (launcher, plainCompose, []string, error) {
+	c, err := parseManifest(compose)
+	if err != nil {
+		return launcher{}, plainCompose{}, nil, err
+	}
+	plain, err := readPlainCompose(c.file)
+	if errors.Is(err, errNotYAML) {
+		return launcher{}, plainCompose{}, nil, err
+	}
+	if err != nil {
+		return launcher{}, plainCompose{}, nil, fmt.Errorf("docker_compose_file is not plain YAML: %w", err)
+	}
+	l, err := AppCompose{AllowedEnvs: c.AllowedEnvs, Services: plain.read()}.launcher()
+	if err != nil {
+		return launcher{}, plainCompose{}, nil, err
+	}
+	if !plain.services[l.service].writtenHere {
+		return launcher{}, plainCompose{}, nil, fmt.Errorf("service %s brings its image or environment in through an alias or a merge key, want them written in it", l.service)
+	}
+	return l, plain, c.AllowedEnvs, nil
 }
 
 func jsonOrAbsent(s *string) string {

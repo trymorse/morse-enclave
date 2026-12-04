@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/upstream"
 )
 
 var BusyWaits = []time.Duration{time.Second, 2 * time.Second}
@@ -93,7 +94,7 @@ func (t *tries) ended(err error) Attempts {
 }
 
 func (t *tries) next(ctx context.Context, err error) Provider {
-	if !busy(err) {
+	if !busy(err) || upstream.Lost(ctx) {
 		return nil
 	}
 	if re, ok := errors.AsType[Reroutable](err); ok && t.rerouted < max(len(t.Waits), 1) {
@@ -110,6 +111,9 @@ func (t *tries) next(ctx context.Context, err error) Provider {
 	case <-ctx.Done():
 		return nil
 	case <-timer.C:
+		if upstream.Lost(ctx) {
+			return nil
+		}
 		t.waited++
 		t.retries++
 		return t.Provider

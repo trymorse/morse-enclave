@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -241,5 +242,41 @@ func TestEveryCallConfirmsA2xxReplyAndRefusesItForGoodWhenTheConfirmationFails(t
 		if resp != nil {
 			resp.Body.Close()
 		}
+	}
+}
+
+// why: MORS-2780. A losing call's vendor client may send again on its own, as Tinfoil does on 429 or 503 and Phala on
+// 412, below any hedge or retry check, so the refusal sits where every request is sent.
+func TestACallThatLostItsRaceSendsTheVendorNothingMoreButMayStillRead(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	vendor := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, r.Method)
+	}))
+	t.Cleanup(vendor.Close)
+	lost := false
+	ctx := upstream.WithRace(context.Background(), func() bool { return lost })
+	send := func(method string) error {
+		req, err := http.NewRequestWithContext(ctx, method, vendor.URL+"/v1/chat/completions", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := upstream.Do(&http.Client{}, req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	if err := send(http.MethodPost); err != nil {
+		t.Fatalf("a call that has not lost: %v", err)
+	}
+	lost = true
+	posted, read := send(http.MethodPost), send(http.MethodGet)
+	mu.Lock()
+	defer mu.Unlock()
+	if !errors.Is(posted, upstream.ErrNotSent) || !errors.Is(posted, upstream.ErrRaceLost) || read != nil || !slices.Equal(got, []string{http.MethodPost, http.MethodGet}) {
+		t.Errorf("after the race was lost a POST gave %v and a GET %v, and the vendor saw %v; want the POST refused unsent, the GET read, and POST, GET", posted, read, got)
 	}
 }

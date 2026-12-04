@@ -107,7 +107,7 @@ func hedged(ctx context.Context, p Provider, c Call, emit func(Chunk) error, aft
 		select {
 		case <-fire:
 			fire = nil
-			if winner.Load() == 0 {
+			if winner.Load() == 0 && !upstream.Lost(ctx) {
 				second = start(2)
 				live++
 			}

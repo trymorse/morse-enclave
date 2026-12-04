@@ -9712,7 +9712,7 @@
       "prices": {
         "private": {
           "prompt_micros_per_mtok": 150000,
-          "cached_prompt_micros_per_mtok": 150000,
+          "cached_prompt_micros_per_mtok": 25000,
           "completion_micros_per_mtok": 500000
         }
       },
@@ -9768,7 +9768,7 @@
       "prices": {
         "private": {
           "prompt_micros_per_mtok": 150000,
-          "cached_prompt_micros_per_mtok": 150000,
+          "cached_prompt_micros_per_mtok": 25000,
           "completion_micros_per_mtok": 500000
         }
       },
@@ -9830,7 +9830,7 @@
       "prices": {
         "private": {
           "prompt_micros_per_mtok": 200000,
-          "cached_prompt_micros_per_mtok": 200000,
+          "cached_prompt_micros_per_mtok": 75000,
           "completion_micros_per_mtok": 700000
         }
       },

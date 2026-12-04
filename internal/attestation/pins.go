@@ -234,12 +234,29 @@ func listsImage(images []OSImage, osImageHash string) bool {
 	return slices.ContainsFunc(images, func(i OSImage) bool { return i.OSImageHash == osImageHash })
 }
 
+// why: a pinned release naming the measured hash and claimed source stands in for this build's reading of that one file.
+func (p IdentityPins) vouched(r Release) (Release, bool) {
+	i := slices.IndexFunc(p.Releases, func(pinned Release) bool {
+		return pinned.ComposeHash == r.ComposeHash && pinned.Source == r.Source
+	})
+	if i < 0 {
+		return Release{}, false
+	}
+	return p.Releases[i], true
+}
+
 func (p IdentityPins) Check(v PhalaReport) []Drift {
 	return slices.Concat(imageDrift(p.Images, v.OSMeasurement), p.gatewayDrift(v))
 }
 
 func (p IdentityPins) gatewayDrift(v PhalaReport) []Drift {
 	drifts := p.drift(v.GatewayAnchors)
+	if v.Refusal != nil {
+		if _, ok := p.vouched(v.Release); !ok {
+			drifts = append(drifts, Drift{Kind: DriftAnchor, Field: ReleasesField, Observed: v.Release.String()})
+		}
+		return drifts
+	}
 	if r := v.Release; !slices.Contains(p.Releases, r) {
 		drifts = append(drifts, p.releaseDrift(r))
 	}
@@ -275,16 +292,31 @@ func Enforce[V Verified](p Pinset[V], v V) ([]Drift, error) {
 
 // Judge refuses the whole report on drift: a Phala report speaks for one host, so there is no endpoint to
 // drop short of the scope.
-func (p IdentityPins) Judge(r PhalaReport) (Verdicts[aci.SPKI], error) {
+func (p IdentityPins) Enforce(r PhalaReport) ([]Drift, error) {
 	drift, err := Enforce(p, r)
+	return drift, withRefusal(err, r)
+}
+
+func withRefusal(err error, r PhalaReport) error {
+	if err != nil && r.Refusal != nil {
+		return fmt.Errorf("%w; %w", err, r.Refusal)
+	}
+	return err
+}
+
+func (p IdentityPins) Judge(r PhalaReport) (Verdicts[aci.SPKI], error) {
+	drift, err := p.Enforce(r)
 	if err != nil {
 		return Verdicts[aci.SPKI]{}, err
+	}
+	if pinned, ok := p.vouched(r.Release); r.Refusal != nil && ok {
+		r.Release = pinned
 	}
 	return Verdicts[aci.SPKI]{Endpoints: []Judged[aci.SPKI]{{Endpoint: r.Endpoint, Drift: drift, Verified: r}}}, nil
 }
 
 func (p IdentityPins) EnforceGateway(v PhalaReport) error {
-	return refuseAnchors(p.gatewayDrift(v))
+	return withRefusal(refuseAnchors(p.gatewayDrift(v)), v)
 }
 
 type AnchorRefusal struct{ Drifts []Drift }

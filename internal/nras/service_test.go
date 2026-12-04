@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -87,57 +88,59 @@ func overallKid(t *testing.T, token string) string {
 }
 
 func TestCacheRefetchesTheJWKSOnceForAnUnknownKid(t *testing.T) {
-	overall, gpus := recordedTokens(t)
-	full := readFile(t, recordedJWKSPath)
-	payload := readFile(t, recordedRequestPath)
-	nras := &fakeNRAS{
-		response: readFile(t, recordedResponsePath),
-		jwks:     [][]byte{jwksWithout(t, full, overallKid(t, overall)), full},
-	}
-	server := httptest.NewServer(nras)
-	defer server.Close()
-	cache := NewCache(Service{Base: server.URL, Client: server.Client()})
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		overall, gpus := recordedTokens(t)
+		full := readFile(t, recordedJWKSPath)
+		payload := readFile(t, recordedRequestPath)
+		nras := &fakeNRAS{
+			response: readFile(t, recordedResponsePath),
+			jwks:     [][]byte{jwksWithout(t, full, overallKid(t, overall)), full},
+		}
+		server := httptest.NewTestServer(t, nras)
+		client := server.Client()
+		cache := NewCache(Service{Base: server.URL, Client: client})
+		ctx := context.Background()
 
-	_, err := cache.VerifyGPU(ctx, payload, recordedNonce(t), recordedNow)
-	if !errors.Is(err, ErrUnknownKID) || !errors.Is(err, ErrUnreachable) {
-		t.Fatalf("got %v, want %v as %v: the jwks fetched a moment ago cannot be refetched yet", err, ErrUnknownKID, ErrUnreachable)
-	}
-	if nras.hits() != 1 {
-		t.Fatalf("jwks fetched %d times inside a minute, want 1", nras.hits())
-	}
+		_, err := cache.VerifyGPU(ctx, payload, recordedNonce(t), recordedNow)
+		if !errors.Is(err, ErrUnknownKID) || !errors.Is(err, ErrUnreachable) {
+			t.Fatalf("got %v, want %v as %v: the jwks fetched a moment ago cannot be refetched yet", err, ErrUnknownKID, ErrUnreachable)
+		}
+		if nras.hits() != 1 {
+			t.Fatalf("jwks fetched %d times inside a minute, want 1", nras.hits())
+		}
 
-	refetchedAt := recordedNow.Add(jwksRefetchInterval)
-	v, err := cache.VerifyGPU(ctx, payload, recordedNonce(t), refetchedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !v.Expires.Equal(time.Unix(recordedExp, 0)) {
-		t.Errorf("expires %v, want %v", v.Expires, time.Unix(recordedExp, 0))
-	}
-	if nras.hits() != 2 {
-		t.Fatalf("jwks fetched %d times, want 2", nras.hits())
-	}
-	if !bytes.Equal(nras.attested[0], payload) || nras.attestedType[0] != "application/json" {
-		t.Errorf("attest got %d bytes as %q, want the payload unchanged as application/json", len(nras.attested[0]), nras.attestedType[0])
-	}
+		refetchedAt := recordedNow.Add(jwksRefetchInterval)
+		v, err := cache.VerifyGPU(ctx, payload, recordedNonce(t), refetchedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.Expires.Equal(time.Unix(recordedExp, 0)) {
+			t.Errorf("expires %v, want %v", v.Expires, time.Unix(recordedExp, 0))
+		}
+		if nras.hits() != 2 {
+			t.Fatalf("jwks fetched %d times, want 2", nras.hits())
+		}
+		if !bytes.Equal(nras.attested[0], payload) || nras.attestedType[0] != "application/json" {
+			t.Errorf("attest got %d bytes as %q, want the payload unchanged as application/json", len(nras.attested[0]), nras.attestedType[0])
+		}
 
-	nras.serve(assemble(t, withKid(t, overall, unlistedKid), gpus))
-	_, err = cache.VerifyGPU(ctx, payload, recordedNonce(t), refetchedAt.Add(jwksRefetchInterval-time.Second))
-	if !errors.Is(err, ErrUnknownKID) || !errors.Is(err, ErrUnreachable) || errors.Is(err, ErrEvidence) {
-		t.Fatalf("got %v, want %v as %v: no fresh jwks could judge the kid", err, ErrUnknownKID, ErrUnreachable)
-	}
-	if nras.hits() != 2 {
-		t.Fatalf("an unknown kid within a minute refetched; jwks fetched %d times", nras.hits())
-	}
+		nras.serve(assemble(t, withKid(t, overall, unlistedKid), gpus))
+		_, err = cache.VerifyGPU(ctx, payload, recordedNonce(t), refetchedAt.Add(jwksRefetchInterval-time.Second))
+		if !errors.Is(err, ErrUnknownKID) || !errors.Is(err, ErrUnreachable) || errors.Is(err, ErrEvidence) {
+			t.Fatalf("got %v, want %v as %v: no fresh jwks could judge the kid", err, ErrUnknownKID, ErrUnreachable)
+		}
+		if nras.hits() != 2 {
+			t.Fatalf("an unknown kid within a minute refetched; jwks fetched %d times", nras.hits())
+		}
 
-	_, err = cache.VerifyGPU(ctx, payload, recordedNonce(t), refetchedAt.Add(jwksRefetchInterval))
-	if !errors.Is(err, ErrUnknownKID) || errors.Is(err, ErrUnreachable) {
-		t.Fatalf("got %v, want only %v: a fresh jwks that lacks the kid is a verdict", err, ErrUnknownKID)
-	}
-	if nras.hits() != 3 {
-		t.Fatalf("an unknown kid a minute later did not refetch; jwks fetched %d times", nras.hits())
-	}
+		_, err = cache.VerifyGPU(ctx, payload, recordedNonce(t), refetchedAt.Add(jwksRefetchInterval))
+		if !errors.Is(err, ErrUnknownKID) || errors.Is(err, ErrUnreachable) {
+			t.Fatalf("got %v, want only %v: a fresh jwks that lacks the kid is a verdict", err, ErrUnknownKID)
+		}
+		if nras.hits() != 3 {
+			t.Fatalf("an unknown kid a minute later did not refetch; jwks fetched %d times", nras.hits())
+		}
+	})
 }
 
 func TestCacheRefetchesTheJWKSOnceItIsAnHourOldAndDetachesTheFetchFromTheCallersContext(t *testing.T) {

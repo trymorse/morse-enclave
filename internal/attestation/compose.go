@@ -21,6 +21,8 @@ const (
 	sourceCommitSep      = "@"
 )
 
+var ErrSourceOverride = errors.New("allowed_envs lets the deployer set " + composeRepoURLKey + " or " + composeRepoCommitKey)
+
 var (
 	repoCommitForm    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	digestPinnedImage = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
@@ -35,9 +37,21 @@ type AppCompose struct {
 	Manifest map[string]any
 	Settings map[string]any
 	Services map[string]Service
+	file     string
 }
 
 func ParseAppCompose(raw string) (AppCompose, error) {
+	c, err := parseManifest(raw)
+	if err != nil {
+		return AppCompose{}, err
+	}
+	if c.Settings, c.Services, err = parseComposeFile(c.file); err != nil {
+		return AppCompose{}, err
+	}
+	return c, nil
+}
+
+func parseManifest(raw string) (AppCompose, error) {
 	fields, err := manifestFields(raw)
 	if err != nil {
 		return AppCompose{}, fmt.Errorf("app_compose is not JSON: %w", err)
@@ -70,9 +84,7 @@ func ParseAppCompose(raw string) (AppCompose, error) {
 			c.Manifest[key] = v
 		}
 	}
-	if c.Settings, c.Services, err = parseComposeFile(manifest.DockerComposeFile); err != nil {
-		return AppCompose{}, err
-	}
+	c.file = manifest.DockerComposeFile
 	return c, nil
 }
 
@@ -119,6 +131,25 @@ type launcher struct {
 // launcher is the one service whose measured environment names the gateway source it builds. Its image
 // is what runs that build, so it must be a digest the pins can compare.
 func (c AppCompose) launcher() (launcher, error) {
+	l, err := c.namedLauncher()
+	if err == nil {
+		err = c.sourceOverride()
+	}
+	if err != nil {
+		return launcher{}, err
+	}
+	return l, nil
+}
+
+func (c AppCompose) sourceOverride() error {
+	if slices.Contains(c.AllowedEnvs, composeRepoURLKey) || slices.Contains(c.AllowedEnvs, composeRepoCommitKey) {
+		return ErrSourceOverride
+	}
+	return nil
+}
+
+// why: what the compose writes, without judging whether the proxy may serve it, so a refused file can still be proposed.
+func (c AppCompose) namedLauncher() (launcher, error) {
 	var setting []string
 	for _, name := range slices.Sorted(maps.Keys(c.Services)) {
 		env := c.Services[name].Environment
@@ -143,8 +174,6 @@ func (c AppCompose) launcher() (launcher, error) {
 		return launcher{}, fmt.Errorf("service %s sets %s=%q, not 40 lowercase hex", name, composeRepoCommitKey, l.commit)
 	case !digestPinnedImage.MatchString(l.image):
 		return launcher{}, fmt.Errorf("service %s runs image %q, not one pinned by sha256 digest", name, l.image)
-	case slices.Contains(c.AllowedEnvs, composeRepoURLKey) || slices.Contains(c.AllowedEnvs, composeRepoCommitKey):
-		return launcher{}, fmt.Errorf("allowed_envs lets the deployer set %s or %s", composeRepoURLKey, composeRepoCommitKey)
 	}
 	return l, nil
 }

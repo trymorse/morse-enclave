@@ -432,7 +432,9 @@ func (s *Server) pass(pattern string, rt route) http.HandlerFunc {
 		resp, cek, err := s.send(r, rt, peer.Addr(), body, f)
 		if err != nil {
 			if r.Context().Err() != nil {
-				return
+				// why: a client that closed its side may still read; a handler that returns unwritten sends it an
+				// empty 200, which reads as a whole reply.
+				panic(http.ErrAbortHandler)
 			}
 			if errors.Is(err, seal.ErrHeadTooLarge) {
 				refuseOwn(w, errHeadTooLarge)
@@ -702,8 +704,11 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, resp *http.Respo
 		w.Header()[http.CanonicalHeaderKey(name)] = values
 	}
 	w.WriteHeader(status)
-	if err := stream(w, body, s.limits.replyStall); err != nil && r.Context().Err() == nil {
-		s.reports.RelayFailed(pattern, ReplyCut)
+	if err := stream(w, body, s.limits.replyStall); err != nil {
+		if r.Context().Err() == nil {
+			s.reports.RelayFailed(pattern, ReplyCut)
+		}
+		// why: ending normally would close a cut reply cleanly, so a client that closed only its side reads it as whole.
 		panic(http.ErrAbortHandler)
 	}
 }

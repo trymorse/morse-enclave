@@ -59,6 +59,8 @@ type legEnd struct {
 // failure, which Late yields: a stalled host's try ends at its stall deadline, so the host's breaker hears of the
 // stall even when another endpoint answered the chat. An endpoint with no next that can race it hedges with a second
 // call to itself, as the last one does.
+// why: MORS-2780. A try left running once another holds the reply sends no hedge, retry or other request
+// (upstream.WithRace), so the vendor is not paid for a call the client can never see.
 func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute, g ChatGrant, rw *replyWriter) legEnd {
 	var claim atomic.Pointer[leg]
 	silent := make(chan *leg, len(granted))
@@ -79,10 +81,10 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 		l := &leg{at: i, a: o.attempt(granted[i], g, i == len(granted)-1, !away), opened: time.Now(), role: role}
 		l.rw = claiming(rw, l.opened, func() bool { return claim.CompareAndSwap(nil, l) || claim.Load() == l })
 		legs = append(legs, l)
-		tryCtx := ctx
+		tryCtx := upstream.WithRace(ctx, func() bool { held := claim.Load(); return held != nil && held != l })
 		if o.call.Stream {
 			l.clock = new(upstream.CallClock)
-			tryCtx = upstream.WithCallClock(ctx, l.clock)
+			tryCtx = upstream.WithCallClock(tryCtx, l.clock)
 		}
 		l.rw.Header().Set(HeaderTier, o.spelling.Name(l.a.route.tier))
 		if wait := h.Wait(o.promptTokens()); away && wait > 0 {

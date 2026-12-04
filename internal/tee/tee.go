@@ -133,8 +133,11 @@ func phalaVerifier(policy attestation.Policy, pins func() attestation.IdentityPi
 		if err != nil {
 			return attestation.Verdicts[aci.SPKI]{}, err
 		}
-		keys.keep(r)
-		return pins().Judge(r)
+		verdicts, err := pins().Judge(r)
+		if err == nil {
+			keys.keep(r)
+		}
+		return verdicts, err
 	}
 }
 
