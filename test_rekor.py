@@ -343,6 +343,19 @@ class RekorTest(unittest.TestCase):
         v = self.verify(self.log.entry(self.index))
         self.assertEqual((v.log, v.index, v.boot, v.spki_sha256, v.born, v.sender, v.floor), (ORIGIN, 0, key_id(self.hpke), spki_hex(self.tls), BORN_TEXT, None, 7))
 
+    # why: bug fix: this watcher refused server 2026.12.7's boot record, whose user_data is version 2. Its pointer in
+    # morse-records names the boot by the X25519 key alone, so any other id here would not match that pointer.
+    def test_the_real_version_2_record_in_the_public_log_verifies_and_names_the_boot_its_pointer_names(self):
+        nitro.AWS_NITRO_ROOT = self.real_root
+        pins = [{"environment": "prod", "revoked": False, "tag": "server-v2026.12.7",
+                 "pcr0": "68ef6ddfc933d357ab9fc7c5cab11734ffdac5bea5f06107d18c1aee82e43baef5a7660c69baad7d6ef2c407f6d7c3dd",
+                 "pcr1": "3b4a7e1b5f13c5a1000b3ed32ef8995ee13e9876329f9bc72650b918329ef9cf4e2e4d1e1e37375dab0ba56ba0974d03",
+                 "pcr2": "84e12e394b8ae6225356d45de071f23cd963b0166790a5fc872dc14f53e14d27a39e4ae496e0507ce9d82013cb5925c3"}]
+        v = check_door.records.verify_entry(REAL_XWING_RECORD.read_bytes(), rekor.read_shards(TRUSTED_ROOT.read_bytes())[0],
+                                            rekor.make_policy(check_door.WITNESS_K, check_door.WITNESSES), "prod", [(datetime(2026, 12, 4, tzinfo=timezone.utc), pins)])
+        self.assertEqual((v.log, v.index, v.boot, v.spki_sha256, v.sender, v.floor),
+                         ("log2025-1.rekor.sigstore.dev", 231245592, "4d85492fd21d407f", "e105867312a4f098ed91035557bcae29b398620e63ab91148f11cecbafeaecdc", None, 923))
+
     def test_an_entry_under_another_log_key_is_an_unknown_log(self):
         other = Log(key=ed25519.Ed25519PrivateKey.generate())
         other.bodies = list(self.log.bodies)

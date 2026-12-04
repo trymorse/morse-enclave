@@ -3,12 +3,14 @@ package worker
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
 
 	"morse/backend/internal/billing/measure"
+	"morse/backend/internal/chat"
 	"morse/backend/internal/health"
 	"morse/backend/internal/upstream"
 )
@@ -178,7 +180,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 }
 
 func (e legEnd) failedOver() bool {
-	return e.m.Health.Outcome.FailsOver() && !brokeSeal(e.got.callErr)
+	return e.m.Health.Outcome.FailsOver() && !brokeSeal(e.got.callErr) && !errors.Is(e.got.callErr, chat.ErrSentOnce)
 }
 
 // lingering waits out the n tries an answered walk left running, yields each that failed over as it ends, and closes once

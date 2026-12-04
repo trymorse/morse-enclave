@@ -4,16 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 
 	"morse/backend/internal/capped"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/e2ee"
 	nearseal "morse/backend/internal/e2ee/near"
-	"morse/backend/internal/sse"
 	"morse/backend/internal/upstream"
 )
 
@@ -44,14 +45,14 @@ type SealedSender struct {
 var _ Sender = SealedSender{}
 
 func (s SealedSender) Stream(ctx context.Context, body []byte, header http.Header, each func([]byte) (bool, error)) error {
-	return s.Sealer.Seal(func(seal Sealing) error {
-		resp, seal, err := s.open(ctx, body, accepting(header, "text/event-stream"), seal)
+	return s.sealed(ctx, func(seal Sealing) error {
+		resp, seal, err := s.open(ctx, body, accepting(header, answerStream), seal)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
 		o := opener{seal: seal}
-		return sse.Each(resp.Body, maxEvent, sse.Refuse, func(data []byte) (bool, error) {
+		err = eventsOf(seal)(resp.Body, func(data []byte) (bool, error) {
 			if isDone(data) {
 				return each(data)
 			}
@@ -61,23 +62,23 @@ func (s SealedSender) Stream(ctx context.Context, body []byte, header http.Heade
 			}
 			return each(opened)
 		})
+		return ended(seal, answerStream, err)
 	})
 }
 
 func (s SealedSender) Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error) {
 	var opened []byte
-	err := s.Sealer.Seal(func(seal Sealing) error {
-		resp, seal, err := s.open(ctx, body, accepting(header, "application/json"), seal)
+	err := s.sealed(ctx, func(seal Sealing) error {
+		resp, seal, err := s.open(ctx, body, accepting(header, answerJSON), seal)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
 		reply, err := capped.ReadAll(resp.Body, MaxCompletionBody)
-		if err != nil {
-			return err
+		if err == nil {
+			opened, err = (&opener{seal: seal}).open(reply)
 		}
-		opened, err = (&opener{seal: seal}).open(reply)
-		return err
+		return ended(seal, answerJSON, err)
 	})
 	return opened, err
 }
@@ -90,12 +91,19 @@ func (s SealedSender) open(ctx context.Context, body []byte, header http.Header,
 	if err != nil {
 		return nil, nil, err
 	}
-	seal.Forward(header.Set)
-	resp, err := s.Endpoint.Open(upstream.WithoutEgress(ctx), upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: sealed})
-	if err != nil {
+	if err := bind(seal, sealed); err != nil {
 		return nil, nil, err
 	}
-	if err := seal.Confirm(resp.Header.Get); err != nil {
+	seal.Forward(header.Set)
+	resp, err := s.Endpoint.Open(upstream.WithoutEgress(ctx), upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: sealed})
+	if errors.Is(err, upstream.ErrNotSent) {
+		return nil, nil, err
+	}
+	sent(ctx, seal)
+	if err != nil {
+		return nil, nil, sentOnce(seal, err)
+	}
+	if err := confirm(seal, resp, header.Get("Accept")); err != nil {
 		resp.Body.Close()
 		return nil, nil, brokenSeal(err.Error())
 	}
@@ -288,9 +296,10 @@ func sealedThroughout(set map[string]json.RawMessage, seal Sealing) bool {
 }
 
 type opener struct {
-	seal  Sealing
-	id    string
-	sawID bool
+	seal    Sealing
+	id      string
+	sawID   bool
+	objects int
 }
 
 var (
@@ -309,6 +318,13 @@ type usageShape map[string]usageShape
 type fieldChecks map[string]func(json.RawMessage) bool
 
 func (o *opener) open(data []byte) ([]byte, error) {
+	// why: everything below drops or rewrites members, and the e2ee_mac covers the object as it came.
+	bound, isBound := o.seal.(BoundSealing)
+	if isBound {
+		if err := bound.CheckMAC(data); err != nil {
+			return nil, brokenSeal(err.Error())
+		}
+	}
 	g := gate{sealed: o.seal}
 	if !g.passes(data) {
 		return nil, brokenSeal("a reply field is not ciphertext")
@@ -322,13 +338,20 @@ func (o *opener) open(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	var id string
-	if raw, ok := opened["id"]; ok {
+	raw, named := opened["id"]
+	if named {
 		json.Unmarshal(raw, &id)
 		if o.sawID && id != o.id {
 			return nil, brokenSeal("a frame's id is not the first frame's")
 		}
+	}
+	if isBound && o.objects > 0 && named != o.sawID {
+		return nil, brokenSeal("a frame's id is not the first frame's")
+	}
+	if named {
 		o.id, o.sawID = id, true
 	}
+	o.objects++
 	if raw, ok := reply["usage"]; ok && string(raw) != "null" {
 		if opened["usage"], err = counts(raw, openedUsage); err != nil {
 			return nil, err
@@ -340,6 +363,9 @@ func (o *opener) open(data []byte) ([]byte, error) {
 		}
 	}
 	raw, ok := reply["choices"]
+	if isBound && ok && (len(raw) == 0 || raw[0] != '[') {
+		return nil, brokenSeal("choices is not an array")
+	}
 	if !ok {
 		return json.Marshal(opened)
 	}
@@ -350,7 +376,12 @@ func (o *opener) open(data []byte) ([]byte, error) {
 	openedChoices := make([]map[string]json.RawMessage, len(choices))
 	for i, choice := range choices {
 		index := i
-		json.Unmarshal(choice["index"], &index)
+		if raw, ok := choice["index"]; ok && isBound {
+			index = indexByValue(raw, i)
+			choice["index"] = json.RawMessage(strconv.Itoa(index))
+		} else if ok {
+			json.Unmarshal(raw, &index)
+		}
 		if openedChoices[i], err = kept(choice, openedChoiceFields); err != nil {
 			return nil, err
 		}

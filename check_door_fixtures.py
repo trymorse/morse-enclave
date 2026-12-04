@@ -46,6 +46,9 @@ GTS = ("pki.goog", "https://dv.acme-v02.api.pki.goog/account/2")
 CAA = [f'0 issue "{ca}; accounturi={uri}; validationmethods=dns-01"' for ca, uri in (LE, GTS)] + ['0 issuewild ";"', '0 iodef "mailto:security@trymorse.ai"']
 SOURCE = next(p for p in (HERE, HERE.parents[2]) if (p / "go.mod").exists())
 REAL_DOCUMENT = SOURCE / "internal/nitro/verify/testdata/nitro_document.b64"
+REAL_XWING_DOCUMENT = SOURCE / "internal/nitro/verify/testdata/nitro_document_v2.b64"
+REAL_XWING_RECORD = SOURCE / "internal/nitro/verify/testdata/door_record_v2.json"
+TRUSTED_ROOT = SOURCE / "internal/pinsig/sigstore_trusted_root.json"
 TWIN = SOURCE / "internal/door/watch/testdata/twin.json" if SOURCE != HERE else None
 WATCHER_TRUST = SOURCE / "internal/door/testdata/watcher_trust.json" if SOURCE != HERE else None
 ORIGIN = "log.test.example"
@@ -201,7 +204,7 @@ def sealed(doc, born, sender, floor):
     return sign(cbor2.dumps(payload), key)
 
 
-def document(hpke, tls, environment="prod", pcrs=PROD_PCRS, signer=(SIGNER_KEY, SIGNER), public_key=None, made=None):
+def document(hpke, tls, environment="prod", pcrs=PROD_PCRS, signer=(SIGNER_KEY, SIGNER), public_key=None, made=None, xwing_sha256=None):
     key, cert = signer
     SIGNERS[cert.public_bytes(DER)] = key
     payload = cbor2.dumps({
@@ -209,7 +212,7 @@ def document(hpke, tls, environment="prod", pcrs=PROD_PCRS, signer=(SIGNER_KEY, 
         "pcrs": dict(enumerate(pcrs)), "certificate": cert.public_bytes(DER),
         "cabundle": [ROOT.public_bytes(DER)],
         "public_key": public_key if public_key is not None else spki(tls),
-        "user_data": f"morse-proxy-hpke-v1|{environment}|".encode() + hpke, "nonce": None,
+        "user_data": f"morse-proxy-hpke-v{1 if xwing_sha256 is None else 2}|{environment}|".encode() + hpke + (xwing_sha256 or b""), "nonce": None,
     })
     return sign(payload, key)
 
@@ -488,7 +491,7 @@ class Door:
         log = log or self.log
         try:
             payload = payload_of(base64.b64decode(record["document"]))
-            spki_sha256, boot = hashlib.sha256(payload["public_key"]).hexdigest(), key_id(payload["user_data"][-32:])
+            spki_sha256, boot = hashlib.sha256(payload["public_key"]).hexdigest(), key_id(payload["user_data"].split(b"|", 2)[2][:32])
         except Exception:
             spki_sha256, boot = "0" * 64, "0" * 16
         index = log.add(hashed_rekord(digest or check_door.records.record_digest(spki_sha256), certificate_der or record_certificate(record)))

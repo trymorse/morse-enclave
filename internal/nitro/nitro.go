@@ -104,10 +104,14 @@ type Self struct {
 	Attester    Attester
 	Identity    *seal.Identity
 	Environment string
+	// why: websites, installed apps, doors and watchers that read only version 1 refuse a document naming an X-Wing
+	// key, so nothing production builds sets this until they all read version 2. A field the enclave's own code sets,
+	// not a runtime flag, since the host must not choose what the enclave attests.
+	PublishXWing bool
 }
 
 func (s Self) Attest(ctx context.Context, tls, nonce []byte) ([]byte, error) {
-	return s.Attester.Attest(ctx, s.Environment, s.Identity.PublicKey(), s.Identity.XWingPublicKey(), tls, nonce)
+	return s.Attester.Attest(ctx, s.Environment, s.Identity.PublicKey(), s.XWingPublicKey(), tls, nonce)
 }
 
 func (s Self) Time(document []byte) (time.Time, error) { return s.Attester.Time(document) }
@@ -118,4 +122,9 @@ func (s Self) Peer(document []byte, expect verify.Expectation) ([]byte, verify.K
 
 func (s Self) Open(sealed []byte) (seal.Request, error) { return s.Identity.Open(sealed) }
 
-func (s Self) XWingPublicKey() []byte { return s.Identity.XWingPublicKey() }
+func (s Self) XWingPublicKey() []byte {
+	if !s.PublishXWing {
+		return nil
+	}
+	return s.Identity.XWingPublicKey()
+}

@@ -14,6 +14,7 @@ import (
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/attestation"
+	"morse/backend/internal/chat"
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/upstream"
 )
@@ -73,6 +74,13 @@ func (p *pins) servers(ctx context.Context, fresh bool) (served, error) {
 	return now, nil
 }
 
+// why: a chat that is not resent leaves the next one to read the list again, rather than pin the refused sessions.
+func (p *pins) forget() {
+	p.mu.Lock()
+	p.read = time.Time{}
+	p.mu.Unlock()
+}
+
 // why: reads as the provider being unavailable, so a model's next endpoint is tried.
 func unreachable(ctx context.Context, cause error) error {
 	if ctx.Err() != nil {
@@ -109,6 +117,7 @@ func (s pinnedSender) Complete(ctx context.Context, body []byte, header http.Hea
 }
 
 // why: the gateway answers 412 before it forwards anything, so the one retry on a fresh list sends nothing twice.
+// A relay-sealed E2EE 2.1 chat is never resent, as its approved plan requires, so it stops at the first 412.
 func (s pinnedSender) send(ctx context.Context, body []byte, call func([]byte) error) error {
 	for fresh := false; ; fresh = true {
 		now, err := s.pins.servers(ctx, fresh)
@@ -123,6 +132,10 @@ func (s pinnedSender) send(ctx context.Context, body []byte, call func([]byte) e
 		switch {
 		case !errors.Is(err, errSessionNotAccepted):
 			return err
+		case errors.Is(err, chat.ErrSentOnce):
+			s.pins.forget()
+			// why: errSessionNotAccepted tells a client its own pins went stale, and these are not the client's.
+			return fmt.Errorf("%w: %w: phala: the gateway kept none of the sessions the chat pinned", chat.ErrSentOnce, apierr.ErrUpstreamUnavailable)
 		case fresh:
 			// why: errSessionNotAccepted tells a client its own pins went stale, and these are not the client's.
 			return unreachable(ctx, errors.New("phala: the gateway kept none of the sessions it had just listed"))

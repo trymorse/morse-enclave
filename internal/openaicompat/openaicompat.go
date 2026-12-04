@@ -89,7 +89,7 @@ type Provider struct {
 
 var _ chat.Provider = (*Provider)(nil)
 
-func (p *Provider) Stream(ctx context.Context, c chat.Call, emit func(chat.Chunk) error) (chat.Usage, error) {
+func (p *Provider) Stream(ctx context.Context, c chat.Call, emit func(chat.Chunk) error) (_ chat.Usage, failure error) {
 	if err := p.admit(c); err != nil {
 		return chat.Usage{}, err
 	}
@@ -99,6 +99,8 @@ func (p *Provider) Stream(ctx context.Context, c chat.Call, emit func(chat.Chunk
 	}
 	s := &stream{p: p, emit: emit, opened: opening{}, calls: openedCalls{}, fixes: p.replyFixes(c),
 		head: morseHead{id: chat.NewReplyID(), model: c.Model, object: "chat.completion.chunk", created: time.Now().Unix()}}
+	ctx, keep := admitting(ctx, c)
+	defer func() { failure = keep(failure) }()
 	if err := p.Sender.Stream(ctx, body, p.headers(c), s.event); err != nil {
 		// why: a finish held for the usage chunk that never came is the reply's only finish_reason; an error
 		// after it must not take it from the client.
@@ -297,7 +299,7 @@ func (a *reasoningAnswer) answerFromReasoning(d chat.Delta) (string, bool) {
 	return a.thought.String(), true
 }
 
-func (p *Provider) Complete(ctx context.Context, c chat.Call) (chat.Chunk, chat.Usage, error) {
+func (p *Provider) Complete(ctx context.Context, c chat.Call) (_ chat.Chunk, _ chat.Usage, failure error) {
 	if p.StreamsOnly {
 		return p.completeByStream(ctx, c)
 	}
@@ -308,6 +310,8 @@ func (p *Provider) Complete(ctx context.Context, c chat.Call) (chat.Chunk, chat.
 	if err != nil {
 		return chat.Chunk{}, chat.Usage{}, err
 	}
+	ctx, keep := admitting(ctx, c)
+	defer func() { failure = keep(failure) }()
 	body, err := p.Sender.Complete(ctx, reqBody, p.headers(c))
 	if err != nil {
 		return chat.Chunk{}, chat.Usage{}, err

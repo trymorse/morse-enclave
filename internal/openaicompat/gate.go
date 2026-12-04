@@ -69,7 +69,8 @@ func unknownFieldsOf(data []byte, params chat.E2EE) (unknown []string, sealed bo
 
 const macField = "e2ee_mac"
 
-// why: the client holds the key a 2.1 e2ee_mac is checked with, so the relay checks only that each success object carries one, in lowercase hex.
+// why: only the client holds the key of a verbatim reply's 2.1 e2ee_mac, so this gate checks its shape alone. A reply
+// the relay sealed has had the e2ee_mac verified over the object as it came before it reaches here.
 func macOf(params chat.E2EE) func(map[string]json.RawMessage) bool {
 	if m, ok := params.(interface{ SealsMAC() bool }); !ok || !m.SealsMAC() {
 		return func(map[string]json.RawMessage) bool { return true }

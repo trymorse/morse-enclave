@@ -176,8 +176,12 @@ func (g phalaGate) Holds(key []byte) bool {
 	return held
 }
 
-func (g phalaGate) HeldX25519() (*ecdh.PublicKey, bool) {
-	held, ok := g.firstHeld(func(k aci.Key) bool { return k.Algo == e2ee.X25519.Algo() })
+func (g phalaGate) HeldX25519() (*ecdh.PublicKey, bool) { return g.heldUnder(e2ee.X25519.Algo()) }
+
+func (g phalaGate) HeldX25519V21() (*ecdh.PublicKey, bool) { return g.heldUnder(e2ee.AlgoV21) }
+
+func (g phalaGate) heldUnder(algo string) (*ecdh.PublicKey, bool) {
+	held, ok := g.firstHeld(func(k aci.Key) bool { return k.Algo == algo })
 	if !ok {
 		return nil, false
 	}

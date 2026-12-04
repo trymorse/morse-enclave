@@ -81,7 +81,7 @@ func Seal(recipient *ecdh.PublicKey, aad AAD, plaintext []byte) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	gcm, err := fieldCipher(ephemeral, recipient)
+	gcm, err := fieldCipher(ephemeral, recipient, nil, suites[X25519].info)
 	if err != nil {
 		return "", err
 	}
@@ -95,6 +95,10 @@ func Open(recipient *ecdh.PrivateKey, aad AAD, sealed string) ([]byte, error) {
 	if aad.suite != X25519 {
 		return nil, errSuiteNotSealable
 	}
+	return open(recipient, aad.Bytes(), nil, suites[X25519].info, sealed)
+}
+
+func open(recipient *ecdh.PrivateKey, aad, salt []byte, info, sealed string) ([]byte, error) {
 	raw, err := hex.DecodeString(sealed)
 	if err != nil {
 		return nil, err
@@ -107,20 +111,20 @@ func Open(recipient *ecdh.PrivateKey, aad AAD, sealed string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	gcm, err := fieldCipher(recipient, ephemeral)
+	gcm, err := fieldCipher(recipient, ephemeral, salt, info)
 	if err != nil {
 		return nil, err
 	}
 	nonce, ciphertext := raw[ephemeralLen:ephemeralLen+gcmNonceLen], raw[ephemeralLen+gcmNonceLen:]
-	return gcm.Open(nil, nonce, ciphertext, aad.Bytes())
+	return gcm.Open(nil, nonce, ciphertext, aad)
 }
 
-func fieldCipher(private *ecdh.PrivateKey, public *ecdh.PublicKey) (cipher.AEAD, error) {
+func fieldCipher(private *ecdh.PrivateKey, public *ecdh.PublicKey, salt []byte, info string) (cipher.AEAD, error) {
 	shared, err := private.ECDH(public)
 	if err != nil {
 		return nil, err
 	}
-	key, err := hkdf.Key(sha256.New, shared, nil, suites[X25519].info, aesKeyLen)
+	key, err := hkdf.Key(sha256.New, shared, salt, info, aesKeyLen)
 	if err != nil {
 		return nil, err
 	}

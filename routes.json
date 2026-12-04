@@ -116,6 +116,7 @@
         "private": {
           "prompt_micros_per_mtok": 1200000,
           "cached_prompt_micros_per_mtok": 36000,
+          "cache_write_prompt_micros_per_mtok": 1500000,
           "completion_micros_per_mtok": 3600000
         }
       },
@@ -1941,62 +1942,6 @@
           "requires_plan": "pro",
           "tier": "e2ee",
           "upstream_model": "kimi-k3-1-pro"
-        }
-      ]
-    },
-    {
-      "id": "minimax/minimax-m3.1-flash",
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "lab": "MiniMax",
-      "label": "MiniMax M3.1 Flash",
-      "open_weights": true,
-      "reasoning_efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 150000,
-          "cached_prompt_micros_per_mtok": 15000,
-          "completion_micros_per_mtok": 600000
-        }
-      },
-      "uncensored": false,
-      "endpoints": [
-        {
-          "id": "wafer",
-          "api_key_env": "WAFER_API_KEY",
-          "base_url": "https://pass.wafer.ai",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 943718,
-          "openrouter_id": "minimax/minimax-m3.1-flash",
-          "provider": "wafer",
-          "provider_name": "wafer",
-          "quantization": "unknown",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "logit_bias",
-            "min_p",
-            "repetition_penalty",
-            "top_k"
-          ],
-          "tier": "private",
-          "upstream_model": "MiniMax-M3.1-Flash"
         }
       ]
     },
@@ -10020,11 +9965,6 @@
       "name": "kimi-k3-1-pro",
       "model": "moonshotai/kimi-k3.1-pro",
       "endpoint": "tinfoil"
-    },
-    {
-      "name": "minimax-m3.1-flash",
-      "model": "minimax/minimax-m3.1-flash",
-      "endpoint": "wafer"
     },
     {
       "name": "mimo-v2.6-pro",

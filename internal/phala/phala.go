@@ -125,6 +125,7 @@ type Route struct {
 type Keys interface {
 	Holds(key []byte) bool
 	HeldX25519() (*ecdh.PublicKey, bool)
+	HeldX25519V21() (*ecdh.PublicKey, bool)
 	Keyset(digest aci.Hash) (aci.Keyset, bool)
 }
 
@@ -271,6 +272,32 @@ func (s sealer) Seal(call func(openaicompat.Sealing) error) error {
 	}
 	return call(sealing{Params: params, client: client, model: model, name: s.model})
 }
+
+// why: the quote does not cover the report's list of supported versions, so the attested keyset alone says whether
+// 2.1 is served (Phala private-ai-gateway spec/e2ee-v2.md §10.1).
+func (s sealer) SealV21(call func(openaicompat.Sealing) error) error {
+	if s.keys == nil {
+		return s.Seal(call)
+	}
+	service, ok := s.keys.HeldX25519V21()
+	if !ok {
+		return s.Seal(call)
+	}
+	client, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	seal, err := e2ee.NewV21(rand.Reader, client, service, s.model, time.Now().Unix())
+	if err != nil {
+		return err
+	}
+	return call(seal)
+}
+
+var (
+	_ openaicompat.V21Sealer    = sealer{}
+	_ openaicompat.BoundSealing = (*e2ee.V21)(nil)
+)
 
 type sealing struct {
 	e2ee.Params

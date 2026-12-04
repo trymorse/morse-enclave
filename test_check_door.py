@@ -467,6 +467,27 @@ class RecordsTest(Fixture):
         out = self.door.run()[1]
         self.assertIn(self.ignored(index, "document: the document's user_data does not name a prod HPKE key"), out)
 
+    # why: bug fix: server 2026.12.7 attested user_data version 2, and this watcher refused its live documents and its record.
+    def test_a_real_aws_document_with_version_2_user_data_is_read_live_and_names_its_boot_by_the_x25519_key(self):
+        nitro.AWS_NITRO_ROOT = self.real_root
+        real = base64.b64decode(REAL_XWING_DOCUMENT.read_text())
+        pins = [{"environment": "prod", "revoked": False, "tag": "server-v2026.12.7",
+                 "pcr0": "68ef6ddfc933d357ab9fc7c5cab11734ffdac5bea5f06107d18c1aee82e43baef5a7660c69baad7d6ef2c407f6d7c3dd",
+                 "pcr1": "3b4a7e1b5f13c5a1000b3ed32ef8995ee13e9876329f9bc72650b918329ef9cf4e2e4d1e1e37375dab0ba56ba0974d03",
+                 "pcr2": "84e12e394b8ae6225356d45de071f23cd963b0166790a5fc872dc14f53e14d27a39e4ae496e0507ce9d82013cb5925c3"}]
+        made = datetime(2026, 12, 4, 1, 5, 24, 132000, timezone.utc)
+        live = check_door.records.live_boot(real, "prod", [(made - timedelta(days=1), pins)], made + timedelta(minutes=1))
+        self.assertEqual(live, check_door.records.Live("e105867312a4f098ed91035557bcae29b398620e63ab91148f11cecbafeaecdc", "09226d9ce1701f35", None))
+
+    # why: bug fix: as above, for a record and its pointer, whose boot id morse-records and a version 1 sender name by the X25519 key.
+    def test_a_version_2_boot_s_record_covers_its_key_and_its_live_document(self):
+        doc = document(self.door.hpke[2], self.door.tls, xwing_sha256=hashlib.sha256(b"x-wing").digest())
+        self.door.add(self.door.record(doc, key_id(self.door.hpke[1]), 8))
+        self.door.live.append(doc)
+        out = self.passes("morse-records has 3 prod pointers, and 3 of their entries verify.")
+        self.assertNotIn("NOTE", out)
+        self.assertIn(key_id(self.door.hpke[2]), self.door.state()["boots"])
+
     def test_a_pointer_whose_entry_is_not_in_the_log_fails_its_certificate(self):
         tls = self.door.needed(ec.generate_private_key(ec.SECP256R1()))
         self.door.pointers.append({"log": ORIGIN, "index": 99, "spki_sha256": spki_hex(tls), "boot": key_id(self.door.hpke[2])})

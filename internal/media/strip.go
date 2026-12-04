@@ -3,7 +3,9 @@ package media
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"net/http"
 
 	"morse/backend/internal/upstream"
 )
@@ -180,4 +182,34 @@ func stripWebP(data []byte) (out []byte, signed, ok bool) {
 	}
 	binary.LittleEndian.PutUint32(out[4:], uint32(len(out)-8))
 	return out, signed, true
+}
+
+const MaxPicturePixels = 50_000_000
+
+var (
+	ErrNotPicture        = errors.New("media: not a PNG, JPEG or WebP picture")
+	ErrUnreadablePicture = errors.New("media: a picture whose structure could not be read")
+	ErrPictureTooBig     = errors.New("media: a picture over the pixel limit")
+)
+
+// why: Scrub is for pictures people send us rather than ones a model made, so it drops a C2PA record along with every
+// other chunk that is not needed to draw the picture, where ImageOf keeps a signed image whole.
+func Scrub(data []byte) (cleaned []byte, mime string, err error) {
+	mime = http.DetectContentType(data)
+	strip := strippers[mime]
+	if strip == nil {
+		return nil, "", ErrNotPicture
+	}
+	cleaned, _, ok := strip(data)
+	if !ok {
+		return nil, "", ErrUnreadablePicture
+	}
+	w, h, ok := imageSize(cleaned)
+	if !ok {
+		return nil, "", ErrUnreadablePicture
+	}
+	if w*h > MaxPicturePixels {
+		return nil, "", ErrPictureTooBig
+	}
+	return cleaned, mime, nil
 }

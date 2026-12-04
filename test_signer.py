@@ -23,7 +23,6 @@ from check_door_fixtures import *  # noqa: E402,F403
 
 DOOR_TESTDATA = SOURCE / "internal/door/testdata"
 LIVE = SOURCE / "internal/pinsbranch/testdata"
-TRUSTED_ROOT = SOURCE / "internal/pinsig/sigstore_trusted_root.json"
 REAL_COMMIT = "1297f803b23d81fa647eacc6af2f73b9d0fdea72"
 REAL_RUN = "https://github.com/trymorse/morse-pins/actions/runs/42775637517/attempts/1"
 

@@ -79,11 +79,14 @@ def verified(document):
 
 
 def hpke_key_id(payload, environment):
-    prefix = f"morse-proxy-hpke-v1|{environment}|".encode()
     user_data = payload.get("user_data") or b""
-    if not user_data.startswith(prefix) or len(user_data) != len(prefix) + 32:
-        raise Refused(f"the document's user_data does not name a {environment} HPKE key")
-    return hashlib.sha256(user_data[len(prefix):]).hexdigest()[:16]
+    # why: version 2 appends the SHA-256 of an X-Wing key to version 1's 32-byte X25519 key, and a boot's id stays the
+    # X25519 key's in both, which pointers and a handed key's sender name.
+    for version, length in ((1, 32), (2, 64)):
+        prefix = f"morse-proxy-hpke-v{version}|{environment}|".encode()
+        if user_data.startswith(prefix) and len(user_data) == len(prefix) + length:
+            return hashlib.sha256(user_data[len(prefix):][:32]).hexdigest()[:16]
+    raise Refused(f"the document's user_data does not name a {environment} HPKE key")
 
 
 def canonical_time(born):

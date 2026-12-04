@@ -45,6 +45,7 @@ type Call struct {
 	Settings       []string
 	CacheKey       string
 	CarryReasoning bool
+	AdmitsE2EEV21  bool
 }
 
 var (

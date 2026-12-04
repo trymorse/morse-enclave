@@ -27,6 +27,7 @@ const (
 	Version          = "2"
 	Version21        = "2.1"
 	HeaderRequestKey = "X-E2EE-Request-Key"
+	AlgoV21          = "x25519-aes-256-gcm-hkdf-sha256-v2.1"
 	Protocol         = "phala-aci-v2"
 )
 
@@ -109,6 +110,10 @@ func NewParams(client *ecdh.PrivateKey, model *ecdh.PublicKey, ts int64) (Params
 	}
 	nonce := make([]byte, hex.DecodedLen(nonceHexLen))
 	rand.Read(nonce)
+	return newParams(client, model, nonce, ts), nil
+}
+
+func newParams(client *ecdh.PrivateKey, model *ecdh.PublicKey, nonce []byte, ts int64) Params {
 	return Params{
 		suite:     X25519,
 		clientKey: hex.EncodeToString(client.PublicKey().Bytes()),
@@ -116,7 +121,7 @@ func NewParams(client *ecdh.PrivateKey, model *ecdh.PublicKey, ts int64) (Params
 		nonce:     hex.EncodeToString(nonce),
 		timestamp: strconv.FormatInt(ts, 10),
 		ts:        ts,
-	}, nil
+	}
 }
 
 func (p Params) Suite() Suite { return p.suite }
@@ -275,7 +280,7 @@ func (p Params) Confirm(get func(name string) string) error {
 // why: Phala lists its 2.1 key under the suite name with a -v2.1 suffix (issue #1177), so a 2.1 reply names that.
 func (p Params) Algo() string {
 	if p.IsV21() {
-		return p.suite.Algo() + "-" + "v" + Version21
+		return AlgoV21
 	}
 	return p.suite.Algo()
 }

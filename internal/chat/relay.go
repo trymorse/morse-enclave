@@ -12,6 +12,8 @@ import (
 var (
 	ErrSealBroken    = errors.New("the sealed reply broke its seal")
 	ErrUnsealedReply = fmt.Errorf("%w: it carried a generated field that is not ciphertext", ErrSealBroken)
+	// why: the approved plan for Phala E2EE 2.1 never sends a relay-sealed 2.1 chat again, so its first failure stands.
+	ErrSentOnce = errors.New("the call may not be sent again")
 )
 
 type Mismatch struct {
