@@ -1401,7 +1401,7 @@
       ],
       "lab": "Z.ai",
       "label": "GLM 5.3 Uncensored",
-      "method": "fine-tuned",
+      "method": "abliterated",
       "open_weights": true,
       "picks": [
         "e2ee"
@@ -4693,12 +4693,14 @@
     },
     {
       "id": "qwen/qwen3.8-27b-uncensored",
+      "base_model": "qwen/qwen3.8-27b",
       "input_modalities": [
         "text",
         "image"
       ],
       "lab": "Alibaba",
       "label": "Qwen3.8 27B Uncensored",
+      "method": "abliterated",
       "open_weights": true,
       "reasoning_efforts": [
         "low",
