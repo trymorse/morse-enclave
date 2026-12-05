@@ -92,8 +92,9 @@ func Outcomes() []Outcome { return outcomeNames.Values() }
 func ParseOutcome(name string) (Outcome, bool) { return outcomeNames.Parse(name) }
 
 const (
-	MinDecodeTokens = 200
-	MaxDecodeRate   = 2000
+	MinDecodeTokens  = 200
+	MaxDecodeRate    = 2000
+	maxBufferedCalls = 10000
 )
 
 type Observation struct {
@@ -133,12 +134,25 @@ func (o Observation) Healthy() bool { return o.Recorded() == OK }
 // TripsBreaker is whether the observation counts as a failure of its endpoint.
 func (o Observation) TripsBreaker() bool { return o.Recorded().TripsBreaker() }
 
+type CallEvent struct {
+	At      time.Time
+	Host    string
+	Model   string
+	Path    Path
+	Outcome Outcome
+}
+
 type Recorder struct {
 	mu     sync.Mutex
 	meters map[Key]*Meter
+	clock  func() time.Time
 }
 
 func NewRecorder() *Recorder { return &Recorder{meters: map[Key]*Meter{}} }
+
+func NewRecorderAt(now func() time.Time) *Recorder {
+	return &Recorder{meters: map[Key]*Meter{}, clock: now}
+}
 
 func (r *Recorder) Meter(k Key) *Meter {
 	if r == nil {
@@ -148,17 +162,26 @@ func (r *Recorder) Meter(k Key) *Meter {
 	defer r.mu.Unlock()
 	m, ok := r.meters[k]
 	if !ok {
-		m = &Meter{key: k}
+		m = &Meter{key: k, clock: r.clock}
 		r.meters[k] = m
 	}
 	return m
 }
 
 type Meter struct {
-	key     Key
-	series  [pathCount][outcomeCount]atomic.Pointer[series]
-	mu      sync.Mutex
-	refused map[string]uint64
+	key         Key
+	clock       func() time.Time
+	recordCalls atomic.Bool
+	series      [pathCount][outcomeCount]atomic.Pointer[series]
+	mu          sync.Mutex
+	refused     map[string]uint64
+	calls       []CallEvent
+}
+
+func (m *Meter) RecordCalls() {
+	if m != nil {
+		m.recordCalls.Store(true)
+	}
 }
 
 // Key is the series key the meter flushes under. A nil meter, one no recorder made, has none.
@@ -215,6 +238,21 @@ func (m *Meter) Observe(o Observation) {
 	if o.FailedOver {
 		s.failedOver.Add(1)
 	}
+	if m.recordCalls.Load() {
+		at := time.Now()
+		if m.clock != nil {
+			at = m.clock()
+		}
+		event := CallEvent{At: at, Host: m.key.Host, Model: m.key.Model, Path: o.Path, Outcome: o.Recorded()}
+		m.mu.Lock()
+		if len(m.calls) >= maxBufferedCalls {
+			copy(m.calls, m.calls[1:])
+			m.calls[len(m.calls)-1] = event
+		} else {
+			m.calls = append(m.calls, event)
+		}
+		m.mu.Unlock()
+	}
 }
 
 func (m *Meter) Refused(why string) {
@@ -248,6 +286,22 @@ func (r *Recorder) DrainRefused() []RefusedRow {
 			rows = append(rows, RefusedRow{Key: m.key, Why: why, N: n})
 		}
 		m.refused = nil
+		m.mu.Unlock()
+	}
+	return rows
+}
+
+func (r *Recorder) DrainCalls() []CallEvent {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var rows []CallEvent
+	for _, m := range r.meters {
+		m.mu.Lock()
+		rows = append(rows, m.calls...)
+		m.calls = nil
 		m.mu.Unlock()
 	}
 	return rows

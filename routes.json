@@ -1011,7 +1011,6 @@
     },
     {
       "id": "abliteration/abliterated-model",
-      "flag": "abliteration_models",
       "input_modalities": [
         "text",
         "image"
@@ -1060,7 +1059,6 @@
     },
     {
       "id": "abliteration/abliterated-model-large-flash",
-      "flag": "abliteration_models",
       "input_modalities": [
         "text",
         "image"
@@ -1113,7 +1111,6 @@
     },
     {
       "id": "abliteration/abliterated-model-large-v2",
-      "flag": "abliteration_models",
       "input_modalities": [
         "text"
       ],
@@ -1162,7 +1159,6 @@
     {
       "id": "z-ai/glm-5.3-flash-uncensored",
       "base_model": "z-ai/glm-5.3-flash",
-      "flag": "heabsy_models",
       "input_modalities": [
         "text",
         "image"
@@ -1216,7 +1212,6 @@
     {
       "id": "xiaomi/mimo-v2.6-flash-uncensored",
       "base_model": "xiaomi/mimo-v2.6-flash",
-      "flag": "heabsy_models",
       "input_modalities": [
         "text",
         "image"
@@ -1666,7 +1661,6 @@
     {
       "id": "deepseek-ai/deepseek-v4.1-flash-uncensored",
       "base_model": "deepseek/deepseek-v4.1-flash",
-      "flag": "heabsy_models",
       "input_modalities": [
         "text",
         "image"
@@ -8336,7 +8330,6 @@
       "id": "alibaba/z-image-spicy",
       "adult": true,
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "spicyapi.ai",
       "label": "Z Image Spicy",
@@ -8362,7 +8355,6 @@
       "id": "alibaba/z-image-spicy-pro",
       "adult": true,
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "spicyapi.ai",
       "label": "Z Image Spicy Pro",
@@ -8388,7 +8380,6 @@
       "id": "alibaba/qwen-image-edit-spicy",
       "adult": true,
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "spicyapi.ai",
       "label": "Qwen Image Edit Spicy",
@@ -8694,7 +8685,6 @@
     {
       "id": "bytedance/seedream-5.5",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "ByteDance",
       "label": "Seedream 5.5",
@@ -8722,7 +8712,6 @@
     {
       "id": "klingai/kling-image-4.0",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "Kling AI",
       "label": "Kling Image 4.0",
@@ -8777,7 +8766,6 @@
     {
       "id": "black-forest-labs/flux-3-klein",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "Black Forest Labs",
       "label": "FLUX 3 [klein]",
@@ -8806,7 +8794,6 @@
     {
       "id": "openai/gpt-image-2.6-sunburst",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "OpenAI",
       "label": "GPT Image 2.6 Sunburst",
@@ -8889,7 +8876,6 @@
     {
       "id": "x-ai/grok-imagine-image",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "xAI",
       "label": "Grok Imagine Image",
@@ -8915,7 +8901,6 @@
     {
       "id": "microsoft/mai-image-2.7",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "Microsoft",
       "label": "MAI Image 2.7",
@@ -8967,7 +8952,6 @@
     {
       "id": "circlestone-labs/anima-turbo-uncensored",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "image",
       "lab": "CircleStone Labs",
       "label": "Anima Turbo Uncensored",
@@ -8992,7 +8976,6 @@
     {
       "id": "bytedance/seedance-2.0-fast",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "ByteDance",
       "label": "Seedance 2.0 Fast",
@@ -9025,7 +9008,6 @@
     {
       "id": "bytedance/seedance-2.0-mini",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "ByteDance",
       "label": "Seedance 2.0 Mini",
@@ -9058,7 +9040,6 @@
     {
       "id": "bytedance/seedance-2.5-flash",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "ByteDance",
       "label": "Seedance 2.5 Flash",
@@ -9087,7 +9068,6 @@
     {
       "id": "google/gemini-omni-flash-1.2",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "Google",
       "label": "Gemini Omni Flash 1.2",
@@ -9116,7 +9096,6 @@
     {
       "id": "heygen/heygen-video-1",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "HeyGen",
       "label": "HeyGen Video 1",
@@ -9151,7 +9130,6 @@
     {
       "id": "prunaai/p-video-2-pro",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "Pruna AI",
       "label": "P Video 2 Pro",
@@ -9181,7 +9159,6 @@
     {
       "id": "minimax/h3",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "MiniMax",
       "label": "MiniMax H3",
@@ -9213,7 +9190,6 @@
     {
       "id": "bytedance/seedance-2.5-uncensored",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "ByteDance",
       "label": "Seedance 2.5 Uncensored",
@@ -9242,7 +9218,6 @@
     {
       "id": "bytedance/seedance-2.0-fast-uncensored",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "ByteDance",
       "label": "Seedance 2.0 Fast Uncensored",
@@ -9271,7 +9246,6 @@
     {
       "id": "bytedance/seedance-2.0-mini-uncensored",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "ByteDance",
       "label": "Seedance 2.0 Mini Uncensored",
@@ -9300,7 +9274,6 @@
     {
       "id": "prunaai/p-video-2-pro-uncensored",
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "Pruna AI",
       "label": "P Video 2 Pro Uncensored",
@@ -9330,7 +9303,6 @@
       "id": "alibaba/wan-3.0-spicy",
       "adult": true,
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "spicyapi.ai",
       "label": "Wan 3.0 Spicy",
@@ -9360,7 +9332,6 @@
       "id": "bytedance/seedance-2.5-spicy",
       "adult": true,
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "spicyapi.ai",
       "label": "Seedance 2.5 Spicy",
@@ -9390,7 +9361,6 @@
       "id": "minimax/h3-spicy",
       "adult": true,
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "spicyapi.ai",
       "label": "MiniMax H3 Spicy",
@@ -9420,7 +9390,6 @@
       "id": "lightricks/ltx-2.3-spicy",
       "adult": true,
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "spicyapi.ai",
       "label": "LTX 2.3 Spicy",
@@ -9450,7 +9419,6 @@
       "id": "vidu/q3-spicy",
       "adult": true,
       "app_only": true,
-      "flag": "new_media_models",
       "kind": "video",
       "lab": "spicyapi.ai",
       "label": "Vidu Q3 Spicy",
