@@ -7299,9 +7299,9 @@
       ],
       "prices": {
         "anon": {
-          "prompt_micros_per_mtok": 2000000,
-          "cached_prompt_micros_per_mtok": 100000,
-          "completion_micros_per_mtok": 10000000
+          "prompt_micros_per_mtok": 4000000,
+          "cached_prompt_micros_per_mtok": 200000,
+          "completion_micros_per_mtok": 20000000
         }
       },
       "uncensored": false,
@@ -7342,9 +7342,9 @@
       ],
       "prices": {
         "anon": {
-          "prompt_micros_per_mtok": 2000000,
-          "cached_prompt_micros_per_mtok": 100000,
-          "completion_micros_per_mtok": 10000000
+          "prompt_micros_per_mtok": 4000000,
+          "cached_prompt_micros_per_mtok": 200000,
+          "completion_micros_per_mtok": 20000000
         }
       },
       "uncensored": false,
