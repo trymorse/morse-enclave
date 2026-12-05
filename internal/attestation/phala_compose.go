@@ -391,6 +391,9 @@ func readPlainCompose(text string) (plainCompose, error) {
 	if err := requirePlain(lines, map[*yaml.Node]bool{}, &doc); err != nil {
 		return c, err
 	}
+	if err := requireIndented(lines, &doc); err != nil {
+		return c, err
+	}
 	var err error
 	if root := resolve(doc.Content[0]); root.Kind == yaml.MappingNode {
 		if c.top, err = c.reader.merged(root); err != nil {
