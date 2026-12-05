@@ -53,6 +53,10 @@ func SealRequest(recipient, plaintext []byte) (Request, []byte, error) {
 	if err != nil {
 		return Request{}, nil, err
 	}
+	return SealRequestTo(pk, plaintext)
+}
+
+func SealRequestTo(pk hpke.PublicKey, plaintext []byte) (Request, []byte, error) {
 	kdf, aead := Suite()
 	enc, sender, err := hpke.NewSender(pk, kdf, aead, []byte(RequestInfo))
 	if err != nil {
@@ -154,6 +158,30 @@ func (o *Opener) OpenAll(r io.Reader) ([]byte, error) {
 		return err
 	})
 	return out.Bytes(), err
+}
+
+func (o *Opener) Reader(r io.Reader) io.Reader { return &openingReader{frames: r, opener: o} }
+
+type openingReader struct {
+	frames io.Reader
+	opener *Opener
+	plain  []byte
+	err    error
+}
+
+func (r *openingReader) Read(p []byte) (int, error) {
+	for len(r.plain) == 0 && r.err == nil {
+		var frame []byte
+		if frame, r.err = ehbp.ReadFrame(r.frames, ehbp.MaxFrame); r.err == nil && len(frame) > ehbp.FrameHeaderLen {
+			r.plain, r.err = r.opener.Open(frame[ehbp.FrameHeaderLen:])
+		}
+	}
+	if len(r.plain) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.plain)
+	r.plain = r.plain[n:]
+	return n, nil
 }
 
 // Seal seals one reply frame with the next nonce, as the enclave does.

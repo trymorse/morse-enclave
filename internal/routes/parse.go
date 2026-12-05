@@ -212,6 +212,10 @@ func (c common) route(serves Serves) (Route, error) {
 	if err != nil {
 		return Route{}, err
 	}
+	ehbpKey, err := c.ehbpKey(up)
+	if err != nil {
+		return Route{}, err
+	}
 	retention, err := parseRetention(c.Retention)
 	if err != nil {
 		return Route{}, err
@@ -244,6 +248,7 @@ func (c common) route(serves Serves) (Route, error) {
 		Tier:          tier,
 		Upstream:      up,
 		BaseURL:       strings.TrimRight(c.BaseURL, "/"),
+		EHBPKey:       ehbpKey,
 		Host:          base.Hostname(),
 		UpstreamModel: c.UpstreamModel,
 		APIKeyEnv:     c.APIKeyEnv,

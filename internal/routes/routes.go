@@ -106,6 +106,7 @@ type Route struct {
 	Pick          bool
 	Flag          string `json:",omitempty"`
 	RebateShare   money.RebateShare
+	EHBPKey       []byte `json:",omitempty"`
 }
 
 func (rt Route) Upstreams() []Route {

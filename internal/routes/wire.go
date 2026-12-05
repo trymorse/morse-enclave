@@ -13,6 +13,7 @@ type common struct {
 	Tier          string       `json:"tier"`
 	Attester      string       `json:"attester"`
 	BaseURL       string       `json:"base_url"`
+	EHBPKey       string       `json:"ehbp_key"`
 	UpstreamModel string       `json:"upstream_model"`
 	APIKeyEnv     string       `json:"api_key_env"`
 	Provider      string       `json:"provider"`

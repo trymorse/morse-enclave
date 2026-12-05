@@ -48,40 +48,47 @@ func FrameTokens(size int) int {
 // plaintext SSE or JSON reads as a length far beyond max. A reply that ends mid-frame is truncated.
 func Frames(r io.Reader, max int, each func(frame []byte) error) (int, error) {
 	n := 0
-	header := make([]byte, FrameHeaderLen)
 	for {
-		if _, err := io.ReadFull(r, header); err != nil {
-			switch {
-			case err == io.EOF:
-				return n, nil
-			case errors.Is(err, io.ErrUnexpectedEOF):
-				return n, ErrTruncated
-			}
+		frame, err := ReadFrame(r, max)
+		switch {
+		case err == io.EOF:
+			return n, nil
+		case err != nil:
 			return n, err
 		}
-		size := int(binary.BigEndian.Uint32(header))
-		if size == 0 {
-			if err := each(header); err != nil {
-				return n, err
-			}
-			continue
+		if len(frame) > FrameHeaderLen {
+			n++
 		}
-		if size < TagLen || size > max {
-			return n, fmt.Errorf("%w: a frame of %d bytes", chat.ErrUnsealedReply, size)
-		}
-		frame := make([]byte, FrameHeaderLen+size)
-		copy(frame, header)
-		if _, err := io.ReadFull(r, frame[FrameHeaderLen:]); err != nil {
-			if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
-				return n, ErrTruncated
-			}
-			return n, err
-		}
-		n++
 		if err := each(frame); err != nil {
 			return n, err
 		}
 	}
+}
+
+func ReadFrame(r io.Reader, max int) ([]byte, error) {
+	header := make([]byte, FrameHeaderLen)
+	if _, err := io.ReadFull(r, header); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, ErrTruncated
+		}
+		return nil, err
+	}
+	size := int(binary.BigEndian.Uint32(header))
+	if size == 0 {
+		return header, nil
+	}
+	if size < TagLen || size > max {
+		return nil, fmt.Errorf("%w: a frame of %d bytes", chat.ErrUnsealedReply, size)
+	}
+	frame := make([]byte, FrameHeaderLen+size)
+	copy(frame, header)
+	if _, err := io.ReadFull(r, frame[FrameHeaderLen:]); err != nil {
+		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, ErrTruncated
+		}
+		return nil, err
+	}
+	return frame, nil
 }
 
 func Framed(body []byte) bool {

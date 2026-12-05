@@ -58,6 +58,9 @@ type Endpoint struct {
 	Refuse  func(Reply) error // nil: apierr.SanitizedUpstreamError
 	Failed  error             // wraps a transport failure and an unusable reply; nil: they pass through bare
 	Confirm func(get func(name string) string) error
+	// why: a host that seals its answers under the request's key seals its refusals too, and Refuse reads the code
+	// in the body.
+	OpenRefusal func(Reply) []byte
 	// why: a vendor that thinks before its headers needs longer than the transport every vendor shares allows; a wait
 	// no longer than HTTP's ResponseHeaderTimeout changes nothing.
 	AnswerWait time.Duration
@@ -152,8 +155,7 @@ func (e Endpoint) Open(ctx context.Context, r Request) (*http.Response, error) {
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		body, bodyErr := errorBody(resp)
-		return nil, e.refuse(Reply{Status: resp.StatusCode, Header: resp.Header, Body: body, BodyErr: bodyErr})
+		return nil, e.refuse(e.refusal(resp))
 	}
 	if err := e.confirm(resp); err != nil {
 		resp.Body.Close()
@@ -180,11 +182,10 @@ func (e Endpoint) call(ctx context.Context, r Request, limit int64) (Reply, erro
 		return Reply{}, err
 	}
 	defer resp.Body.Close()
-	reply := Reply{Status: resp.StatusCode, Header: resp.Header}
 	if resp.StatusCode/100 != 2 {
-		reply.Body, reply.BodyErr = errorBody(resp)
-		return reply, nil
+		return e.refusal(resp), nil
 	}
+	reply := Reply{Status: resp.StatusCode, Header: resp.Header}
 	if err := e.confirm(resp); err != nil {
 		return Reply{}, err
 	}
@@ -243,6 +244,15 @@ func (e Endpoint) send(ctx context.Context, r Request) (*http.Response, error) {
 	}
 	req.Header = h
 	return Do(awaiting(e.HTTP, e.AnswerWait), req)
+}
+
+func (e Endpoint) refusal(resp *http.Response) Reply {
+	r := Reply{Status: resp.StatusCode, Header: resp.Header}
+	r.Body, r.BodyErr = errorBody(resp)
+	if e.OpenRefusal != nil && r.BodyErr == nil {
+		r.Body = e.OpenRefusal(r)
+	}
+	return r
 }
 
 func (e Endpoint) confirm(resp *http.Response) error {

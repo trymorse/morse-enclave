@@ -299,7 +299,11 @@ func xaiProvider(rt routes.Route, _ routes.Chat, key string, d Deps) chat.Provid
 }
 
 func openAIHostProvider(rt routes.Route, c routes.Chat, key string, d Deps) chat.Provider {
-	return openAIHosts[rt.Upstream.(routes.Vendor).Provider].NewChat(rt.BaseURL, key, rt.UpstreamModel, c.Fixes, d.Client)
+	host := openAIHosts[rt.Upstream.(routes.Vendor).Provider]
+	if rt.EHBPKey != nil {
+		return host.NewEHBPChat(rt.BaseURL, key, rt.UpstreamModel, rt.EHBPKey, c.Fixes, d.Client)
+	}
+	return host.NewChat(rt.BaseURL, key, rt.UpstreamModel, c.Fixes, d.Client)
 }
 
 func attestedChat(rt routes.Route, attested routes.Attested, key string, d Deps) (worker.Serving, error) {

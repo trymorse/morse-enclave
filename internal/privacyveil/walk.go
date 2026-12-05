@@ -81,6 +81,8 @@ func walk(x any, as reading, text func(string) string, number func(n string, wri
 	return x
 }
 
+func Unread(key string) bool { return identifierKeys[key] || mediaKeys[key] }
+
 func keepNumber(read func(string) string) func(string, bool) string {
 	return func(n string, _ bool) string {
 		read(n)
@@ -88,8 +90,8 @@ func keepNumber(read func(string) string) func(string, bool) string {
 	}
 }
 
-func RewriteDefinitions(tools []any, text, bound func(string) string) {
-	walk(tools, asBody, text, func(n string, written bool) string {
+func Rewrite(x any, text, bound func(string) string) any {
+	return walk(x, asBody, text, func(n string, written bool) string {
 		if written {
 			return text(n)
 		}

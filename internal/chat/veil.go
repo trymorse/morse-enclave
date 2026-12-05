@@ -109,11 +109,13 @@ func toolCallsOf(m Message) []toolCall {
 	return calls
 }
 
-// Forwarded is the request's messages, tools, and tool_choice, the fields a vendor reads text in, as one object, for
-// a Privacy Veil to check.
 func (r *Request) Forwarded() []byte {
 	fields := map[string]json.RawMessage{}
-	for _, name := range []string{"messages", "tools", "tool_choice"} {
+	names := []string{"messages", "tool_choice"}
+	for _, f := range veiledFields {
+		names = append(names, f.name)
+	}
+	for _, name := range names {
 		if raw, ok := r.fields[name]; ok {
 			fields[name] = raw
 		}
@@ -147,6 +149,13 @@ func (r *Request) Veiled(veil func(string) string) (*Request, error) {
 	return r.rewrite(func(_, s string) string { return privacyveil.RewriteText(s, veil) }, veil)
 }
 
+// why: a sender forwards these beside messages and the checks read them, so the rewrite writes each. tool_choice holds
+// only a mode and tool names, so it is checked and never rewritten; tools must be a list or the chat is malformed.
+var veiledFields = []struct {
+	name    string
+	rewrite func(raw json.RawMessage, text, bound func(string) string) (json.RawMessage, error)
+}{{"tools", rewriteField[[]any]}, {"response_format", rewriteField[any]}, {"stop", rewriteField[any]}}
+
 // rewrite is the one walk of a request's text that both VeilTexts and Veiled make, so the Veil scans exactly what it
 // rewrites.
 func (r *Request) rewrite(veil func(role, s string) string, bound func(string) string) (*Request, error) {
@@ -160,7 +169,15 @@ func (r *Request) rewrite(veil func(role, s string) string, bound func(string) s
 		if i > 0 {
 			list.WriteByte(',')
 		}
-		fields := maps.Clone(m.raw)
+		// why: beside the keys the rewrite writes, a veiled message keeps those whose value no check reads, such as its
+		// role and ids, and the reasoning state Morse issued. No sender forwards any other key, so the Veil leaves it
+		// out rather than refuse the chat over a detail the check would read there and no scan saw.
+		fields := map[string]json.RawMessage{}
+		for key, raw := range m.raw {
+			if privacyveil.Unread(key) || key == reasoningStateField {
+				fields[key] = raw
+			}
+		}
 		inRole := func(s string) string { return veil(m.Role, s) }
 		if content, ok := m.raw["content"]; ok {
 			if fields["content"], err = veiledContent(content, inRole); err != nil {
@@ -182,14 +199,15 @@ func (r *Request) rewrite(veil func(role, s string) string, bound func(string) s
 	}
 	list.WriteByte(']')
 	out := r.withMessages(list.Bytes())
-	if tools, ok := r.fields["tools"]; ok {
-		veiledTools, err := rewriteTools(tools, func(s string) string { return veil("system", s) }, bound)
-		if err != nil {
-			return nil, err
+	system := func(s string) string { return veil("system", s) }
+	for _, f := range veiledFields {
+		if raw, ok := r.fields[f.name]; ok {
+			if out.fields[f.name], err = f.rewrite(raw, system, bound); err != nil {
+				return nil, err
+			}
 		}
-		out.fields["tools"] = veiledTools
-		out.raw = encodeObject(out.fields)
 	}
+	out.raw = encodeObject(out.fields)
 	return out, nil
 }
 
@@ -236,15 +254,14 @@ func veiledArguments(arguments string, veil func(string) string) string {
 	return string(out)
 }
 
-func rewriteTools(tools json.RawMessage, text, bound func(string) string) (json.RawMessage, error) {
-	var list []any
-	dec := json.NewDecoder(bytes.NewReader(tools))
+func rewriteField[T any](raw json.RawMessage, text, bound func(string) string) (json.RawMessage, error) {
+	var value T
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if err := dec.Decode(&list); err != nil {
+	if err := dec.Decode(&value); err != nil {
 		return nil, errMalformedMessages
 	}
-	privacyveil.RewriteDefinitions(list, text, bound)
-	return json.Marshal(list)
+	return json.Marshal(privacyveil.Rewrite(value, text, bound))
 }
 
 var errNotJSON = errors.New("chat: not one JSON value")

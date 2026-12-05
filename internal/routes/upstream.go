@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"crypto/hpke"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -29,6 +31,26 @@ func (c common) upstream(tier catalog.Tier) (Upstream, error) {
 		return nil, fmt.Errorf("is tier %s, so attester %s serves it and it takes no provider", tier, vendor)
 	}
 	return Attested{Attester: vendor}, nil
+}
+
+func (c common) ehbpKey(up Upstream) ([]byte, error) {
+	if c.EHBPKey == "" {
+		return nil, nil
+	}
+	if up != (Vendor{Provider: ProviderMorseHosted}) {
+		return nil, fmt.Errorf("names ehbp_key, which only a %s endpoint takes", ProviderMorseHosted)
+	}
+	key, err := hex.DecodeString(c.EHBPKey)
+	if err == nil && hex.EncodeToString(key) != c.EHBPKey {
+		err = errors.New("capital letters")
+	}
+	if err == nil {
+		_, err = hpke.MLKEM768X25519().NewPublicKey(key)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("has an ehbp_key that is not the host's X-Wing public key in 2432 lowercase hexadecimal characters: %w", err)
+	}
+	return key, nil
 }
 
 func (c common) checkProviderName(up Upstream) error {

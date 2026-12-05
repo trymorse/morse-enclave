@@ -89,6 +89,12 @@ func (h Host) SwitchesThinking() bool { return h.thinkingField != "" }
 
 func (h Host) TakesSeed() bool { return !h.noSeed }
 
+func (h Host) NewEHBPChat(baseURL, key, model string, to []byte, fixes catalog.Fixes, client *http.Client) *openaicompat.Provider {
+	p := h.NewChat(baseURL, key, model, fixes, client)
+	p.Sender = openaicompat.EHBPSender{Endpoint: h.Endpoint(baseURL, key, client), To: to}
+	return p
+}
+
 func (h Host) NewChat(baseURL, key, model string, fixes catalog.Fixes, client *http.Client) *openaicompat.Provider {
 	var sender openaicompat.Sender = openaicompat.HTTPSender{Endpoint: h.Endpoint(baseURL, key, client)}
 	if h.pinsPhala {
