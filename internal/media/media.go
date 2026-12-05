@@ -273,6 +273,8 @@ type ImageSpec struct {
 	Resolutions    []string
 	Qualities      []string
 	MaxReferences  int
+	MinReferences  int
+	MaxPromptRunes int
 	Seed           bool
 	NegativePrompt int
 	Mask           bool

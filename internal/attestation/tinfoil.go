@@ -20,16 +20,20 @@ import (
 const (
 	snpReportLen = abi.ReportSize
 	genoaFamily  = 0x19
+	turinFamily  = 0x1a
+	// why: AMD's family 1Ah holds other EPYC dies too; only model 02h is read.
+	turinModel = 0x02
 )
 
 var (
-	ErrSNPReport  = errors.New("attestation: the SEV-SNP report does not verify under AMD's Genoa root")
+	ErrSNPReport  = errors.New("attestation: the SEV-SNP report does not verify under AMD's root for its chip")
 	ErrSNPPolicy  = errors.New("attestation: the SEV-SNP guest allows debugging or a migration agent")
 	ErrSNPVCEK    = errors.New("attestation: the SEV-SNP report names a chip or TCB its VCEK was not issued for")
 	ErrSNPRevoked = errors.New("attestation: AMD's revocation list does not clear the SEV-SNP signing keys")
+	ErrSNPFloor   = errors.New("attestation: the SEV-SNP platform is under Morse's floor for its chip")
 )
 
-// SNPTCB is a reported TCB's security patch levels, as AMD's Genoa layout places them.
+// why: shipped builds refuse a new key in tinfoil_pins.json, so a Turin report's FMC stays outside SNPTCB.
 type SNPTCB struct {
 	Bootloader uint8 `json:"bootloader"`
 	TEE        uint8 `json:"tee"`
@@ -57,6 +61,7 @@ type TinfoilReport struct {
 	HPKE        [32]byte
 	ChipID      string
 	TCB         SNPTCB
+	FMC         *uint8
 	Policy      uint64
 	VMPL        uint32
 	Endpoint    Endpoint[aci.SPKI]
@@ -64,35 +69,71 @@ type TinfoilReport struct {
 }
 
 func (r TinfoilReport) Facts() []any {
-	facts := []any{"endpoint", r.Endpoint.ID, "not_after", r.Endpoint.NotAfter.UTC().Format(time.RFC3339), "measurement", r.Measurement, "chip_id", r.ChipID, "tcb", r.TCB.String(), "policy", fmt.Sprintf("%#x", r.Policy), "vmpl", r.VMPL, "hpke_key", hex.EncodeToString(r.HPKE[:])}
+	facts := []any{"endpoint", r.Endpoint.ID, "not_after", r.Endpoint.NotAfter.UTC().Format(time.RFC3339), "measurement", r.Measurement, "chip_id", r.ChipID, "tcb", r.tcbText(), "policy", fmt.Sprintf("%#x", r.Policy), "vmpl", r.VMPL, "hpke_key", hex.EncodeToString(r.HPKE[:])}
 	if rel, ok := r.Provenance.Release(); ok {
 		facts = append(facts, "release_tag", rel.Tag)
 	}
 	return facts
 }
 
+func (r TinfoilReport) tcbText() string {
+	if r.FMC != nil {
+		return fmt.Sprintf("fmc %d, %s", *r.FMC, r.TCB)
+	}
+	return r.TCB.String()
+}
+
+// why: AMD's report has no CPUID before version 3; those reports come from Genoa.
+func isTurin(report *spb.Report) (bool, error) {
+	if report.GetVersion() < abi.ReportVersion3 {
+		return false, nil
+	}
+	switch family, model, _ := abi.FmsFromCpuid1Eax(report.GetCpuid1EaxFms()); {
+	case family == genoaFamily:
+		return false, nil
+	case family == turinFamily && model == turinModel:
+		return true, nil
+	default:
+		return false, fmt.Errorf("%w: %w: CPUID family %#x model %#x, neither Genoa nor Turin", ErrSNPReport, ErrUnreadable, family, model)
+	}
+}
+
 var genoa = &spb.SevProduct{Name: spb.SevProduct_SEV_PRODUCT_GENOA}
 
 func (p Policy) verifySNP(report *spb.Report, vcek, crl []byte) (notAfter time.Time, err error) {
-	if family, model, _ := abi.FmsFromCpuid1Eax(report.GetCpuid1EaxFms()); report.GetVersion() >= abi.ReportVersion3 && family != genoaFamily {
-		return time.Time{}, fmt.Errorf("%w: %w: CPUID family %#x model %#x, not Genoa's family %#x", ErrSNPReport, ErrUnreadable, family, model, genoaFamily)
+	turin, err := isTurin(report)
+	if err != nil {
+		return time.Time{}, err
 	}
-	attested := &spb.Attestation{Report: report, CertificateChain: &spb.CertificateChain{VcekCert: vcek}, Product: genoa}
-	if err := verify.SnpAttestation(attested, &verify.Options{DisableCertFetching: true, Now: p.now(), Product: genoa}); err != nil {
-		return time.Time{}, fmt.Errorf("%w: %w", ErrSNPReport, err)
+	var vcekCert *x509.Certificate
+	product, namesReport := "Genoa", vcekNamesReport
+	if turin {
+		product, namesReport = turinProduct, turinVCEKNamesReport
+		if vcekCert, err = verifyTurinChain(report, vcek, p.now()); err != nil {
+			return time.Time{}, err
+		}
+	} else {
+		attested := &spb.Attestation{Report: report, CertificateChain: &spb.CertificateChain{VcekCert: vcek}, Product: genoa}
+		if err := verify.SnpAttestation(attested, &verify.Options{DisableCertFetching: true, Now: p.now(), Product: genoa}); err != nil {
+			return time.Time{}, fmt.Errorf("%w: %w", ErrSNPReport, err)
+		}
+		if vcekCert, err = x509.ParseCertificate(vcek); err != nil {
+			return time.Time{}, fmt.Errorf("%w: %w", ErrSNPReport, err)
+		}
 	}
 	if err := refuseSNPPolicy(report.GetPolicy()); err != nil {
 		return time.Time{}, err
 	}
-	vcekCert, err := x509.ParseCertificate(vcek)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("%w: %w", ErrSNPReport, err)
-	}
-	if err := p.notRevoked(vcekCert, crl); err != nil {
+	if err := p.notRevoked(product, vcekCert, crl); err != nil {
 		return time.Time{}, err
 	}
-	if err := vcekNamesReport(report, vcekCert); err != nil {
+	if err := namesReport(report, vcekCert); err != nil {
 		return time.Time{}, err
+	}
+	if turin {
+		if err := refuseTurinFirmware(report); err != nil {
+			return time.Time{}, err
+		}
 	}
 	return vcekCert.NotAfter, nil
 }
@@ -115,7 +156,7 @@ func vcekNamesReport(report *spb.Report, vcek *x509.Certificate) error {
 }
 
 func tinfoilReport(host string, report *spb.Report, tls aci.SPKI, hpke [32]byte, notAfter time.Time) TinfoilReport {
-	return TinfoilReport{
+	r := TinfoilReport{
 		Host:        host,
 		Measurement: hex.EncodeToString(report.GetMeasurement()),
 		TLS:         tls,
@@ -126,6 +167,11 @@ func tinfoilReport(host string, report *spb.Report, tls aci.SPKI, hpke [32]byte,
 		VMPL:        report.GetVmpl(),
 		Endpoint:    Endpoint[aci.SPKI]{ID: host, NotAfter: notAfter, Keys: []aci.SPKI{tls}},
 	}
+	if turin, _ := isTurin(report); turin {
+		t := readTurinTCB(report.GetReportedTcb())
+		r.TCB, r.FMC = SNPTCB{Bootloader: t.bootloader, TEE: t.tee, SNP: t.snp, Microcode: t.microcode}, &t.fmc
+	}
+	return r
 }
 
 // refuseSNPPolicy refuses a guest the host may read: one that allows debugging, or a migration agent
@@ -143,8 +189,8 @@ func refuseSNPPolicy(policy uint64) error {
 
 // why: go-sev-guest's revocation check fetches from AMD and caches the list process-wide, so a
 // newer list would go unread; the document's own list is checked against the ARK and the clock.
-func (p Policy) notRevoked(vcek *x509.Certificate, der []byte) error {
-	roots, err := trust.GetDefaultRootCerts("Genoa")
+func (p Policy) notRevoked(product string, vcek *x509.Certificate, der []byte) error {
+	roots, err := trust.GetDefaultRootCerts(product)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSNPRevoked, err)
 	}
@@ -160,7 +206,7 @@ func checkRevocations(der []byte, ark, ask, vcek *x509.Certificate, now time.Tim
 		return fmt.Errorf("%w: %w", ErrSNPRevoked, err)
 	}
 	if err := crl.CheckSignatureFrom(ark); err != nil {
-		return fmt.Errorf("%w: the list is not signed by AMD's Genoa ARK: %w", ErrSNPRevoked, err)
+		return fmt.Errorf("%w: the list is not signed by %s: %w", ErrSNPRevoked, ark.Subject.CommonName, err)
 	}
 	if now.After(crl.NextUpdate) {
 		return fmt.Errorf("%w: the list expired at %s", ErrSNPRevoked, crl.NextUpdate.UTC().Format(time.RFC3339))

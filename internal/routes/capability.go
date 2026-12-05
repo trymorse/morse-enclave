@@ -374,6 +374,10 @@ func (c capability) check(up Upstream, rt Route) error {
 		return fmt.Errorf("is tier %s, and %s serves %s routes only at tiers %v", rt.Tier, up, rt.Serves.Kind(), tiers)
 	case slices.Contains(c.zdrAt, rt.Tier) && rt.Retention != catalog.RetentionZDR:
 		return fmt.Errorf("uses %s at tier %s and must set retention %s, %s", up, rt.Tier, catalog.RetentionZDR, c.zdrWhy)
+	// why: provider.zdr keeps only zdr routes and min_privacy private reaches TEE, so a TEE route left unmarked would
+	// answer the second and be refused to the first.
+	case rt.Tier == catalog.TEE && rt.Retention != catalog.RetentionZDR:
+		return fmt.Errorf("is tier %s and must set retention %s, because a request's provider.zdr keeps only the routes that set it", rt.Tier, catalog.RetentionZDR)
 	case c.needsKey && rt.APIKeyEnv == "":
 		return fmt.Errorf("uses %s and needs api_key_env", up)
 	}

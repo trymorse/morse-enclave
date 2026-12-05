@@ -87,6 +87,15 @@ func NewImages(baseURL, apiKey, model string, httpClient *http.Client) (*Images,
 // why: every spicyapi image route is uncensored, and each asks the photo promise before it takes an uploaded picture.
 func (p *Images) FramesNeedConsent() bool { return true }
 
+func (p *Images) Spec() media.ImageSpec {
+	spec := p.ImageSpec
+	spec.MaxPromptRunes = maxPrompt
+	if p.editsOne {
+		spec.MinReferences = 1
+	}
+	return spec
+}
+
 func (p *Images) CheckImages(req *media.ImageRequest) error {
 	if err := p.ImageSpec.CheckImages(req); err != nil {
 		return err

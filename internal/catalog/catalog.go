@@ -39,6 +39,15 @@ func ParseTier(name string) (Tier, error) {
 	return t, nil
 }
 
+// why: api.morseinference.com once named private "zdr" and its callers still send it, so every field a caller writes
+// a tier in takes that name; no answer writes it, and routes files do not take it.
+func ParseAskedTier(name string) (Tier, error) {
+	if name == "zdr" {
+		return Private, nil
+	}
+	return ParseTier(name)
+}
+
 func (t Tier) Valid() bool { return tierNames.Valid(t) }
 
 func (t Tier) String() string { return tierNames.String(t) }

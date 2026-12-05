@@ -18,7 +18,6 @@ import (
 const floorField = "min_privacy"
 
 type providerAsk struct {
-	spelling      catalog.Spelling
 	floor         catalog.Tier
 	zdr           bool
 	oneTier       bool
@@ -49,16 +48,16 @@ var providerKeys = map[string]func(*providerAsk, string, json.RawMessage) error{
 	"enforce_distillable_text": refusedChoice,
 }
 
-func floorOf(req *chat.Request, spelling catalog.Spelling) (providerAsk, error) {
+func floorOf(req *chat.Request) (providerAsk, error) {
 	raw, sent := req.Field("provider")
 	if !sent {
-		return providerAsk{spelling: spelling}, nil
+		return providerAsk{}, nil
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return providerAsk{}, errProviderNotObject
 	}
-	ask := providerAsk{spelling: spelling}
+	ask := providerAsk{}
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		take, known := providerKeys[key]
 		if !known {
@@ -79,7 +78,7 @@ func (a *providerAsk) takeFloor(_ string, raw json.RawMessage) error {
 	if json.Unmarshal(raw, &name) != nil {
 		return a.floorNotTier()
 	}
-	floor, err := a.spelling.Parse(name)
+	floor, err := catalog.ParseAskedTier(name)
 	if err != nil {
 		return a.floorNotTier()
 	}
@@ -88,7 +87,7 @@ func (a *providerAsk) takeFloor(_ string, raw json.RawMessage) error {
 }
 
 func (a *providerAsk) floorNotTier() error {
-	return apierr.InvalidParameter("provider.min_privacy must be one of " + a.spelling.List() + ".")
+	return apierr.InvalidParameter("provider.min_privacy must be one of " + catalog.TierNames() + ".")
 }
 
 func (a *providerAsk) takeZDR(key string, raw json.RawMessage) error {

@@ -54,7 +54,8 @@ func (p RouterPins) Check(r TinfoilReport) []Drift {
 	if r.VMPL != p.VMPL {
 		drifts = append(drifts, Drift{Kind: DriftAnchor, Field: vmplField, Pinned: strconv.FormatUint(uint64(p.VMPL), 10), Observed: strconv.FormatUint(uint64(r.VMPL), 10)})
 	}
-	if r.TCB.below(p.MinTCB) {
+	// why: AMD's Turin TCB levels are on another scale than Genoa's min_tcb.
+	if r.FMC == nil && r.TCB.below(p.MinTCB) {
 		drifts = append(drifts, Drift{Kind: DriftAnchor, Field: minTCBField, Pinned: p.MinTCB.String(), Observed: r.TCB.String()})
 	}
 	return drifts
@@ -183,11 +184,14 @@ func (p RouterPins) check() error {
 
 // ObservedTinfoil is the pins a verified report would match, for attest-watch to propose.
 func ObservedTinfoil(r TinfoilReport) RouterPins {
-	return RouterPins{
+	p := RouterPins{
 		Hosts:    []string{r.Host},
 		Releases: []RouterRelease{{Measurement: r.Measurement}},
 		Policy:   policyText(r.Policy),
 		VMPL:     r.VMPL,
-		MinTCB:   r.TCB,
 	}
+	if r.FMC == nil {
+		p.MinTCB = r.TCB
+	}
+	return p
 }

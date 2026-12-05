@@ -122,11 +122,19 @@ func (d TinfoilNonced) CRL() []byte {
 	return der
 }
 
-// VerifyTinfoilNonced verifies one router's v3 document for host and nonce: the report's signature by the
-// VCEK the document carries, the VCEK's chain to AMD's Genoa root, a guest that allows neither debugging nor
-// a migration agent, and REPORT_DATA binding the nonce and the crypto material whose TLS and HPKE keys it
-// returns, and what the document's code collateral proves about the release. Which release and
-// platform may serve is the pins' question.
+func (d TinfoilNonced) Turin() bool {
+	raw, err := base64.StdEncoding.DecodeString(d.CPUEvidence.ReportBase64)
+	if err != nil || len(raw) != snpReportLen {
+		return false
+	}
+	report, err := abi.ReportToProto(raw)
+	if err != nil {
+		return false
+	}
+	turin, _ := isTurin(report)
+	return turin
+}
+
 func (p Policy) VerifyTinfoilNonced(_ context.Context, raw []byte, nonce Nonce, host string) (TinfoilReport, error) {
 	var d TinfoilNonced
 	if err := json.Unmarshal(raw, &d); err != nil {
@@ -157,6 +165,15 @@ func (p Policy) VerifyTinfoilNonced(_ context.Context, raw []byte, nonce Nonce, 
 	notAfter, err := p.verifySNP(report, vcek, d.CRL())
 	if err != nil {
 		return TinfoilReport{}, err
+	}
+	if turin, _ := isTurin(report); turin {
+		until, err := p.checkTinfoilPlatform(report, d)
+		if err != nil {
+			return TinfoilReport{}, err
+		}
+		if until.Before(notAfter) {
+			notAfter = until
+		}
 	}
 	material, err := base64.StdEncoding.DecodeString(d.CryptoMaterial)
 	if err != nil {

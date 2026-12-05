@@ -57,12 +57,11 @@ func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
 		if name.sealedOnly() {
 			return nil, catalog.ErrKeyE2EE
 		}
-		spelling := catalog.SpellingAt(o.CallerHost)
-		if want, err := floorOf(req, spelling); err == nil && want.floor.Sealed() {
-			return nil, catalog.FloorError{Floor: want.floor, KeyCaller: true, Spelling: spelling}
+		if want, err := floorOf(req); err == nil && want.floor.Sealed() {
+			return nil, catalog.FloorError{Floor: want.floor, KeyCaller: true}
 		}
 		if o.KeyFloor.Sealed() {
-			return nil, catalog.FloorError{Floor: o.KeyFloor, Key: true, KeyCaller: true, Spelling: spelling}
+			return nil, catalog.FloorError{Floor: o.KeyFloor, Key: true, KeyCaller: true}
 		}
 	}
 	routes := slices.Concat(name.named, name.plaintext)

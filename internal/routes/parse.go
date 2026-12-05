@@ -212,7 +212,7 @@ func (c common) route(serves Serves) (Route, error) {
 	if err != nil {
 		return Route{}, err
 	}
-	ehbpKey, err := c.ehbpKey(up)
+	ehbpKey, err := c.ehbpKey(up, base)
 	if err != nil {
 		return Route{}, err
 	}

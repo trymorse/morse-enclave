@@ -23,13 +23,13 @@ func ParseAllowingPlain(name, example, raw string, plainHosts ...string) (*url.U
 		return nil, fmt.Errorf("%s must not carry a query; a request path is appended to it", name)
 	case strings.Contains(raw, "#"):
 		return nil, fmt.Errorf("%s must not carry a fragment; a request path is appended to it", name)
-	case u.Scheme == "https", u.Scheme == "http" && (isLoopback(u.Hostname()) || slices.Contains(plainHosts, u.Hostname())):
+	case u.Scheme == "https", u.Scheme == "http" && (IsLoopback(u.Hostname()) || slices.Contains(plainHosts, u.Hostname())):
 		return u, nil
 	}
 	return nil, fmt.Errorf("%s must use https; http is allowed only for a loopback host", name)
 }
 
-func isLoopback(host string) bool {
+func IsLoopback(host string) bool {
 	if host == "localhost" {
 		return true
 	}

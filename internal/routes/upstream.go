@@ -33,11 +33,17 @@ func (c common) upstream(tier catalog.Tier) (Upstream, error) {
 	return Attested{Attester: vendor}, nil
 }
 
-func (c common) ehbpKey(up Upstream) ([]byte, error) {
+// why: a Morse-hosted gateway off this machine sits behind an edge that ends TLS and would read an unsealed chat, so
+// only one on a loopback host, reached without crossing a network, may go unpinned.
+func (c common) ehbpKey(up Upstream, base *url.URL) ([]byte, error) {
+	hosted := up == (Vendor{Provider: ProviderMorseHosted})
 	if c.EHBPKey == "" {
+		if hosted && !baseurl.IsLoopback(base.Hostname()) {
+			return nil, fmt.Errorf("is a %s endpoint on %s with no ehbp_key; pin the host's X-Wing public key so the edge in front of it relays only sealed chats", ProviderMorseHosted, base.Hostname())
+		}
 		return nil, nil
 	}
-	if up != (Vendor{Provider: ProviderMorseHosted}) {
+	if !hosted {
 		return nil, fmt.Errorf("names ehbp_key, which only a %s endpoint takes", ProviderMorseHosted)
 	}
 	key, err := hex.DecodeString(c.EHBPKey)

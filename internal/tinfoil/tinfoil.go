@@ -41,8 +41,6 @@ func NewGateway(baseURL, host string, client *http.Client) Gateway {
 	return Gateway{host: host, router: wellKnown(baseURL, client)}
 }
 
-// Nonced fetches the host's v3 document for nonce, keeping the collateral Morse reads: AMD's and the
-// release's Sigstore bundle.
 func (g Gateway) Nonced(ctx context.Context, nonce string) ([]byte, error) {
 	return nonced(ctx, g.router, g.host, nonce, attestation.TinfoilCollateral.Relayed)
 }
@@ -57,7 +55,9 @@ func nonced(ctx context.Context, router upstream.Endpoint, host, nonce string, k
 		return nil, fmt.Errorf("%w: the router answered format %q for nonce %q", attestation.ErrTinfoilNonced, d.Format, d.Challenge.Nonce)
 	}
 	d.Host = host
-	d.Collateral = slices.DeleteFunc(d.Collateral, func(c attestation.TinfoilCollateral) bool { return !keep(c) })
+	// why: a Turin machine's document also keeps the signed platform list and witness its judge reads.
+	turin := d.Turin()
+	d.Collateral = slices.DeleteFunc(d.Collateral, func(c attestation.TinfoilCollateral) bool { return !keep(c) && !(turin && c.Platform()) })
 	if _, err := d.VCEK(); err != nil {
 		return nil, err
 	}

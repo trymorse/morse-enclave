@@ -199,14 +199,14 @@ func (n chatName) sealable() bool {
 	return !n.alias && slices.ContainsFunc(n.named, func(r chatRoute) bool { return r.tier.Sealed() })
 }
 
-func (n chatName) atFloor(routes []chatRoute, floor catalog.Tier, keyCaller bool, spelling catalog.Spelling) ([]chatRoute, error) {
+func (n chatName) atFloor(routes []chatRoute, floor catalog.Tier, keyCaller bool) ([]chatRoute, error) {
 	kept := slices.DeleteFunc(slices.Clone(routes), func(r chatRoute) bool { return r.tier < floor })
 	if len(kept) > 0 {
 		return kept, nil
 	}
 	highest := slices.MaxFunc(routes, func(a, b chatRoute) int { return cmp.Compare(a.tier, b.tier) }).tier
 	sealed := n.sealable() && !keyCaller
-	return nil, catalog.FloorError{Tier: highest, Floor: floor, KeyCaller: keyCaller, InTheClear: !n.alias && (len(routes) > 1 || sealed), Sealable: sealed, Spelling: spelling}
+	return nil, catalog.FloorError{Tier: highest, Floor: floor, KeyCaller: keyCaller, InTheClear: !n.alias && (len(routes) > 1 || sealed), Sealable: sealed}
 }
 
 func endpointsOf(routes []chatRoute) []catalog.EndpointID {

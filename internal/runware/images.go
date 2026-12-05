@@ -133,6 +133,12 @@ func NewImages(baseURL, apiKey, model string, httpClient *http.Client) (*Images,
 	return &Images{vendor: upstream.Endpoint{BaseURL: baseURL, Auth: upstream.Bearer(apiKey), HTTP: httpClient}, imageModel: info, model: model}, nil
 }
 
+func (p *Images) Spec() media.ImageSpec {
+	spec := p.ImageSpec
+	spec.MaxPromptRunes = p.maxPrompt
+	return spec
+}
+
 func (p *Images) CheckImages(req *media.ImageRequest) error {
 	if err := p.ImageSpec.CheckImages(req); err != nil {
 		return err

@@ -184,6 +184,8 @@ func (r *Route) Attest(ctx context.Context, nonce string) (chat.Attestation, err
 // other failure fails the attestation; it never falls back to v2. The document keeps AMD's collateral, and
 // the release's Sigstore bundle only when the client asked for code, since a client built before the bundle
 // was relayed refuses a collateral item it does not know.
+// why: a Turin document also keeps its platform list and witness, which a client built before Turin
+// never meets as unknown collateral: it refuses the Turin report first.
 func (r *Route) AttestV3(ctx context.Context, nonce string, code bool) (chat.Attestation, error) {
 	if _, ok := ehbp.LowerHex(nonce, ehbp.NonceLen); !ok {
 		return chat.Attestation{}, errInvalidNonce
