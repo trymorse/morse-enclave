@@ -269,17 +269,18 @@ const (
 )
 
 type ImageSpec struct {
-	AspectRatios   []string
-	Resolutions    []string
-	Qualities      []string
-	MaxReferences  int
-	MinReferences  int
-	MaxPromptRunes int
-	Seed           bool
-	NegativePrompt int
-	Mask           bool
-	Prompt         PromptUse
-	Tool           Tool
+	AspectRatios          []string
+	Resolutions           []string
+	Qualities             []string
+	MaxReferences         int
+	MinReferences         int
+	MaxPromptRunes        int
+	PhotoEditsUnavailable bool
+	Seed                  bool
+	NegativePrompt        int
+	Mask                  bool
+	Prompt                PromptUse
+	Tool                  Tool
 }
 
 func (s ImageSpec) Spec() ImageSpec { return s }

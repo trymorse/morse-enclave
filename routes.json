@@ -4768,6 +4768,174 @@
       ]
     },
     {
+      "id": "qwen/qwen4-35b-a3b",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "Alibaba",
+      "label": "Qwen4 35B A3B",
+      "open_weights": true,
+      "picks": [
+        "e2ee"
+      ],
+      "reasoning_efforts": [
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "prices": {
+        "tee": {
+          "prompt_micros_per_mtok": 60000,
+          "cached_prompt_micros_per_mtok": 3000,
+          "completion_micros_per_mtok": 360000
+        },
+        "e2ee": {
+          "prompt_micros_per_mtok": 60000,
+          "cached_prompt_micros_per_mtok": 3000,
+          "completion_micros_per_mtok": 360000
+        }
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "phala-tee",
+          "api_key_env": "PHALA_API_KEY",
+          "attester": "phala",
+          "base_url": "https://inference.phala.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 131072,
+          "openrouter_id": "qwen/qwen4-35b-a3b",
+          "provider_name": "phala",
+          "quantization": "unknown",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "logit_bias",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "tier": "tee",
+          "upstream_model": "qwen/qwen4-35b-a3b"
+        },
+        {
+          "id": "phala",
+          "api_key_env": "PHALA_API_KEY",
+          "attester": "phala",
+          "base_url": "https://inference.phala.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 131072,
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 131072,
+          "openrouter_id": "qwen/qwen4-35b-a3b",
+          "provider_name": "phala",
+          "quantization": "unknown",
+          "requires_plan": "pro",
+          "retention": "zdr",
+          "tier": "e2ee",
+          "upstream_model": "qwen/qwen4-35b-a3b"
+        }
+      ]
+    },
+    {
+      "id": "phala/qwen4-35b-a3b-uncensored",
+      "base_model": "qwen/qwen4-35b-a3b",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "Alibaba",
+      "label": "Qwen4 35B A3B Uncensored",
+      "method": "abliterated",
+      "open_weights": true,
+      "picks": [
+        "e2ee"
+      ],
+      "reasoning_efforts": [
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "prices": {
+        "tee": {
+          "prompt_micros_per_mtok": 75000,
+          "cached_prompt_micros_per_mtok": 3750,
+          "completion_micros_per_mtok": 450000
+        },
+        "e2ee": {
+          "prompt_micros_per_mtok": 75000,
+          "cached_prompt_micros_per_mtok": 3750,
+          "completion_micros_per_mtok": 450000
+        }
+      },
+      "uncensored": true,
+      "endpoints": [
+        {
+          "id": "phala-tee",
+          "api_key_env": "PHALA_API_KEY",
+          "attester": "phala",
+          "base_url": "https://inference.phala.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 131072,
+          "openrouter_id": "qwen/qwen4-35b-a3b",
+          "provider_name": "phala",
+          "quantization": "fp8",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "logit_bias",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "tier": "tee",
+          "upstream_model": "phala/qwen4-35b-a3b-uncensored"
+        },
+        {
+          "id": "phala",
+          "api_key_env": "PHALA_API_KEY",
+          "attester": "phala",
+          "base_url": "https://inference.phala.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 131072,
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 131072,
+          "openrouter_id": "qwen/qwen4-35b-a3b",
+          "provider_name": "phala",
+          "quantization": "fp8",
+          "requires_plan": "pro",
+          "retention": "zdr",
+          "tier": "e2ee",
+          "upstream_model": "phala/qwen4-35b-a3b-uncensored"
+        }
+      ]
+    },
+    {
       "id": "google/gemma-4-26b-a4b-uncensored",
       "base_model": "google/gemma-4-26b-a4b-it",
       "input_modalities": [
@@ -10279,6 +10447,16 @@
     {
       "name": "qwen3.8-27b-uncensored-tee",
       "model": "qwen/qwen3.8-27b-uncensored",
+      "endpoint": "phala-tee"
+    },
+    {
+      "name": "qwen4-35b-a3b-tee",
+      "model": "qwen/qwen4-35b-a3b",
+      "endpoint": "phala-tee"
+    },
+    {
+      "name": "qwen4-35b-a3b-uncensored-tee",
+      "model": "phala/qwen4-35b-a3b-uncensored",
       "endpoint": "phala-tee"
     },
     {

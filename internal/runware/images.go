@@ -108,14 +108,14 @@ var imageModels = map[string]imageModel{
 	"bfl:flux@3-image-klein":        {ImageSpec: media.Flux3Klein, dims: media.ImageDims{Base: media.StandardSizes}, maxPrompt: 10_000},
 	"openai:gpt-image@2.6-sunburst": {ImageSpec: media.GPTImage26, dims: media.ImageDims{Base: media.StandardSizes}},
 	"ideogram:4.6@0":                {ImageSpec: media.Ideogram46, dims: media.ImageDims{Base: media.StandardSizes}, maxPrompt: 10_000},
-	"civitai:312530@1457203":        {ImageSpec: media.SDXLCheckpoint, dims: sdxl, checkpoint: checkpoint{steps: 30, cfg: 4, scheduler: "DPM++ 2M SDE Karras"}},
-	"civitai:139562@789646":         {ImageSpec: media.SDXLCheckpoint, dims: sdxl, checkpoint: checkpoint{steps: 30, scheduler: "DPM++ SDE Karras"}},
+	"civitai:312530@1457203":        {ImageSpec: media.SDXLCheckpoint, dims: sdxl, checkpoint: checkpoint{steps: 30, cfg: 4, scheduler: "DPM++ 2M SDE Karras"}, maxPrompt: 3_000},
+	"civitai:139562@789646":         {ImageSpec: media.SDXLCheckpoint, dims: sdxl, checkpoint: checkpoint{steps: 30, scheduler: "DPM++ SDE Karras"}, maxPrompt: 3_000},
 	"civitai:1125067@1471829": {ImageSpec: media.SDXLCheckpoint, dims: sdxl, checkpoint: checkpoint{
 		steps: 30, cfg: 4.5, scheduler: "DPM++ 2M Karras", tags: "masterpiece, best quality, high quality, ultra-detailed, realistic",
-	}},
+	}, maxPrompt: 2_932},
 	"civitai:140272@1617798": {ImageSpec: media.SDXLCheckpoint, dims: sdxl, checkpoint: checkpoint{
 		steps: 28, cfg: 6, scheduler: "Euler a", tags: "masterpiece, best quality",
-	}},
+	}, maxPrompt: 2_973},
 }
 
 type Images struct {

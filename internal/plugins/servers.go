@@ -354,18 +354,6 @@ var Servers = []Server{
 		RPM:       600,
 	},
 	{
-		ID:        "close",
-		MCP:       "https://mcp.close.com/mcp",
-		Protocol:  June2025,
-		Token:     "https://api.close.com/oauth2/token/",
-		Issuer:    "https://api.close.com",
-		Authorize: "https://app.close.com/oauth2/authorize/",
-		Revoke:    "https://api.close.com/oauth2/revoke/",
-		Clients:   map[string]string{"dev": "oa2client_2HiZvb5jbX16o5y2OblGsT", "prod": "oa2client_5LUcTbNmlyUCpjmoc83UX7"},
-		Auth:      PublicClient,
-		RPM:       600,
-	},
-	{
 		ID:        "calendly",
 		MCP:       "https://mcp.calendly.com",
 		Resource:  "https://mcp.calendly.com/",

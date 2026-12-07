@@ -48,6 +48,18 @@ func TestLoadAcceptsNumberedSlotsWithGapsAndRejectsInvalidOrDuplicateKeys(t *tes
 		}
 	})
 
+	t.Run("Load/missing primary wraps ErrUnset", func(t *testing.T) {
+		for _, env := range []map[string]string{
+			{"LYBER_API_KEY_2": "secret-2"},
+			{"LYBER_API_KEY": "   "},
+		} {
+			_, err := Load(func(k string) string { return env[k] }, "LYBER_API_KEY")
+			if !errors.Is(err, ErrUnset) || err.Error() != "LYBER_API_KEY is unset" {
+				t.Fatalf("got err %v, want ErrUnset (%q)", err, "LYBER_API_KEY is unset")
+			}
+		}
+	})
+
 	for name, env := range map[string]map[string]string{
 		"missing primary":      {"LYBER_API_KEY_2": "secret-2"},
 		"slot 0":               {"LYBER_API_KEY": "secret-1", "LYBER_API_KEY_0": "secret-0"},

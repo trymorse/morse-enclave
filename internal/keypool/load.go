@@ -2,11 +2,14 @@ package keypool
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+var ErrUnset = errors.New("is unset")
 
 const MaxSlots = 16
 
@@ -59,7 +62,7 @@ func LoadLookup(lookup func(string) (string, bool), baseEnv string) ([]Slot, err
 	}
 	primary, ok := lookup(baseEnv)
 	if !ok || strings.TrimSpace(primary) == "" {
-		return nil, fmt.Errorf("%s is unset", baseEnv)
+		return nil, fmt.Errorf("%s %w", baseEnv, ErrUnset)
 	}
 	slots := []Slot{{Number: 1, EnvName: baseEnv, Value: primary}}
 	for n := 2; n <= MaxSlots; n++ {
