@@ -1,0 +1,139 @@
+package door
+
+import (
+	"bytes"
+	"errors"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"morse/backend/internal/billing/measure"
+	"morse/backend/internal/clip"
+	"morse/backend/internal/seal"
+	"morse/backend/internal/upstream"
+	"morse/backend/internal/worker"
+)
+
+func (s *Server) SetDirectHandoff(on bool) { s.directOn.Store(on) }
+
+func (s *Server) useDirect() bool {
+	return s.worker != nil && s.directOn.Load()
+}
+
+func (s *Server) updateDirect(v string) {
+	switch v {
+	case "on":
+		s.directOn.Store(true)
+	case "off":
+		s.directOn.Store(false)
+	}
+}
+
+func isKeyBearer(h http.Header) bool {
+	scheme, token, ok := strings.Cut(h.Get("Authorization"), " ")
+	return ok && strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(strings.TrimSpace(token), keyScheme)
+}
+
+func (s *Server) cutDirectWith(sink *worker.DirectSink, admitted worker.SealedAdmission, openErr error, reason measure.Cut) {
+	if sink != nil {
+		if h := sink.Handle(); h != (worker.Handle{}) {
+			s.worker.Cut(h, reason)
+			return
+		}
+	}
+	if openErr == nil && admitted.Admission != nil {
+		s.worker.Cut(admitted.Handle(), reason)
+		return
+	}
+	if refused, ok := errors.AsType[worker.DoorRefusal](openErr); ok && refused.ReopenHandle != (worker.Handle{}) {
+		s.worker.Cut(refused.ReopenHandle, reason)
+	}
+}
+
+func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern string, rt route, client netip.Addr, inner seal.Inner) (fallback bool) {
+	var head seal.Head
+	if rt.veil {
+		s.veil(&head, r, inner.Body())
+	}
+	sink := worker.NewDirectSink(w, s.limits.replyStall)
+	defer sink.Close()
+
+	began := time.Now()
+	admitted, openErr := s.worker.OpenDoor(r.Context(), worker.DoorOpening{
+		Method:        r.Method,
+		Path:          r.URL.Path,
+		Query:         r.URL.RawQuery,
+		Header:        r.Header,
+		Body:          inner.Body(),
+		CallerHost:    s.door.hostOf(r),
+		VeilHead:      head.PrivacyVeil,
+		VeilPartition: head.PrivacyVeilPartition,
+		ClipKey:       r.Header.Get(clip.KeyHeader),
+	}, sink)
+	openWork := time.Since(began)
+
+	handoff, err := worker.MarshalDoorHandoff(admitted, openErr, openWork)
+	if err != nil {
+		s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
+		return true
+	}
+	req, err := http.NewRequestWithContext(r.Context(), sealedMethod, s.relay+sealedPath, bytes.NewReader(handoff))
+	if err != nil {
+		s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
+		refuseOwn(w, errRelayUnreachable)
+		return false
+	}
+	req.ContentLength = int64(len(handoff))
+	req.Header = outerHeader(r.Header, rt, client, s.door.hostOf(r))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(seal.DoorHandoff, "1")
+
+	resp, err := upstream.Do(s.client, req)
+	if err != nil {
+		// why: a client disconnect must cut with CutByClient so token counting continues and streamed tokens are billed.
+		reason := measure.CutByProxy
+		if r.Context().Err() != nil {
+			reason = measure.CutByClient
+		}
+		s.cutDirectWith(sink, admitted, openErr, reason)
+		wrote, _, _ := sink.State()
+		if r.Context().Err() != nil || wrote {
+			panic(http.ErrAbortHandler)
+		}
+		if errors.Is(err, upstream.ErrUnreachable) {
+			s.reports.RelayFailed(pattern, RelayUnreachable)
+		}
+		refuseOwn(w, errRelayUnreachable)
+		return false
+	}
+	defer resp.Body.Close()
+	s.updateDirect(resp.Header.Get(seal.DoorDirect))
+
+	if resp.StatusCode == http.StatusConflict && resp.Header.Get(seal.DoorDirect) == "off" {
+		s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
+		return true
+	}
+	if resp.Header.Get(seal.DoorDirectServed) == "1" {
+		wrote, completed, _ := sink.State()
+		if !wrote {
+			s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
+			s.reports.RelayFailed(pattern, ReplyUnsealed)
+			refuseOwn(w, errReplyUnsealed)
+			return false
+		}
+		if !completed && r.Context().Err() == nil {
+			s.reports.RelayFailed(pattern, ReplyCut)
+			panic(http.ErrAbortHandler)
+		}
+		return false
+	}
+	s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
+	if resp.StatusCode < http.StatusBadRequest {
+		s.reports.RelayFailed(pattern, ReplyUnsealed)
+		refuseOwn(w, errReplyUnsealed)
+		return false
+	}
+	s.answer(w, r, resp, nil, pattern)
+	return false
+}

@@ -30,9 +30,25 @@ type Server struct {
 	lingering sync.Map
 }
 
+const maxCachedCasts = 16
+
 type lastCast struct {
-	mu   sync.Mutex
-	cast chat.Cast
+	mu     sync.RWMutex
+	cast   chat.Cast
+	byHash map[string]chat.Cast
+}
+
+func (c *lastCast) get(digest string) (chat.Cast, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if digest == "" {
+		return chat.Cast{}, true
+	}
+	if c.cast.Digest() == digest {
+		return c.cast, true
+	}
+	got, ok := c.byHash[digest]
+	return got, ok
 }
 
 func (c *lastCast) of(prompts []chat.PromptHash, rules string) chat.Cast {
@@ -40,6 +56,15 @@ func (c *lastCast) of(prompts []chat.PromptHash, rules string) chat.Cast {
 	defer c.mu.Unlock()
 	if rules != c.cast.Rules() || !slices.Equal(prompts, c.cast.Prompts()) {
 		c.cast = chat.NewCast(prompts, rules)
+	}
+	if digest := c.cast.Digest(); digest != "" {
+		if c.byHash == nil {
+			c.byHash = map[string]chat.Cast{}
+		}
+		if len(c.byHash) >= maxCachedCasts {
+			clear(c.byHash)
+		}
+		c.byHash[digest] = c.cast
 	}
 	return c.cast
 }
@@ -51,8 +76,10 @@ const (
 
 func NewServer(inner *InProcess, routesDigest string) *Server {
 	s := &Server{inner: inner, routesDigest: routesDigest, mux: http.NewServeMux()}
+	s.mux.HandleFunc("POST /cast", s.putCast)
 	s.mux.HandleFunc("POST /open", s.open)
 	s.mux.HandleFunc("POST /open-sealed", s.openSealed)
+	s.mux.HandleFunc("POST /reopen-sealed", s.reopenSealed)
 	s.mux.HandleFunc("POST /run", s.run)
 	s.mux.HandleFunc("POST /submit", s.submit)
 	s.mux.HandleFunc("POST /ack", s.ack)
@@ -121,19 +148,38 @@ func decodeWire(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
-func (s *Server) opening(header http.Header) (Opening, error) {
+func (s *Server) putCast(w http.ResponseWriter, r *http.Request) {
+	var req castWire
+	if !decodeWire(w, r, &req) {
+		return
+	}
+	c := s.casts.of(req.Prompts, req.Rules)
+	apierr.WriteJSON(w, http.StatusOK, castSynced{Digest: c.Digest()})
+}
+
+func (s *Server) opening(header http.Header) (Opening, bool, error) {
 	o, err := openingOf(header)
 	if err != nil {
-		return Opening{}, err
+		return Opening{}, false, err
 	}
-	return Opening{Cast: s.casts.of(o.Prompts, o.Rules), Framing: Framing{Launch: o.Launch, Own: o.Own, Writing: o.Writing}, KeyCaller: o.KeyCaller, KeyFloor: o.keyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.Veil, PhalaE2EEV21: o.PhalaE2EEV21}, nil
+	var cast chat.Cast
+	switch {
+	case o.CastDigest != "" && len(o.Prompts) == 0 && o.Rules == "":
+		var ok bool
+		if cast, ok = s.casts.get(o.CastDigest); !ok {
+			return Opening{}, false, ErrCastUnknown
+		}
+	case len(o.Prompts) > 0 || o.Rules != "":
+		cast = s.casts.of(o.Prompts, o.Rules)
+	}
+	return Opening{Cast: cast, Framing: Framing{Launch: o.Launch, Own: o.Own, Writing: o.Writing}, KeyCaller: o.KeyCaller, KeyFloor: o.keyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.Veil, PhalaE2EEV21: o.PhalaE2EEV21}, o.Reopenable, nil
 }
 
 func (s *Server) open(w http.ResponseWriter, r *http.Request) {
 	began, body := time.Now(), &timedBody{Reader: r.Body}
-	o, err := s.opening(r.Header)
+	o, _, err := s.opening(r.Header)
 	if err != nil {
-		apierr.WriteError(w, apierr.ErrInvalidBody)
+		apierr.WriteError(w, refusalWire(err))
 		return
 	}
 	o.Method, o.Path, o.Query, o.Header, o.Body = r.Header.Get(headerMethod), r.Header.Get(headerPath), r.Header.Get(headerQuery), ContentHeaders(r.Header), body
@@ -148,9 +194,9 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) openSealed(w http.ResponseWriter, r *http.Request) {
 	began, timed := time.Now(), &timedBody{Reader: r.Body}
-	o, err := s.opening(r.Header)
+	o, reopenable, err := s.opening(r.Header)
 	if err != nil {
-		apierr.WriteError(w, apierr.ErrInvalidBody)
+		apierr.WriteError(w, refusalWire(err))
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(timed, maxSealedWire+1))
@@ -158,9 +204,39 @@ func (s *Server) openSealed(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, apierr.ErrRequestTooLarge)
 		return
 	}
-	opened, err := s.inner.OpenSealed(r.Context(), SealedOpening{Body: body, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21})
+	opened, err := s.inner.OpenSealed(r.Context(), SealedOpening{Body: body, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, Reopenable: reopenable})
+	s.writeSealedAdmission(w, r, opened, err, timed.took(began))
+}
+
+func (s *Server) reopenSealed(w http.ResponseWriter, r *http.Request) {
+	began := time.Now()
+	o, _, err := s.opening(r.Header)
+	if err != nil {
+		apierr.WriteError(w, refusalWire(err))
+		return
+	}
+	id, err := strconv.ParseUint(r.Header.Get(headerHandle), 10, 64)
+	if err != nil {
+		apierr.WriteError(w, apierr.ErrInvalidBody)
+		return
+	}
+	opened, err := s.inner.ReopenSealed(r.Context(), Handle{id: id}, SealedOpening{Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21})
+	s.writeSealedAdmission(w, r, opened, err, OpenTook{Work: time.Since(began)})
+}
+
+func (s *Server) writeSealedAdmission(w http.ResponseWriter, r *http.Request, opened SealedAdmission, err error, took OpenTook) {
+	if refused, ok := errors.AsType[DoorRefusal](err); ok {
+		w.Header().Set(headerDirectRefusal, "1")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(refused.Status)
+		w.Write(refused.Body)
+		return
+	}
 	if refused, ok := errors.AsType[SealedRefusal](err); ok {
 		w.Header().Set("Content-Type", seal.ContentType)
+		if refused.ReopenHandle.id != 0 {
+			w.Header().Set(headerHandle, strconv.FormatUint(refused.ReopenHandle.id, 10))
+		}
 		w.Write(refused.Reply)
 		return
 	}
@@ -178,7 +254,7 @@ func (s *Server) openSealed(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, ErrRelayTooOld)
 		return
 	}
-	setOpenTook(w.Header(), timed.took(began))
+	setOpenTook(w.Header(), took)
 	s.writeAdmission(w, r, opened.Admission, opened.Pattern)
 }
 
@@ -213,6 +289,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, apierr.ErrInvalidBody)
 		return
 	}
+	s.inner.SetDirectOuterHeaders(h, r.Header.Get(headerOuterOrigin), r.Header.Get(headerOuterVary))
 	s.serve(w, r, h, func(reply http.ResponseWriter) Measured { return s.inner.Run(r.Context(), h, g, reply) })
 }
 
@@ -221,6 +298,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	if !decodeWire(w, r, &req) {
 		return
 	}
+	s.inner.SetDirectOuterHeaders(req.Handle, r.Header.Get(headerOuterOrigin), r.Header.Get(headerOuterVary))
 	s.serve(w, r, req.Handle, func(reply http.ResponseWriter) Measured {
 		return s.inner.Submit(r.Context(), req.Handle, req.Grant, reply, func(sub media.Submitted) { s.awaitAck(w, r, req.Handle, sub) })
 	})

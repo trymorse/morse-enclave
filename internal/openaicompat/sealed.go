@@ -197,6 +197,9 @@ func carriesTools(req *chat.Request) bool {
 }
 
 func LooksSealed(req *chat.Request) bool {
+	if !req.CouldLookSealed() {
+		return false
+	}
 	msgs, err := req.Messages()
 	if err != nil || len(msgs) == 0 {
 		return false

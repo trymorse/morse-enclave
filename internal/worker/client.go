@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,17 +32,20 @@ import (
 )
 
 type Client struct {
-	base     string
-	http     *http.Client
-	mu       sync.Mutex
-	draining bool
-	counting map[Handle]struct{}
-	counts   sync.WaitGroup
+	base            string
+	http            *http.Client
+	mu              sync.Mutex
+	draining        bool
+	counting        map[Handle]struct{}
+	counts          sync.WaitGroup
+	syncedCasts     map[string]struct{}
+	castSyncRetryAt time.Time
 }
 
 const (
-	cutTimeout  = 10 * time.Second
-	pollTimeout = 30 * time.Second
+	cutTimeout    = 10 * time.Second
+	pollTimeout   = 30 * time.Second
+	castRetryWait = 30 * time.Second
 	// lateTimeout bounds the wait for a try a run left running, which ends by its stall deadline.
 	lateTimeout = 30 * time.Minute
 )
@@ -54,7 +58,89 @@ func HTTPClient() *http.Client {
 }
 
 func NewClient(base string, client *http.Client) *Client {
-	return &Client{base: strings.TrimSuffix(base, "/"), http: client, counting: map[Handle]struct{}{}}
+	return &Client{base: strings.TrimSuffix(base, "/"), http: client, counting: map[Handle]struct{}{}, syncedCasts: map[string]struct{}{}}
+}
+
+func isChatOpenPath(method, path string) bool {
+	if method == "" {
+		method = http.MethodPost
+	}
+	return slices.Contains(VeilPatterns, method+" "+path)
+}
+
+func isCastUnknown(err error) bool {
+	var refusal apierr.Error
+	return errors.As(err, &refusal) && refusal.Code == ErrCastUnknown.Code
+}
+
+func (c *Client) prepareCast(ctx context.Context, cast chat.Cast, needed bool) (chat.Cast, string) {
+	if !needed {
+		return chat.Cast{}, ""
+	}
+	digest := cast.Digest()
+	if digest == "" {
+		return chat.Cast{}, ""
+	}
+	c.mu.Lock()
+	if !c.castSyncRetryAt.IsZero() && time.Now().Before(c.castSyncRetryAt) {
+		c.mu.Unlock()
+		return cast, ""
+	}
+	if _, ok := c.syncedCasts[digest]; ok {
+		c.mu.Unlock()
+		return chat.Cast{}, digest
+	}
+	c.mu.Unlock()
+	if err := c.syncCast(ctx, cast, digest); err != nil {
+		return cast, ""
+	}
+	return chat.Cast{}, digest
+}
+
+func (c *Client) forgetCast(digest string) {
+	if digest == "" {
+		return
+	}
+	c.mu.Lock()
+	delete(c.syncedCasts, digest)
+	c.mu.Unlock()
+}
+
+func (c *Client) syncCast(ctx context.Context, cast chat.Cast, digest string) error {
+	raw, err := json.Marshal(castWire{Prompts: cast.Prompts(), Rules: cast.Rules()})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/cast", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := upstream.Do(c.http, req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		c.mu.Lock()
+		c.castSyncRetryAt = time.Now().Add(castRetryWait)
+		c.mu.Unlock()
+		return errors.New("worker: /cast not supported")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("worker: /cast status %d", resp.StatusCode)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxWireBody))
+	c.mu.Lock()
+	if c.syncedCasts == nil {
+		c.syncedCasts = map[string]struct{}{}
+	}
+	if len(c.syncedCasts) >= maxCachedCasts {
+		clear(c.syncedCasts)
+	}
+	c.syncedCasts[digest] = struct{}{}
+	c.mu.Unlock()
+	return nil
 }
 
 func (c *Client) Routes(ctx context.Context) (Served, error) {
@@ -73,6 +159,13 @@ func (c *Client) call(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, fmt.Errorf("%w: %w", apierr.ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
+	if resp.Header.Get(headerDirectRefusal) != "" {
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxWireBody))
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", apierr.ErrUnavailable, err)
+		}
+		return nil, resp.Header, DoorRefusal{Status: resp.StatusCode, Body: data}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil, wireRefusal(resp)
 	}
@@ -96,23 +189,39 @@ func (c *Client) Open(ctx context.Context, o Opening) (Admission, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/open", body)
-	if err != nil {
-		return nil, err
+	needCast := isChatOpenPath(o.Method, o.Path)
+	for attempt := range 2 {
+		if attempt > 0 {
+			if seeker, ok := body.(io.Seeker); ok {
+				if _, err := seeker.Seek(0, io.SeekStart); err != nil {
+					return nil, err
+				}
+			}
+		}
+		cast, castDigest := c.prepareCast(ctx, o.Cast, needCast)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/open", body)
+		if err != nil {
+			return nil, err
+		}
+		for name, values := range o.Header {
+			req.Header[name] = values
+		}
+		req.Header.Set(headerMethod, o.Method)
+		req.Header.Set(headerPath, o.Path)
+		req.Header.Set(headerQuery, o.Query)
+		setOpeningDigest(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21)
+		data, _, err := c.callOpen(ctx, req)
+		if err != nil {
+			if attempt == 0 && castDigest != "" && isCastUnknown(err) {
+				c.forgetCast(castDigest)
+				continue
+			}
+			return nil, err
+		}
+		opened, err := admissionOf(data)
+		return opened.Admission, err
 	}
-	for name, values := range o.Header {
-		req.Header[name] = values
-	}
-	req.Header.Set(headerMethod, o.Method)
-	req.Header.Set(headerPath, o.Path)
-	req.Header.Set(headerQuery, o.Query)
-	setOpening(req.Header, o.Cast, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21)
-	data, _, err := c.callOpen(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := admissionOf(data)
-	return opened.Admission, err
+	return nil, apierr.ErrUnavailable
 }
 
 func (c *Client) callOpen(ctx context.Context, req *http.Request) ([]byte, http.Header, error) {
@@ -129,21 +238,67 @@ func (c *Client) callOpen(ctx context.Context, req *http.Request) ([]byte, http.
 }
 
 func (c *Client) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmission, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/open-sealed", bytes.NewReader(o.Body))
-	if err != nil {
-		return SealedAdmission{}, err
+	for attempt := range 2 {
+		cast, castDigest := c.prepareCast(ctx, o.Cast, true)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/open-sealed", bytes.NewReader(o.Body))
+		if err != nil {
+			return SealedAdmission{}, err
+		}
+		req.Header.Set("Content-Type", seal.ContentType)
+		req.Header.Set(headerWire, strconv.Itoa(WireVersion))
+		setOpeningWire(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21, o.Reopenable)
+		data, header, err := c.callOpen(ctx, req)
+		switch {
+		case err != nil:
+			if attempt == 0 && castDigest != "" && isCastUnknown(err) {
+				c.forgetCast(castDigest)
+				continue
+			}
+			return SealedAdmission{}, err
+		case header.Get("Content-Type") == seal.ContentType:
+			var rh Handle
+			if rawID := header.Get(headerHandle); rawID != "" {
+				if id, perr := strconv.ParseUint(rawID, 10, 64); perr == nil {
+					rh = Handle{id: id}
+				}
+			}
+			return SealedAdmission{}, SealedRefusal{Reply: data, ReopenHandle: rh}
+		}
+		return admissionOf(data)
 	}
-	req.Header.Set("Content-Type", seal.ContentType)
-	req.Header.Set(headerWire, strconv.Itoa(WireVersion))
-	setOpening(req.Header, o.Cast, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21)
-	data, header, err := c.callOpen(ctx, req)
-	switch {
-	case err != nil:
-		return SealedAdmission{}, err
-	case header.Get("Content-Type") == seal.ContentType:
-		return SealedAdmission{}, SealedRefusal{Reply: data}
+	return SealedAdmission{}, apierr.ErrUnavailable
+}
+
+func (c *Client) ReopenSealed(ctx context.Context, h Handle, o SealedOpening) (SealedAdmission, error) {
+	for attempt := range 2 {
+		cast, castDigest := c.prepareCast(ctx, o.Cast, true)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/reopen-sealed", http.NoBody)
+		if err != nil {
+			return SealedAdmission{}, err
+		}
+		req.Header.Set(headerHandle, strconv.FormatUint(h.id, 10))
+		req.Header.Set(headerWire, strconv.Itoa(WireVersion))
+		setOpeningWire(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21, false)
+		data, header, err := c.callOpen(ctx, req)
+		switch {
+		case err != nil:
+			if attempt == 0 && castDigest != "" && isCastUnknown(err) {
+				c.forgetCast(castDigest)
+				continue
+			}
+			return SealedAdmission{}, err
+		case header.Get("Content-Type") == seal.ContentType:
+			var rh Handle
+			if rawID := header.Get(headerHandle); rawID != "" {
+				if id, perr := strconv.ParseUint(rawID, 10, 64); perr == nil {
+					rh = Handle{id: id}
+				}
+			}
+			return SealedAdmission{}, SealedRefusal{Reply: data, ReopenHandle: rh}
+		}
+		return admissionOf(data)
 	}
-	return admissionOf(data)
+	return SealedAdmission{}, apierr.ErrUnavailable
 }
 
 func (c *Client) Unpinned(ctx context.Context) (Unpinned, error) {
@@ -206,7 +361,8 @@ func (c *Client) Submit(ctx context.Context, h Handle, g JobGrant, reply http.Re
 }
 
 func (c *Client) relay(ctx context.Context, path string, body any, h Handle, reply http.ResponseWriter) Measured {
-	resp, err := c.send(ctx, path, body)
+	origin, vary := outerDirectHeaders(reply.Header())
+	resp, err := c.sendWithHeaders(ctx, path, body, origin, vary)
 	switch {
 	case errors.Is(err, upstream.ErrNotSent):
 		return unreached(reply)
@@ -217,18 +373,24 @@ func (c *Client) relay(ctx context.Context, path string, body any, h Handle, rep
 	if _, announced := resp.Trailer[headerMeasured]; !announced {
 		return unrunnable(reply)
 	}
-	header := reply.Header()
-	for name, values := range resp.Header {
-		if name == "Trailer" || strings.HasPrefix(name, "Worker-") {
-			continue
+	if resp.Header.Get(headerDirect) != "" {
+		setDirectServed(reply.Header())
+		reply.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(io.Discard, resp.Body)
+	} else {
+		header := reply.Header()
+		for name, values := range resp.Header {
+			if name == "Trailer" || strings.HasPrefix(name, "Worker-") {
+				continue
+			}
+			header[name] = values
 		}
-		header[name] = values
+		if length := resp.Header.Get(headerContentLength); length != "" {
+			header.Set("Content-Length", length)
+		}
+		reply.WriteHeader(resp.StatusCode)
+		copyFlushing(reply, resp.Body)
 	}
-	if length := resp.Header.Get(headerContentLength); length != "" {
-		header.Set("Content-Length", length)
-	}
-	reply.WriteHeader(resp.StatusCode)
-	copyFlushing(reply, resp.Body)
 	m, err := measuredUnsamplingUnknownHealth(resp.Trailer.Get(headerMeasured))
 	if err != nil {
 		panic(http.ErrAbortHandler)
@@ -497,6 +659,10 @@ func (c *Client) post(ctx context.Context, path string, body any) (*http.Respons
 }
 
 func (c *Client) send(ctx context.Context, path string, body any) (*http.Response, error) {
+	return c.sendWithHeaders(ctx, path, body, "", "")
+}
+
+func (c *Client) sendWithHeaders(ctx context.Context, path string, body any, origin, vary string) (*http.Response, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -506,6 +672,12 @@ func (c *Client) send(ctx context.Context, path string, body any) (*http.Respons
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if origin != "" {
+		req.Header.Set(headerOuterOrigin, origin)
+	}
+	if vary != "" {
+		req.Header.Set(headerOuterVary, vary)
+	}
 	return upstream.Do(c.http, req)
 }
 

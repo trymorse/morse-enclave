@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"morse/backend/internal/billing/money"
+	"morse/backend/internal/keypool"
 	"morse/backend/internal/plugins"
 	"morse/backend/internal/routes"
 )
@@ -53,7 +54,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	env, dropped := environ(os.Environ(), fetchSecrets(secretsURL), credentials(rts))
+	env, dropped := environForRoutes(os.Environ(), fetchSecrets(secretsURL), credentials(rts), routes.KeyEnvs(rts))
 	logs := newShipper(logAddr, logQueue)
 	shipped := make(chan struct{})
 	go func() { logs.run(); close(shipped) }()
@@ -131,6 +132,10 @@ func printCredentials(routesFile string) {
 }
 
 func environ(image []string, host []secret, credentials []string) (env, dropped []string) {
+	return environForRoutes(image, host, credentials, nil)
+}
+
+func environForRoutes(image []string, host []secret, credentials, routeKeyEnvs []string) (env, dropped []string) {
 	env = slices.Clone(image)
 	set := map[string]bool{}
 	for _, kv := range image {
@@ -138,7 +143,8 @@ func environ(image []string, host []secret, credentials []string) (env, dropped 
 		set[name] = true
 	}
 	for _, s := range host {
-		if !slices.Contains(credentials, s.Key) || set[s.Key] {
+		allowed := slices.Contains(credentials, s.Key) || keypool.IsNumericCompanion(s.Key, routeKeyEnvs)
+		if !allowed || set[s.Key] {
 			dropped = append(dropped, s.Key)
 			continue
 		}

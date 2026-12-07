@@ -330,15 +330,18 @@ func (g nearGate) Holds(k near.SigningKey) bool {
 type tinfoilVendor struct{ vendor }
 
 func (v tinfoilVendor) NewGate(up attester.Upstream, d Deps) Gate {
-	gateway := tinfoil.NewGateway(up.BaseURL, up.Host, d.Unpinned)
-	return TinfoilGate(attested.NewTLSGate(attested.Config[aci.SPKI]{
-		Scope:    v.Scope(up).String(),
-		Verifier: tinfoilVerifier(d.Policy, up.Host, attestation.TinfoilPins),
-		Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
-			return gateway.Nonced(ctx, nonce.String())
-		},
-		Observe: d.Observe,
-	}, up.Host, d.Base))
+	gateway := tinfoil.NewGateway(up.BaseURL, up.Host, d.Unpinned).WithIntelPCS(d.Policy)
+	return tinfoilGate{
+		TLSGate: attested.NewTLSGate(attested.Config[aci.SPKI]{
+			Scope:    v.Scope(up).String(),
+			Verifier: tinfoilVerifier(d.Policy, up.Host, attestation.TinfoilPins),
+			Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
+				return gateway.Nonced(ctx, nonce.String())
+			},
+			Observe: d.Observe,
+		}, up.Host, d.Base),
+		policy: d.Policy,
+	}
 }
 
 // why: no AMD key signs a simulated router's report, so a simulation builds the TLS gate with its own verifier and
@@ -390,10 +393,11 @@ func (tinfoilVendor) Sessions() bool { return false }
 
 type tinfoilGate struct {
 	*attested.TLSGate
+	policy attestation.Policy
 }
 
 func (g tinfoilGate) Route(up attester.Upstream) chat.VerbatimRoute {
-	return tinfoil.New(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g)
+	return tinfoil.New(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g).WithIntelPCS(g.policy)
 }
 
 func (g tinfoilGate) Plain(up attester.Upstream) Plain {
@@ -420,7 +424,7 @@ func (f *PrivacyFilter) sealKey() ([32]byte, bool) {
 func NewPrivacyFilter(apiKey string, d Deps) *PrivacyFilter {
 	host := attestation.TinfoilFilterPins().Hosts[0]
 	baseURL := "https://" + host
-	gateway := tinfoil.NewGateway(baseURL, host, d.Unpinned)
+	gateway := tinfoil.NewGateway(baseURL, host, d.Unpinned).WithIntelPCS(d.Policy)
 	pf := &PrivacyFilter{scope: attester.Tinfoil.Name + "/" + host}
 	pf.TLSGate = attested.NewTLSGate(attested.Config[aci.SPKI]{
 		Scope:    pf.scope,
@@ -430,7 +434,7 @@ func NewPrivacyFilter(apiKey string, d Deps) *PrivacyFilter {
 		},
 		Observe: d.Observe,
 	}, host, d.Base)
-	pf.Filter = tinfoil.NewFilter(baseURL, apiKey, pf.Client(), tinfoilGate{pf.TLSGate}, pf.sealKey)
+	pf.Filter = tinfoil.NewFilter(baseURL, apiKey, pf.Client(), tinfoilGate{TLSGate: pf.TLSGate, policy: d.Policy}, pf.sealKey)
 	return pf
 }
 
@@ -454,7 +458,7 @@ func (c *PromptChecker) sealKey() ([32]byte, bool) {
 func NewPromptChecker(apiKey, model string, d Deps) *PromptChecker {
 	host := attestation.TinfoilPins().Hosts[0]
 	baseURL := "https://" + host
-	gateway := tinfoil.NewGateway(baseURL, host, d.Unpinned)
+	gateway := tinfoil.NewGateway(baseURL, host, d.Unpinned).WithIntelPCS(d.Policy)
 	pc := &PromptChecker{scope: attester.Tinfoil.Name + "/" + host + "/" + model}
 	pc.TLSGate = attested.NewTLSGate(attested.Config[aci.SPKI]{
 		Scope:    pc.scope,
@@ -464,7 +468,7 @@ func NewPromptChecker(apiKey, model string, d Deps) *PromptChecker {
 		},
 		Observe: d.Observe,
 	}, host, d.Base)
-	pc.PromptChecker = tinfoil.NewPromptChecker(baseURL, apiKey, model, pc.Client(), tinfoilGate{pc.TLSGate}, pc.sealKey)
+	pc.PromptChecker = tinfoil.NewPromptChecker(baseURL, apiKey, model, pc.Client(), tinfoilGate{TLSGate: pc.TLSGate, policy: d.Policy}, pc.sealKey)
 	return pc
 }
 

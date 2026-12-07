@@ -19,6 +19,55 @@ type RouterPins struct {
 	Policy   string          `json:"policy"`
 	VMPL     uint32          `json:"vmpl"`
 	MinTCB   SNPTCB          `json:"min_tcb"`
+	// why: TDX pinning lives in a separate file (tinfoil_tdx_pins.json), never as new keys in tinfoil_pins.json.
+	TDX *TDXPins `json:"-"`
+}
+
+type TDXPins struct {
+	Releases []TDXRelease `json:"releases"`
+}
+
+type TDXRelease struct {
+	Name  string `json:"name"`
+	RTMR1 string `json:"rtmr1"`
+	RTMR2 string `json:"rtmr2"`
+}
+
+func ParseTinfoilTDXPins(raw []byte) (TDXPins, error) {
+	var p TDXPins
+	if err := decodePins(raw, &p); err != nil {
+		return TDXPins{}, err
+	}
+	if err := p.check(); err != nil {
+		return TDXPins{}, fmt.Errorf("%w: %w", ErrPins, err)
+	}
+	return p, nil
+}
+
+func (p TDXPins) check() error {
+	for i, r := range p.Releases {
+		if r.Name == "" {
+			return fmt.Errorf("every %s entry needs a name", ReleasesField)
+		}
+		for _, field := range []struct {
+			name, val string
+		}{{"rtmr1", r.RTMR1}, {"rtmr2", r.RTMR2}} {
+			if m, err := hex.DecodeString(field.val); err != nil || len(m) != measurementLen || field.val != strings.ToLower(field.val) {
+				return fmt.Errorf("release %s needs a %s of %d lowercase hex bytes", r.Name, field.name, measurementLen)
+			}
+		}
+		if slices.ContainsFunc(p.Releases[:i], func(o TDXRelease) bool { return o.RTMR1 == r.RTMR1 && o.RTMR2 == r.RTMR2 }) {
+			return fmt.Errorf("%s repeats %s", ReleasesField, r.Name)
+		}
+	}
+	return nil
+}
+
+func (p RouterPins) tdxPins() TDXPins {
+	if p.TDX != nil {
+		return *p.TDX
+	}
+	return TinfoilTDXPins()
 }
 
 type RouterRelease struct {
@@ -44,6 +93,12 @@ func (p RouterPins) Check(r TinfoilReport) []Drift {
 	var drifts []Drift
 	if !slices.Contains(p.Hosts, r.Host) {
 		drifts = append(drifts, Drift{Kind: DriftAnchor, Field: hostsField, Pinned: strings.Join(p.Hosts, ", "), Observed: r.Host})
+	}
+	if r.TDX != nil {
+		if !p.tdxPinned(r) {
+			drifts = append(drifts, p.releaseDrift(r))
+		}
+		return drifts
 	}
 	if !p.Pinned(r.Measurement) {
 		drifts = append(drifts, p.releaseDrift(r))
@@ -71,18 +126,38 @@ func (p RouterPins) Lists(field, observed string) bool {
 }
 
 // releaseDrift serves an unpinned measurement when Sigstore proves Tinfoil's release workflow
-// published it at a tag newer than every pinned release. Anything less is an anchor. Observed is the
-// bare measurement for both kinds, which cmd/tinfoilpin and the browser read.
+// published it at a tag newer than every pinned release. Anything less is an anchor.
 func (p RouterPins) releaseDrift(r TinfoilReport) Drift {
 	pinned := make([]string, len(p.Releases))
 	for i, rel := range p.Releases {
 		pinned[i] = rel.String()
 	}
-	d := Drift{Kind: DriftAnchor, Field: ReleasesField, Pinned: strings.Join(pinned, ", "), Observed: r.Measurement}
+	observed := r.Measurement
+	if r.TDX != nil {
+		if rel, ok := r.Provenance.Release(); ok && rel.TDX != nil && rel.TDX.RTMR1 == r.TDX.RTMR1 && rel.TDX.RTMR2 == r.TDX.RTMR2 {
+			observed = rel.Measurement
+		} else {
+			observed = r.TDX.RTMR1 + ":" + r.TDX.RTMR2
+		}
+	}
+	d := Drift{Kind: DriftAnchor, Field: ReleasesField, Pinned: strings.Join(pinned, ", "), Observed: observed}
 	if p.ReleaseRefusal(r) == nil {
 		d.Kind = DriftRelease
 	}
 	return d
+}
+
+func (p RouterPins) tdxPinned(r TinfoilReport) bool {
+	if r.TDX == nil {
+		return false
+	}
+	for _, tr := range p.tdxPins().Releases {
+		if tr.RTMR1 == r.TDX.RTMR1 && tr.RTMR2 == r.TDX.RTMR2 && slices.ContainsFunc(p.Releases, func(rr RouterRelease) bool { return rr.Name == tr.Name }) {
+			return true
+		}
+	}
+	rel, ok := r.Provenance.Release()
+	return ok && rel.TDX != nil && rel.TDX.RTMR1 == r.TDX.RTMR1 && rel.TDX.RTMR2 == r.TDX.RTMR2 && p.Pinned(rel.Measurement)
 }
 
 // ReleaseRefusal is why the report's provenance does not serve its measurement: nothing was proven,
@@ -90,10 +165,21 @@ func (p RouterPins) releaseDrift(r TinfoilReport) Drift {
 // an unpinned measurement is served, and for a pinned one says only what the proof lacks.
 func (p RouterPins) ReleaseRefusal(r TinfoilReport) error {
 	rel, ok := r.Provenance.Release()
-	switch {
-	case !ok:
+	if !ok {
 		return r.Provenance.Refusal()
-	case rel.Measurement != r.Measurement:
+	}
+	if r.TDX != nil {
+		switch {
+		case rel.TDX == nil:
+			return fmt.Errorf("%s carries no tdx_measurement", rel.Name())
+		case rel.TDX.RTMR1 != r.TDX.RTMR1 || rel.TDX.RTMR2 != r.TDX.RTMR2:
+			return fmt.Errorf("%s proves tdx_measurement %s/%s, not the report's", rel.Name(), rel.TDX.RTMR1, rel.TDX.RTMR2)
+		case p.Pinned(rel.Measurement):
+			return nil
+		}
+		return p.NewerThanEveryPin(rel.Tag)
+	}
+	if rel.Measurement != r.Measurement {
 		return fmt.Errorf("%s proves measurement %s, not the report's", rel.Name(), rel.Measurement)
 	}
 	return p.NewerThanEveryPin(rel.Tag)
@@ -136,7 +222,7 @@ func compareRouterTags(a, b string) int {
 func (p RouterPins) Judge(r TinfoilReport) (Verdicts[aci.SPKI], error) {
 	drift, err := Enforce(p, r)
 	if err != nil {
-		if refused := p.ReleaseRefusal(r); !p.Pinned(r.Measurement) && refused != nil {
+		if refused := p.ReleaseRefusal(r); !p.Pinned(r.Measurement) && !p.tdxPinned(r) && refused != nil {
 			err = fmt.Errorf("%w (release provenance: %w)", err, refused)
 		}
 		return Verdicts[aci.SPKI]{}, err
@@ -184,13 +270,19 @@ func (p RouterPins) check() error {
 
 // ObservedTinfoil is the pins a verified report would match, for attest-watch to propose.
 func ObservedTinfoil(r TinfoilReport) RouterPins {
+	measurement := r.Measurement
+	if r.TDX != nil {
+		if rel, ok := r.Provenance.Release(); ok && rel.TDX != nil && rel.TDX.RTMR1 == r.TDX.RTMR1 && rel.TDX.RTMR2 == r.TDX.RTMR2 {
+			measurement = rel.Measurement
+		}
+	}
 	p := RouterPins{
 		Hosts:    []string{r.Host},
-		Releases: []RouterRelease{{Measurement: r.Measurement}},
+		Releases: []RouterRelease{{Measurement: measurement}},
 		Policy:   policyText(r.Policy),
 		VMPL:     r.VMPL,
 	}
-	if r.FMC == nil {
+	if r.FMC == nil && r.TDX == nil {
 		p.MinTCB = r.TCB
 	}
 	return p

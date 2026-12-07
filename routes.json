@@ -9817,7 +9817,7 @@
           "default_max_tokens": 32768,
           "default_reasoning_effort": "high",
           "max_output_tokens": 32768,
-          "quantization": "int8",
+          "quantization": "fp8",
           "response_formats": [
             "json_object",
             "json_schema"

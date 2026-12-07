@@ -24,13 +24,12 @@ import (
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/e2ee/ehbp"
 	"morse/backend/internal/health"
+	"morse/backend/internal/keypool"
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/phala"
 	"morse/backend/internal/plans/limits"
 	"morse/backend/internal/tokenizer"
 	"morse/backend/internal/upstream"
-
-	"golang.org/x/text/unicode/norm"
 )
 
 // HeaderTier names the tier of the endpoint that serves a chat reply. Failover moves a request only before its first
@@ -121,6 +120,8 @@ type openedChat struct {
 	reply       func() dialect.Encoder
 	relayNamed  bool
 	ownCacheKey func(catalog.EndpointID) string
+	keySeed     [32]byte
+	hasKeySeed  bool
 	successor   string
 }
 
@@ -145,15 +146,19 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if err := refuseV21(o); err != nil {
 		return nil, err
 	}
+	var rawBody []byte
+	if o.rawBody != nil && d.Native() {
+		rawBody = o.rawBody
+	}
 	reply := func() dialect.Encoder { return dialect.ChatCompletions{} }
 	if !d.Native() {
 		decoded, err := w.decode(o, p, d)
 		if err != nil {
 			return nil, err
 		}
-		o.Body, reply = bytes.NewReader(decoded.Body), decoded.Reply
+		rawBody, o.Body, reply = decoded.Body, bytes.NewReader(decoded.Body), decoded.Reply
 	}
-	req, err := requestOf(o.Body, p)
+	req, err := requestOfWithRaw(o.Body, rawBody, p)
 	if err != nil {
 		return nil, err
 	}
@@ -214,8 +219,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		}
 	}
 	route := routes[0]
+	keySeed, hasKeySeed := keyAffinityOf(o, name.model, req)
 	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
-		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), successor: w.retired[req.Model]}
+		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), keySeed: keySeed, hasKeySeed: hasKeySeed, successor: w.retired[req.Model]}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):
 		err = phala.ErrSessionsRequired
@@ -227,7 +233,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if err == nil && w.phalaPinsRequired && p.scheme == e2ee.Scheme {
 		err = w.pinsListed(o.context(), route, req)
 	}
-	if err == nil && route.onBehalf {
+	if err == nil && route.onBehalf && oc.call.Request != req {
 		err = unsealableRefusal(openaicompat.Unsealable(oc.call.Request, route.NativeTools), route.NativeTools)
 	}
 	if err == nil && veilAsk != nil {
@@ -249,7 +255,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	oc.record.kept(h)
 	admission := ChatAdmission{
 		admitted: admitted{h}, Model: name.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
-		PromptSize: oc.call.Size(), PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
+		PromptSize: oc.call.Size(), PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, couldFitSmallerWindow(routes, oc.call.Size())), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
 		Stream: req.Stream, Compaction: compaction, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
 		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly,
 	}
@@ -407,49 +413,23 @@ func readingImages(req *chat.Request) narrowing {
 	})
 }
 
-func sendsImage(req *chat.Request) bool {
-	msgs, err := req.Messages()
-	if err != nil {
-		return false
-	}
-	for _, m := range msgs {
-		for _, p := range m.Parts() {
-			if p.Type == "image_url" || p.ImageURL() != nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func promptCounted(c chat.Call) bool {
-	msgs, err := c.Messages()
-	if err != nil {
-		return false
-	}
-	for _, m := range msgs {
-		for _, p := range m.Parts() {
-			if p.Text == nil {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func textMessages(c chat.Call) int {
-	msgs, err := c.Messages()
-	if _, text := c.PromptTexts(); !text || err != nil || !norm.NFC.IsNormal(c.Verbatim()) {
-		return 0
-	}
-	return len(msgs)
-}
-
 // requestOf reads a request from its body, or, when its scheme seals the body whole, from its clear headers:
 // the body is then ciphertext the worker relays unread.
 func requestOf(body io.Reader, p protocol) (*chat.Request, error) {
+	return requestOfWithRaw(body, nil, p)
+}
+
+func requestOfWithRaw(body io.Reader, rawBody []byte, p protocol) (*chat.Request, error) {
 	if p.scheme == nil || !p.scheme.SealsBody {
-		req, err := chat.ParseRequest(body)
+		var (
+			req *chat.Request
+			err error
+		)
+		if rawBody != nil {
+			req, err = chat.ParseRequestBytes(rawBody)
+		} else {
+			req, err = chat.ParseRequest(body)
+		}
 		if err != nil {
 			return nil, contentRefusal(err)
 		}
@@ -458,9 +438,13 @@ func requestOf(body io.Reader, p protocol) (*chat.Request, error) {
 	if p.err != nil {
 		return nil, protocolRefusal(p.err)
 	}
-	raw, err := io.ReadAll(body)
-	if err != nil {
-		return nil, contentRefusal(err)
+	raw := rawBody
+	if raw == nil {
+		var err error
+		raw, err = io.ReadAll(body)
+		if err != nil {
+			return nil, contentRefusal(err)
+		}
 	}
 	if !ehbp.Framed(raw) {
 		return nil, protocolRefusal(ehbp.ErrNotFramed)
@@ -514,7 +498,7 @@ func (o *openedChat) cacheKey(r chatRoute, g ChatGrant) string {
 }
 
 func (w *InProcess) ownCacheKey(o Opening, ask chatAsk, model catalog.ModelID, req *chat.Request) func(catalog.EndpointID) string {
-	if o.cek == nil || o.KeyCaller || ask != askPlain {
+	if !o.inEnclave() || o.KeyCaller || ask != askPlain {
 		return nil
 	}
 	partition, err := base64.RawURLEncoding.DecodeString(o.veilPartition)
@@ -528,6 +512,19 @@ func (w *InProcess) ownCacheKey(o Opening, ask chatAsk, model catalog.ModelID, r
 	return func(endpoint catalog.EndpointID) string {
 		return w.sealing.cacheKey().CacheKey(w.now(), endpoint, model, partition, digest)
 	}
+}
+
+func keyAffinityOf(o Opening, model catalog.ModelID, req *chat.Request) ([32]byte, bool) {
+	if affinity.OptedOut(req) {
+		return [32]byte{}, false
+	}
+	if d, _ := affinity.DigestOf(req); !d.IsZero() {
+		return keypool.SeedFromDigest(string(model), d), true
+	}
+	if !o.KeyCaller && o.veilPartition != "" {
+		return keypool.SeedFromPartition(string(model), o.veilPartition), true
+	}
+	return [32]byte{}, false
 }
 
 // hedge is the route's Hedge for c. Only a stream hedges.
@@ -577,6 +574,7 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	if o.record != nil {
 		ctx = upstream.WithWatch(ctx, o.record.watch)
 	}
+	ctx = keypool.WithAffinity(ctx, keypool.Affinity{Seed: o.keySeed, HasSeed: o.hasKeySeed, UsePool: cg.UseKeyPool})
 	end := o.walk(ctx, w, granted, cg, rw)
 	a, got, e, m := end.a, end.got, end.e, end.m
 	unsent := rw.unsent(got.callErr)
@@ -605,6 +603,7 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 }
 
 func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGrant, rw *replyWriter) (served, measure.Evidence, Measured) {
+	ctx, usedKey := keypool.TrackKeyEnv(ctx)
 	opened := time.Now()
 	got := a.route.Upstream.serve(ctx, w, o, a, rw)
 	returned := time.Now()
@@ -627,10 +626,10 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	}
 	refused, isRefusal := errors.AsType[upstream.Refused](got.callErr)
 	if isRefusal && vendorFaults[m.Health.Outcome] {
-		w.reports.VendorRefused(string(a.route.model), refused.Host, refused.Status, refused.PlainCode)
+		reportVendorRefused(w.reports, string(a.route.model), refused.Host, refused.Status, refused.PlainCode, usedKey())
 	}
 	if m.Health.Outcome == health.Unreachable || m.Health.Outcome == health.Stalled {
-		w.reports.VendorUnanswered(string(a.route.model), string(a.route.endpoint), m.Health.Outcome, !errors.Is(got.callErr, upstream.ErrNotSent))
+		reportVendorUnanswered(w.reports, string(a.route.model), string(a.route.endpoint), m.Health.Outcome, !errors.Is(got.callErr, upstream.ErrNotSent), usedKey())
 	}
 	if isRefusal && m.Health.Outcome == health.ContextOverflow {
 		m.Health.Window = refused.Window
@@ -654,32 +653,6 @@ var (
 	errCharacterMessageTooLong = apierr.Invalid(http.StatusBadRequest, "message_too_long", fmt.Sprintf("A character chat's latest user message may be at most %d tokens, counted at %d bytes of text a token: %d bytes. Send a shorter message.", limits.CharacterMessageTokens, limits.IncludedWindowBytesPerToken, limits.CharacterMessageBytes))
 )
 
-// withoutUnsealable drops the on-behalf endpoints from a request they cannot carry through their seal, and refuses it only
-// when no endpoint is left.
-func withoutUnsealable(req *chat.Request) narrowing {
-	plain, tools := openaicompat.Unsealable(req, false), openaicompat.Unsealable(req, true)
-	sealing := func(r chatRoute) bool { return r.onBehalf }
-	carries := func(r chatRoute) bool { return !sealing(r) || r.NativeTools && tools == nil }
-	return keeping(plain != nil, carries, func(routes []chatRoute) error {
-		if tools != nil && slices.ContainsFunc(routes, func(r chatRoute) bool { return sealing(r) && r.NativeTools }) {
-			return unsealableRefusal(tools, true)
-		}
-		return unsealableRefusal(plain, false)
-	})
-}
-
-func unsealableRefusal(err error, tools bool) error {
-	unsealable, ok := errors.AsType[*openaicompat.UnsealableField](err)
-	if !ok {
-		return err
-	}
-	advice := "Send only system, user, and assistant messages with string content."
-	if tools {
-		advice = "Send messages with string content, tools with only a name, a description, and parameters, tool_choice auto, none, or required, and tool call ids of letters, digits, _ and -."
-	}
-	return apierr.Invalid(http.StatusBadRequest, "unsealable_request", "Field "+unsealable.Name+" is refused in a plaintext request to this model, whose vendor's encryption would carry it in the clear. "+advice)
-}
-
 func (Plain) admit(o *openedChat, cast chat.Cast) error {
 	if err := o.underLaunch(cast); err != nil {
 		return err
@@ -691,29 +664,26 @@ func (Plain) admit(o *openedChat, cast chat.Cast) error {
 		}
 		o.call.Request = req
 	}
-	msgs, err := o.call.Messages()
+	count, err := o.call.MessageCount()
 	if err != nil {
 		return err
 	}
-	if len(msgs) == 0 {
+	if count == 0 {
 		return errNoMessages
 	}
 	o.character = o.played(cast)
-	if o.character.Plays() && latestUserTextBytes(msgs) > limits.CharacterMessageBytes {
-		return errCharacterMessageTooLong
+	if o.character.Plays() {
+		lastBytes, err := o.call.LastUserTextBytes()
+		if err != nil {
+			return err
+		}
+		if lastBytes > limits.CharacterMessageBytes {
+			return errCharacterMessageTooLong
+		}
 	}
 	o.asked = askedOutput(o.call.Request)
 	o.promptBytes, err = o.call.PromptTextBytes()
 	return err
-}
-
-func latestUserTextBytes(msgs []chat.Message) int {
-	for _, m := range slices.Backward(msgs) {
-		if m.Role == "user" {
-			return m.TextBytes()
-		}
-	}
-	return 0
 }
 
 // underLaunch opens a plaintext chat's system message with the launch's prompt, or puts the rules of the user's own

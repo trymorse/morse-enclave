@@ -53,10 +53,16 @@ var (
 	routerTag        = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 )
 
+type TDXMeasurement struct {
+	RTMR1 string
+	RTMR2 string
+}
+
 // ProvenRelease is a router release Sigstore proves Tinfoil's release workflow published.
 type ProvenRelease struct {
-	Tag         string    // vX.Y.Z, from the certificate's source ref, never from the collateral's tag
-	Measurement string    // predicate.snp_measurement, 96 lowercase hex
+	Tag         string // vX.Y.Z, from the certificate's source ref, never from the collateral's tag
+	Measurement string // predicate.snp_measurement, 96 lowercase hex
+	TDX         *TDXMeasurement
 	Digest      string    // the statement's one subject, tinfoil-deployment.json, sha256 hex
 	Run         string    // the run invocation URI
 	Logged      time.Time // Rekor's integrated time
@@ -149,7 +155,15 @@ func routerStatement(env pinsig.Envelope) (ProvenRelease, error) {
 	case !digestShape.MatchString(digest):
 		return ProvenRelease{}, fmt.Errorf("%w: the subject's sha256 is not 64 lowercase hex characters", ErrRouterProvenance)
 	}
-	return ProvenRelease{Measurement: measurement, Digest: digest}, nil
+	rel := ProvenRelease{Measurement: measurement, Digest: digest}
+	if pred := st.Key("predicate"); pred.Has("tdx_measurement") {
+		tm := pred.Key("tdx_measurement")
+		rtmr1, rtmr2 := tm.Key("rtmr1").Text(), tm.Key("rtmr2").Text()
+		if tm.Err() == nil && measurementShape.MatchString(rtmr1) && measurementShape.MatchString(rtmr2) {
+			rel.TDX = &TDXMeasurement{RTMR1: rtmr1, RTMR2: rtmr2}
+		}
+	}
+	return rel, nil
 }
 
 // TinfoilCode is the sigstore-code collateral data of a v3 document, or nil. It verifies nothing.

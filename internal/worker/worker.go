@@ -34,6 +34,7 @@ type Worker interface {
 	TaskWorker
 	Open(ctx context.Context, o Opening) (Admission, error)
 	OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmission, error)
+	ReopenSealed(ctx context.Context, h Handle, o SealedOpening) (SealedAdmission, error)
 	Run(ctx context.Context, h Handle, g Grant, reply http.ResponseWriter) Measured
 	// Submit runs a job's handle in two phases: the vendor's acceptance goes to accepted, which the relay
 	// returns from once it holds the job, and only then does the queued reply go out.
@@ -125,6 +126,9 @@ type Opening struct {
 	// why: the API name the inference door says the caller used picks the console a refusal links to. The worker maps
 	// it to one of a fixed few consoles itself, so the relay can pick between them but never write a link of its own.
 	CallerHost    string
+	rawBody       []byte
+	reopen        *sealedReopen
+	direct        *DirectSink
 	cek           *[32]byte
 	veilHead      json.RawMessage
 	creditsOnly   bool
@@ -132,6 +136,8 @@ type Opening struct {
 	clipKey       string
 	ctx           context.Context
 }
+
+func (o Opening) inEnclave() bool { return o.cek != nil || o.direct != nil }
 
 func ContentHeaders(from http.Header) http.Header {
 	to := http.Header{}
@@ -250,6 +256,7 @@ type ChatGrant struct {
 	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post
 	// reach a vendor at most once; a worker that does not allow it refuses the post rather than run it without the cap.
 	OneAttempt bool `json:",omitempty"`
+	UseKeyPool bool `json:",omitempty"`
 }
 
 func (ChatGrant) kind() grantKind { return grantsChat }
@@ -258,11 +265,14 @@ type MediaGrant struct {
 	Units           int
 	ConsentedFrames []frameconsent.Digest `json:",omitempty"`
 	PromptCheck     bool                  `json:",omitempty"`
+	UseKeyPool      bool                  `json:",omitempty"`
 }
 
 func (MediaGrant) kind() grantKind { return grantsMedia }
 
-type CallGrant struct{}
+type CallGrant struct {
+	UseKeyPool bool `json:",omitempty"`
+}
 
 func (CallGrant) kind() grantKind { return grantsCall }
 

@@ -77,6 +77,31 @@ type Reporter interface {
 	VideoRefused(model, reason string)
 }
 
+type KeyEnvReporter interface {
+	VendorRefusedKey(model, host string, status int, code, keyEnv string)
+	VendorUnansweredKey(model, endpoint string, outcome health.Outcome, sent bool, keyEnv string)
+}
+
+func reportVendorRefused(r Reporter, model, host string, status int, code, keyEnv string) {
+	if keyEnv != "" {
+		if kr, ok := r.(KeyEnvReporter); ok {
+			kr.VendorRefusedKey(model, host, status, code, keyEnv)
+			return
+		}
+	}
+	r.VendorRefused(model, host, status, code)
+}
+
+func reportVendorUnanswered(r Reporter, model, endpoint string, outcome health.Outcome, sent bool, keyEnv string) {
+	if keyEnv != "" {
+		if kr, ok := r.(KeyEnvReporter); ok {
+			kr.VendorUnansweredKey(model, endpoint, outcome, sent, keyEnv)
+			return
+		}
+	}
+	r.VendorUnanswered(model, endpoint, outcome, sent)
+}
+
 type NopReporter struct{}
 
 func (NopReporter) UnknownReplyField(string, string)                      {}

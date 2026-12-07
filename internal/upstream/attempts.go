@@ -19,6 +19,11 @@ func WithOneAttempt(ctx context.Context) context.Context {
 	return context.WithValue(ctx, attemptsKey{}, new(atomic.Bool))
 }
 
+func IsOneAttempt(ctx context.Context) bool {
+	spent, _ := ctx.Value(attemptsKey{}).(*atomic.Bool)
+	return spent != nil
+}
+
 type raceKey struct{}
 
 func WithRace(ctx context.Context, lost func() bool) context.Context {

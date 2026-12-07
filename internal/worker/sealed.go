@@ -105,6 +105,7 @@ type SealedOpening struct {
 	KeySettings  bool
 	CallerHost   string
 	PhalaE2EEV21 bool
+	Reopenable   bool
 }
 
 type SealedAdmission struct {
@@ -112,7 +113,10 @@ type SealedAdmission struct {
 	Admission
 }
 
-type SealedRefusal struct{ Reply []byte }
+type SealedRefusal struct {
+	Reply        []byte
+	ReopenHandle Handle
+}
 
 func (SealedRefusal) Error() string { return "worker: refused a sealed request" }
 
@@ -197,13 +201,49 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 		header.Add(name, value)
 	}
 	cek := req.CEK
-	admitted, err := w.Open(ctx, Opening{Method: req.Method, Path: target.Path, Query: target.RawQuery, Header: ContentHeaders(header), Body: bytes.NewReader(req.Body), Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
-		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, cek: &cek, veilHead: req.PrivacyVeil, creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: header.Get(clip.KeyHeader)})
+	contentHdr := ContentHeaders(header)
+	clipKey := header.Get(clip.KeyHeader)
+	var reopen *sealedReopen
+	if o.Reopenable {
+		reopen = &sealedReopen{
+			pattern: pattern, method: req.Method, path: target.Path, query: target.RawQuery,
+			header: contentHdr, body: req.Body, cek: cek, veilHead: req.PrivacyVeil,
+			creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: clipKey,
+		}
+	}
+	admitted, err := w.Open(ctx, Opening{Method: req.Method, Path: target.Path, Query: target.RawQuery, Header: contentHdr, Body: bytes.NewReader(req.Body), rawBody: req.Body, reopen: reopen, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
+		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, cek: &cek, veilHead: req.PrivacyVeil, creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: clipKey})
 	if err != nil {
 		refusal := refusalWire(contentRefusal(err))
-		return refuse(refusal.Envelope(), refusal.Status)
+		var reopenHandle Handle
+		if reopen != nil {
+			reopenHandle = w.keepReopen(reopen)
+		}
+		return SealedAdmission{}, SealedRefusal{Reply: sealedReplyOf(req.CEK, refusal.Status, refusal.Envelope()), ReopenHandle: reopenHandle}
 	}
 	return SealedAdmission{Pattern: pattern, Admission: admitted}, nil
+}
+
+func (w *InProcess) ReopenSealed(ctx context.Context, h Handle, o SealedOpening) (SealedAdmission, error) {
+	saved, ok := w.popReopen(h)
+	if !ok {
+		return SealedAdmission{}, apierr.ErrUnavailable
+	}
+	var cek *[32]byte
+	if saved.direct == nil {
+		k := saved.cek
+		cek = &k
+	}
+	admitted, err := w.Open(ctx, Opening{Method: saved.method, Path: saved.path, Query: saved.query, Header: saved.header, Body: bytes.NewReader(saved.body), rawBody: saved.body, direct: saved.direct, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
+		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, cek: cek, veilHead: saved.veilHead, creditsOnly: saved.creditsOnly, veilPartition: saved.veilPartition, clipKey: saved.clipKey})
+	if err != nil {
+		refusal := refusalWire(contentRefusal(err))
+		if saved.direct != nil {
+			return SealedAdmission{}, DoorRefusal{Status: refusal.Status, Body: refusal.Envelope()}
+		}
+		return SealedAdmission{}, SealedRefusal{Reply: sealedReplyOf(*cek, refusal.Status, refusal.Envelope())}
+	}
+	return SealedAdmission{Pattern: saved.pattern, Admission: admitted}, nil
 }
 
 func tidyPath(p string) bool {

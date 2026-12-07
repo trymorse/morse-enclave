@@ -12,7 +12,7 @@ Each commit here is one image Morse pinned for production, exported from Morse's
 
 ## Check the running enclave
 
-`GET https://api.trymorse.ai/v1/attestation` needs no account and returns one Nitro attestation document per running enclave, each carrying its image's PCRs. Check them the way the app does, with [uv](https://docs.astral.sh/uv/):
+`GET https://backend.trymorse.ai/v1/attestation` needs no account and returns one Nitro attestation document per running enclave, each carrying its image's PCRs. Check them the way the app does, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uv run check-enclave.py

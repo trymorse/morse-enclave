@@ -13,6 +13,7 @@ import (
 	"time"
 
 	spb "github.com/google/go-sev-guest/proto/sevsnp"
+	pb "github.com/google/go-tdx-guest/proto/tdx"
 
 	"morse/backend/internal/exactjson"
 	"morse/backend/internal/pinsig"
@@ -29,6 +30,7 @@ const (
 	freshnessPredicate         = "https://tinfoil.sh/predicate/freshness-witness/v1"
 	platformRepo               = "tinfoilsh/cvmimage"
 	snpPlatform                = "sev-snp"
+	tdxPlatform                = "tdx"
 	// why: Tinfoil's verifier takes a witness this old by its Rekor time, and this far ahead of the clock.
 	freshnessMaxAge = 7 * 24 * time.Hour
 	freshnessSkew   = 5 * time.Minute
@@ -333,6 +335,97 @@ func (c classRule) refuse(report *spb.Report) error {
 		return errors.New("a mitigation vector lacks a required bit")
 	case report.GetSignerInfo()&1 != 0 || !zero(report.GetIdKeyDigest()) || !zero(report.GetAuthorKeyDigest()):
 		return errors.New("the guest was launched with an ID block or an author key")
+	}
+	return nil
+}
+
+type tdxRule struct {
+	name           string
+	qeVendorID     []byte
+	minTEETCBSVN   []byte
+	mrSeam         []byte
+	tdAttributes   []byte
+	xfam           []byte
+	minEvalDataNum int
+	mrtd           []byte
+	rtmr0          []byte
+}
+
+func (r *ruleReader) stringList(raw json.RawMessage, path string) []string {
+	var out []string
+	if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &out) != nil {
+		r.fail("%s is not a list of strings", path)
+		return nil
+	}
+	return out
+}
+
+func tdxClassRule(statement []byte, ppid string) (tdxRule, error) {
+	short := ppid[:min(16, len(ppid))]
+	predicate := exactjson.Parse(statement).Key("predicate")
+	class := predicate.Key("machines")
+	if class.Err() == nil && !class.Has(ppid) {
+		return tdxRule{}, fmt.Errorf("%w: chip %s... is not in the list", ErrTinfoilPlatform, short)
+	}
+	name := class.Key(ppid).Text()
+	policy := predicate.Key("policies").Key(name)
+	if err := policy.Err(); err != nil {
+		return tdxRule{}, fmt.Errorf("%w: chip %s... has no class rule: %w", ErrTinfoilPlatform, short, err)
+	}
+	r := &ruleReader{}
+	top := r.object(policy.Raw(), name, "platform", "tdx")
+	if string(top["platform"]) != `"`+tdxPlatform+`"` {
+		r.fail("%s.platform is not %s", name, tdxPlatform)
+	}
+	m := r.object(top["tdx"], "tdx", "qe_vendor_id", "minimum_tee_tcb_svn", "mr_seam", "td_attributes", "xfam", "minimum_tcb_evaluation_data_number", "platform_measurements")
+	allowedShapes := r.stringList(m["platform_measurements"], "platform_measurements")
+	if !slices.Contains(allowedShapes, tdxRouterShape) {
+		r.fail("platform_measurements does not allow %s", tdxRouterShape)
+	}
+	shape := predicate.Key("measurements").Key(tdxRouterShape)
+	if err := shape.Err(); err != nil {
+		r.fail("measurements.%s is missing: %v", tdxRouterShape, err)
+	}
+	var shapeObj map[string]json.RawMessage
+	if shape.Err() == nil {
+		shapeObj = r.object(shape.Raw(), "measurements."+tdxRouterShape, "mrtd", "rtmr0", "shape")
+	}
+	rule := tdxRule{
+		name:           name,
+		qeVendorID:     r.hex(m, "qe_vendor_id", 16),
+		minTEETCBSVN:   r.hex(m, "minimum_tee_tcb_svn", 16),
+		mrSeam:         r.hex(m, "mr_seam", tdxRegisterLen),
+		tdAttributes:   r.hex(m, "td_attributes", 8),
+		xfam:           r.hex(m, "xfam", 8),
+		minEvalDataNum: int(r.number(m, "minimum_tcb_evaluation_data_number", 1<<31-1)),
+		mrtd:           r.hex(shapeObj, "mrtd", tdxRegisterLen),
+		rtmr0:          r.hex(shapeObj, "rtmr0", tdxRegisterLen),
+	}
+	if r.err != nil {
+		return tdxRule{}, fmt.Errorf("%w: class %s's rule: %w", ErrTinfoilPlatform, name, r.err)
+	}
+	return rule, nil
+}
+
+func (c tdxRule) refuse(quote *pb.QuoteV4, evalDataNumber int) error {
+	header := quote.GetHeader()
+	body := quote.GetTdQuoteBody()
+	rtmrs := body.GetRtmrs()
+	switch {
+	case !bytes.Equal(header.GetQeVendorId(), c.qeVendorID):
+		return fmt.Errorf("QE vendor %x is not the class's %x", header.GetQeVendorId(), c.qeVendorID)
+	case !bytes.Equal(body.GetTdAttributes(), c.tdAttributes):
+		return fmt.Errorf("td_attributes %x is not the class's %x", body.GetTdAttributes(), c.tdAttributes)
+	case !bytes.Equal(body.GetXfam(), c.xfam):
+		return fmt.Errorf("xfam %x is not the class's %x", body.GetXfam(), c.xfam)
+	case !bytes.Equal(body.GetMrSeam(), c.mrSeam):
+		return fmt.Errorf("MRSEAM %x is not the class's %x", body.GetMrSeam(), c.mrSeam)
+	case !bytesAtLeast(body.GetTeeTcbSvn(), c.minTEETCBSVN):
+		return fmt.Errorf("tee_tcb_svn %x is under the class's %x", body.GetTeeTcbSvn(), c.minTEETCBSVN)
+	case evalDataNumber < c.minEvalDataNum:
+		return fmt.Errorf("tcbEvaluationDataNumber %d is under the class's %d", evalDataNumber, c.minEvalDataNum)
+	case !bytes.Equal(body.GetMrTd(), c.mrtd) || len(rtmrs) == 0 || !bytes.Equal(rtmrs[0], c.rtmr0):
+		return fmt.Errorf("MRTD/RTMR0 does not match %s", tdxRouterShape)
 	}
 	return nil
 }

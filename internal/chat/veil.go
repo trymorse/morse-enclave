@@ -131,6 +131,9 @@ func (r *Request) Without(name string) *Request {
 	out := *r
 	out.fields = maps.Clone(r.fields)
 	delete(out.fields, name)
+	if name == "messages" {
+		out.summary = messageSummary{}
+	}
 	out.raw = encodeObject(out.fields)
 	out.messages = sync.OnceValues(out.parseMessages)
 	return &out
@@ -140,6 +143,12 @@ func (r *Request) With(name string, raw json.RawMessage) *Request {
 	out := *r
 	out.fields = maps.Clone(r.fields)
 	out.fields[name] = raw
+	if name == "messages" {
+		out.summary = messageSummary{}
+	}
+	if !out.hasNonASCII && containsNonASCII(raw) {
+		out.hasNonASCII = true
+	}
 	out.raw = encodeObject(out.fields)
 	out.messages = sync.OnceValues(out.parseMessages)
 	return &out

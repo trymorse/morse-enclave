@@ -16,6 +16,19 @@ var nearPinsJSON []byte
 //go:embed tinfoil_pins.json
 var tinfoilPinsJSON []byte
 
+//go:embed tinfoil_tdx_pins.json
+var tinfoilTDXPinsJSON []byte
+
+var tdxPins = sync.OnceValue(func() TDXPins {
+	pins, err := ParseTinfoilTDXPins(tinfoilTDXPinsJSON)
+	if err != nil {
+		panic("attestation: embedded tinfoil_tdx_pins.json: " + err.Error())
+	}
+	return pins
+})
+
+func TinfoilTDXPins() TDXPins { return tdxPins() }
+
 // The Privacy Veil's filter runs in a Tinfoil enclave of its own, pinned as the router is. Its pins are not in a
 // VendorSet: the pins repository does not carry them yet, so a signed release never swaps them, and a new filter
 // release takes a code release.

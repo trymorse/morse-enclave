@@ -113,11 +113,15 @@ type Observation struct {
 	Malformed bool `json:",omitempty"`
 	// Window is the context window the host stated when it refused the prompt as too long (ContextOverflow), or 0
 	// when it stated none.
-	Window      int           `json:",omitempty"`
-	FailedOver  bool          `json:"-"`
-	VendorWait  time.Duration `json:"-"`
-	FirstAnswer time.Duration `json:"-"`
-	Thinking    time.Duration `json:"-"`
+	Window        int           `json:",omitempty"`
+	FailedOver    bool          `json:"-"`
+	VendorWait    time.Duration `json:"-"`
+	FirstAnswer   time.Duration `json:"-"`
+	Thinking      time.Duration `json:"-"`
+	WorkerOpen    time.Duration `json:"-"`
+	LedgerOpen    time.Duration `json:"-"`
+	OpenRoundTrip time.Duration `json:"-"`
+	Dispatch      time.Duration `json:"-"`
 }
 
 // Recorded is the outcome the observation counts under: its own, or Malformed for an ok reply with an unusable call.
@@ -197,6 +201,8 @@ type series struct {
 	duration, ttft, overhead Histogram
 	vendorWait               Histogram
 	firstAnswer, thinking    Histogram
+	workerOpen, ledgerOpen   Histogram
+	openRoundTrip, dispatch  Histogram
 	decodeRate               rateHistogram
 	outputTokens             atomic.Uint64
 	generationMicros         atomic.Uint64
@@ -219,7 +225,8 @@ func (m *Meter) Observe(o Observation) {
 		hist *Histogram
 		took time.Duration
 	}{{&s.duration, o.Duration}, {&s.ttft, o.TTFT}, {&s.overhead, o.Overhead}, {&s.vendorWait, o.VendorWait},
-		{&s.firstAnswer, o.FirstAnswer}, {&s.thinking, o.Thinking}} {
+		{&s.firstAnswer, o.FirstAnswer}, {&s.thinking, o.Thinking},
+		{&s.workerOpen, o.WorkerOpen}, {&s.ledgerOpen, o.LedgerOpen}, {&s.openRoundTrip, o.OpenRoundTrip}, {&s.dispatch, o.Dispatch}} {
 		if measured.took > 0 {
 			measured.hist.Record(measured.took)
 		}
@@ -332,12 +339,17 @@ type Row struct {
 	VendorWait       Counts
 	FirstAnswer      Counts
 	Thinking         Counts
+	WorkerOpen       Counts
+	LedgerOpen       Counts
+	OpenRoundTrip    Counts
+	Dispatch         Counts
 }
 
 func (r Row) empty() bool {
 	return r.Requests == 0 && len(r.Duration) == 0 && len(r.TTFT) == 0 && len(r.Overhead) == 0 && len(r.DecodeRate) == 0 &&
 		r.OutputTokens == 0 && r.GenerationMicros == 0 && r.Retries == 0 && r.Hedges == 0 && r.FailedOver == 0 && len(r.VendorWait) == 0 &&
-		len(r.FirstAnswer) == 0 && len(r.Thinking) == 0
+		len(r.FirstAnswer) == 0 && len(r.Thinking) == 0 &&
+		len(r.WorkerOpen) == 0 && len(r.LedgerOpen) == 0 && len(r.OpenRoundTrip) == 0 && len(r.Dispatch) == 0
 }
 
 type Batch []Row
@@ -361,6 +373,7 @@ func (r *Recorder) Drain() Batch {
 					Duration: s.duration.Drain(), TTFT: s.ttft.Drain(), Overhead: s.overhead.Drain(), DecodeRate: s.decodeRate.drain(),
 					OutputTokens: s.outputTokens.Swap(0), GenerationMicros: s.generationMicros.Swap(0), Retries: s.retries.Swap(0), Hedges: s.hedges.Swap(0),
 					FailedOver: s.failedOver.Swap(0), VendorWait: s.vendorWait.Drain(), FirstAnswer: s.firstAnswer.Drain(), Thinking: s.thinking.Drain(),
+					WorkerOpen: s.workerOpen.Drain(), LedgerOpen: s.ledgerOpen.Drain(), OpenRoundTrip: s.openRoundTrip.Drain(), Dispatch: s.dispatch.Drain(),
 				}
 				if !row.empty() {
 					batch = append(batch, row)

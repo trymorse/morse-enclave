@@ -22,6 +22,7 @@ import (
 	"morse/backend/internal/attestation"
 	"morse/backend/internal/billing/money"
 	"morse/backend/internal/door"
+	"morse/backend/internal/keypool"
 	"morse/backend/internal/lookup"
 	"morse/backend/internal/nitro"
 	"morse/backend/internal/plugins"
@@ -33,6 +34,7 @@ import (
 	"morse/backend/internal/tee"
 	"morse/backend/internal/tinfoil"
 	"morse/backend/internal/vendorpins"
+	"morse/backend/internal/vsock"
 	"morse/backend/internal/worker"
 )
 
@@ -44,13 +46,15 @@ const (
 )
 
 type built struct {
-	server     *http.Server
-	inner      *worker.InProcess
-	gates      *vendors.Gates
-	pins       *vendorpins.Loader
-	routes     int
-	routesData routesdata.Checker
-	door       *listeningDoor
+	server      *http.Server
+	vsockServer *http.Server
+	vsockPort   uint32
+	inner       *worker.InProcess
+	gates       *vendors.Gates
+	pins        *vendorpins.Loader
+	routes      int
+	routesData  routesdata.Checker
+	door        *listeningDoor
 	// filter and veil are the Privacy Veil's, when this worker serves it: in an enclave, or in dev, with a filter key.
 	filter  *tee.PrivacyFilter
 	veil    *worker.PrivacyVeil
@@ -66,19 +70,34 @@ const (
 )
 
 func build(getenv func(string) string, log *logger) (built, error) {
+	return buildWithEnviron(getenv, nil, log)
+}
+
+func buildWithEnviron(getenv func(string) string, environ []string, log *logger) (built, error) {
 	attester := nitro.Open()
 	if _, enclave := attester.(nitro.NSM); !enclave && getenv("PROXY_ENVIRONMENT") == "prod" {
 		return built{}, errors.New("PROXY_ENVIRONMENT=prod needs /dev/nsm: off an enclave the worker could attest only with a stand-in document")
 	}
-	return buildOn(attester, getenv, log)
+	return buildOnWithEnviron(attester, getenv, environ, log)
 }
 
 // why: split from build so a test can assemble a prod worker off an enclave on the stand-in attester; build alone
 // holds the check that keeps a deployed prod worker on /dev/nsm.
 func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (built, error) {
+	return buildOnWithEnviron(attester, getenv, nil, log)
+}
+
+func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, environ []string, log *logger) (built, error) {
 	addr := getenv("PROXY_WORKER_ADDR")
 	if addr == "" {
 		return built{}, errors.New("PROXY_WORKER_ADDR is required")
+	}
+	var vsockPort uint32
+	if raw := getenv("PROXY_WORKER_VSOCK_PORT"); raw != "" {
+		var err error
+		if vsockPort, err = vsock.ParsePort(raw); err != nil {
+			return built{}, fmt.Errorf("PROXY_WORKER_VSOCK_PORT: %w", err)
+		}
 	}
 	path := getenv("PROXY_ROUTES_FILE")
 	if path == "" {
@@ -128,10 +147,6 @@ func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (
 	if receiver != nil {
 		receiver.Observe = log.clipUpload
 	}
-	front, err := doorOf(getenv, environment, gate, identity.PublicKey(), receiver, log)
-	if err != nil {
-		return built{}, err
-	}
 	gate.ServeTaskKeys(tasks)
 	mode, err := vendorpins.ParseMode(getenv("PROXY_VENDOR_PINS"))
 	if err != nil {
@@ -171,7 +186,17 @@ func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (
 	if err != nil {
 		return built{}, err
 	}
-	models, err := vendors.Models(rts, keys, vendors.Deps{Client: client, Gates: gates, OnResearchUnwrapped: unwrapped})
+	var pools map[string]*keypool.Pool
+	if environ != nil {
+		pools, err = vendors.ReadPoolsEnviron(rts, environ, keypool.WithObserve(log.keyPoolEvent))
+	} else {
+		pools, err = vendors.ReadPools(rts, getenv, keypool.WithObserve(log.keyPoolEvent))
+	}
+	if err != nil {
+		return built{}, err
+	}
+	log.keyPoolsLoaded(pools)
+	models, err := vendors.Models(rts, keys, vendors.Deps{Client: client, Gates: gates, Pools: pools, OnResearchUnwrapped: unwrapped})
 	if err != nil {
 		return built{}, err
 	}
@@ -228,6 +253,10 @@ func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (
 	if err != nil {
 		return built{}, err
 	}
+	front, err := doorOf(getenv, environment, gate, identity.PublicKey(), receiver, inner, log)
+	if err != nil {
+		return built{}, err
+	}
 	log.names = append(append(routeNames(rts), worker.LookupPattern, seal.Endpoint), slices.Collect(maps.Keys(services))...)
 	for _, rt := range seal.Routes {
 		log.names = append(log.names, rt.Pattern)
@@ -245,12 +274,16 @@ func buildOn(attester nitro.Attester, getenv func(string) string, log *logger) (
 	mux.Handle("/", worker.NewServer(inner, digest))
 	gate.Register(mux)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: readHeaderTimeout, ErrorLog: discarded()}
+	var vsockSrv *http.Server
+	if vsockPort != 0 {
+		vsockSrv = &http.Server{Handler: mux, ReadHeaderTimeout: readHeaderTimeout, ErrorLog: discarded()}
+	}
 	routesChecker := routesDataChecker(routesMode, bootRoutes{environment: environment, file: boot, floor: floor}, trust, trustedTime, getenv, func(e routesdata.Event) {
 		if seen.see(e) {
 			log.routesData(e)
 		}
 	})
-	return built{server: srv, inner: inner, gates: gates, pins: pins, routes: len(models), routesData: routesChecker, door: front, filter: filter, veil: veil, checker: checker}, nil
+	return built{server: srv, vsockServer: vsockSrv, vsockPort: vsockPort, inner: inner, gates: gates, pins: pins, routes: len(models), routesData: routesChecker, door: front, filter: filter, veil: veil, checker: checker}, nil
 }
 
 const taskKeyWait = 3 * time.Minute
@@ -295,6 +328,13 @@ func (b built) shutdown(ctx context.Context) {
 			}
 		})
 	}
+	if b.vsockServer != nil {
+		wg.Go(func() {
+			if b.vsockServer.Shutdown(ctx) != nil {
+				b.vsockServer.Close()
+			}
+		})
+	}
 	wg.Go(func() {
 		if b.server.Shutdown(ctx) != nil {
 			b.server.Close()
@@ -325,7 +365,7 @@ func routeNames(rts []routes.Route) []string {
 func main() {
 	silenceStandardLogger()
 	log := newLogger(os.Stderr, nil)
-	w, err := build(os.Getenv, log)
+	w, err := buildWithEnviron(os.Getenv, os.Environ(), log)
 	if err != nil {
 		log.configFailed(err)
 		os.Exit(exitBadConfig)
@@ -363,6 +403,18 @@ func main() {
 				os.Exit(exitServeFailed)
 			}
 		}()
+	}
+	if w.vsockServer != nil {
+		ln, err := vsock.Listen(w.vsockPort)
+		if err != nil {
+			log.log(vsockListenFailed, fields{})
+		} else {
+			go func() {
+				if err := w.vsockServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					log.log(serveFailed, fields{})
+				}
+			}()
+		}
 	}
 	log.log(listening, fields{Count: w.routes})
 	if err := w.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -30,6 +30,8 @@ type Request struct {
 	outputLimits []int
 	effort       *string
 	messages     func() ([]Message, error)
+	summary      messageSummary
+	hasNonASCII  bool
 
 	excludesReasoning bool
 }
@@ -67,14 +69,15 @@ func ParseRequest(body io.Reader) (*Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkShape(raw); err != nil {
+	return ParseRequestBytes(raw)
+}
+
+func ParseRequestBytes(raw []byte) (*Request, error) {
+	fields, summary, hasNonASCII, err := scanRequest(raw)
+	if err != nil {
 		return nil, err
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, err
-	}
-	req := &Request{raw: raw, fields: fields}
+	req := &Request{raw: raw, fields: fields, summary: summary, hasNonASCII: hasNonASCII}
 	req.messages = sync.OnceValues(req.parseMessages)
 	if err := unmarshalField(fields, "model", &req.Model); err != nil {
 		return nil, err
@@ -449,6 +452,9 @@ func ReplayingReasoningAs(msgs []Message, keys []string) []Message {
 // tool calls and the tool definitions. An image, file, audio or video part counts nothing, whatever it carries
 // inline, and neither does the JSON around the text.
 func (r *Request) PromptTextBytes() (int, error) {
+	if r.summary.valid {
+		return len(r.fields["tools"]) + r.summary.promptTextBytes, nil
+	}
 	msgs, err := r.Messages()
 	if err != nil {
 		return 0, err
@@ -461,6 +467,9 @@ func (r *Request) PromptTextBytes() (int, error) {
 }
 
 func (r *Request) Attachments() (n, bytes int, err error) {
+	if r.summary.valid {
+		return r.summary.attachments, r.summary.attachmentBytes, nil
+	}
 	msgs, err := r.Messages()
 	if err != nil {
 		return 0, 0, err
@@ -472,6 +481,110 @@ func (r *Request) Attachments() (n, bytes int, err error) {
 		}
 	}
 	return n, bytes, nil
+}
+
+func (r *Request) HasNonASCII() bool { return r.hasNonASCII }
+
+func (r *Request) MessageCount() (int, error) {
+	if r.summary.valid {
+		return r.summary.count, nil
+	}
+	msgs, err := r.Messages()
+	if err != nil {
+		return 0, err
+	}
+	return len(msgs), nil
+}
+
+func (r *Request) LastUserTextBytes() (int, error) {
+	if r.summary.valid {
+		return r.summary.lastUserTextBytes, nil
+	}
+	msgs, err := r.Messages()
+	if err != nil {
+		return 0, err
+	}
+	for _, m := range slices.Backward(msgs) {
+		if m.Role == "user" {
+			return m.TextBytes(), nil
+		}
+	}
+	return 0, nil
+}
+
+func (r *Request) HasImage() bool {
+	if r.summary.valid {
+		return r.summary.hasImage
+	}
+	msgs, err := r.Messages()
+	if err != nil {
+		return false
+	}
+	for _, m := range msgs {
+		for _, p := range m.Parts() {
+			if p.Type == "image_url" || p.ImageURL() != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r *Request) AllTextPartsCounted() bool {
+	if r.summary.valid {
+		return r.summary.allCounted
+	}
+	msgs, err := r.Messages()
+	if err != nil {
+		return false
+	}
+	for _, m := range msgs {
+		for _, p := range m.Parts() {
+			if p.Text == nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (r *Request) PlainTextMessageCount() (int, bool) {
+	if _, hasTools := r.fields["tools"]; hasTools {
+		return 0, false
+	}
+	if r.summary.valid {
+		if !r.summary.allPlainText {
+			return 0, false
+		}
+		return r.summary.count, true
+	}
+	msgs, err := r.Messages()
+	if err != nil {
+		return 0, false
+	}
+	for _, m := range msgs {
+		if m.ToolCalls() != nil {
+			return 0, false
+		}
+		if _, ok := m.Text(); !ok {
+			return 0, false
+		}
+	}
+	return len(msgs), true
+}
+
+func (r *Request) CouldLookSealed() bool {
+	if r.summary.valid {
+		return r.summary.couldLookSealed
+	}
+	return true
+}
+
+func (r *Request) OpeningDigest() ([32]byte, bool, bool) {
+	if !r.summary.valid {
+		return [32]byte{}, false, false
+	}
+	return r.summary.openingDigest, r.summary.hasOpeningDigest, true
 }
 
 func (p Part) attachment() (n, bytes int) {

@@ -9,6 +9,7 @@ import (
 	"morse/backend/internal/baseurl"
 	"morse/backend/internal/clip"
 	"morse/backend/internal/door"
+	"morse/backend/internal/worker"
 )
 
 type listeningDoor struct {
@@ -16,7 +17,7 @@ type listeningDoor struct {
 	server *door.Server
 }
 
-func doorOf(getenv func(string) string, environment string, gate *door.Door, sealTo []byte, clips *clip.Receiver, log *logger) (*listeningDoor, error) {
+func doorOf(getenv func(string) string, environment string, gate *door.Door, sealTo []byte, clips *clip.Receiver, inner *worker.InProcess, log *logger) (*listeningDoor, error) {
 	addr := getenv("PROXY_DOOR_ADDR")
 	if addr == "" {
 		return nil, nil
@@ -44,7 +45,7 @@ func doorOf(getenv func(string) string, environment string, gate *door.Door, sea
 	if err != nil {
 		return nil, err
 	}
-	server, err := door.NewServer(door.Config{Door: gate, SealTo: sealTo, Relay: relay, RequireProxyV2: proxied, ProxyPeers: peers, Reports: log, Clips: clips})
+	server, err := door.NewServer(door.Config{Door: gate, SealTo: sealTo, Relay: relay, RequireProxyV2: proxied, ProxyPeers: peers, Reports: log, Clips: clips, Worker: inner})
 	if err != nil {
 		return nil, err
 	}

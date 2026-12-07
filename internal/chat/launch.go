@@ -89,6 +89,10 @@ func (r *Request) withMessages(messages json.RawMessage) *Request {
 	out := *r
 	out.fields = maps.Clone(r.fields)
 	out.fields["messages"] = messages
+	out.summary = messageSummary{}
+	if !out.hasNonASCII && containsNonASCII(messages) {
+		out.hasNonASCII = true
+	}
 	out.raw = encodeObject(out.fields)
 	out.messages = sync.OnceValues(out.parseMessages)
 	return &out

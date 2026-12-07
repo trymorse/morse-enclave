@@ -3,7 +3,7 @@
 [![License: AGPL-3.0](https://img.shields.io/github/license/trymorse/morse-enclave)](LICENSE)
 [![CodeQL](https://github.com/trymorse/morse-enclave/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/trymorse/morse-enclave/actions/workflows/github-code-scanning/codeql)
 
-This is the source of the AWS Nitro enclave that runs Morse's worker. The worker reads each request, calls the model vendor, and returns the reply. Morse's other servers cannot read a prompt or a reply. The Morse web app seals each request to the enclave's key. An API key calls `https://inference.trymorse.ai/v1`, where TLS ends inside the enclave, and `api.trymorse.ai` refuses `sk_` keys. The door's certificate also names `api.morseinference.com`, a second name for the same door, which the Morse Inference API answers on. The [limits](#limits) say what this does not cover.
+This is the source of the AWS Nitro enclave that runs Morse's worker. The worker reads each request, calls the model vendor, and returns the reply. Morse's other servers cannot read a prompt or a reply. The Morse web app seals each request to the enclave's key. An API key calls `https://inference.trymorse.ai/v1`, where TLS ends inside the enclave, and `backend.trymorse.ai` refuses `sk_` keys. The door's certificate also names `api.morseinference.com`, a second name for the same door, which the Morse Inference API answers on. The [limits](#limits) say what this does not cover.
 
 For a quick check, run `npx @askmorse/verify`. It checks the enclaves serving Morse's API against this source and the pins in [morse-pins](https://github.com/trymorse/morse-pins). [morse-verifier](https://github.com/trymorse/morse-verifier) says what it checks and how, and lists its releases if you want to pin one.
 

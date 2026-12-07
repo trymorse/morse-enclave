@@ -1,0 +1,14 @@
+{
+  "releases": [
+    {
+      "name": "confidential-model-router v0.0.168",
+      "rtmr1": "482d0a481acfdf35c0e90b17faf98d313b3d26e948ab34cb349e5cc7b49f9dee85b56c0e20db740832d122285fac8e4f",
+      "rtmr2": "62db3e40e08d1c02593a74175f5d0b261b11efddc02c513841cc36664c51f53d79801d12297692b55a309d35cc441d84"
+    },
+    {
+      "name": "confidential-model-router v0.0.170",
+      "rtmr1": "482d0a481acfdf35c0e90b17faf98d313b3d26e948ab34cb349e5cc7b49f9dee85b56c0e20db740832d122285fac8e4f",
+      "rtmr2": "9a18507f00e2a74fc3c0b307d5919e2b4c443995bbf24794cbbf412c5503e18bf937b1cf1974d1e4243715aec8e4318b"
+    }
+  ]
+}

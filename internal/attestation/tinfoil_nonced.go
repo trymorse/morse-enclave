@@ -73,6 +73,10 @@ func (c TinfoilCollateral) AMDCollateral() bool {
 	return c.Format == TinfoilVCEKCollateral || c.Format == TinfoilCRLCollateral
 }
 
+func (c TinfoilCollateral) IntelCollateral() bool {
+	return c.Format == TinfoilIntelPCSCollateral
+}
+
 // Relayed reports whether c is collateral Morse reads or relays: AMD's VCEK and CRL, and the Sigstore
 // bundle of the router's release.
 func (c TinfoilCollateral) Relayed() bool {
@@ -135,7 +139,11 @@ func (d TinfoilNonced) Turin() bool {
 	return turin
 }
 
-func (p Policy) VerifyTinfoilNonced(_ context.Context, raw []byte, nonce Nonce, host string) (TinfoilReport, error) {
+func (d TinfoilNonced) TDX() bool {
+	return d.CPUEvidence.Format == TinfoilTDXEvidence
+}
+
+func (p Policy) VerifyTinfoilNonced(ctx context.Context, raw []byte, nonce Nonce, host string) (TinfoilReport, error) {
 	var d TinfoilNonced
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return TinfoilReport{}, fmt.Errorf("%w: %w", ErrTinfoilNonced, err)
@@ -147,6 +155,8 @@ func (p Policy) VerifyTinfoilNonced(_ context.Context, raw []byte, nonce Nonce, 
 		return TinfoilReport{}, fmt.Errorf("%w: format %q", ErrTinfoilNonced, d.Format)
 	case d.Challenge.ReportDataAlgorithm != tinfoilReportDataV1:
 		return TinfoilReport{}, fmt.Errorf("%w: report data algorithm %q", ErrTinfoilNonced, d.Challenge.ReportDataAlgorithm)
+	case d.CPUEvidence.Format == TinfoilTDXEvidence:
+		return p.verifyTinfoilTDX(ctx, d, nonce, host)
 	case d.CPUEvidence.Format != tinfoilSNPEvidence:
 		return TinfoilReport{}, fmt.Errorf("%w: cpu evidence format %q", ErrTinfoilNonced, d.CPUEvidence.Format)
 	}

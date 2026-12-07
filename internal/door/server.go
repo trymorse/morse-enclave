@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"morse/backend/internal/apierr"
@@ -37,6 +38,7 @@ type Config struct {
 	DialRelay      func(ctx context.Context, network, addr string) (net.Conn, error)
 	Clips          *clip.Receiver
 	Now            func() time.Time
+	Worker         *worker.InProcess
 }
 
 type Reporter interface {
@@ -82,9 +84,9 @@ type route struct {
 
 var browserRoutes = []string{worker.ChatPattern}
 
-// why: a page on another site reads the catalog with a plain GET, which a browser sends without a preflight, so the
-// door carries its Origin for the relay to answer and serves no OPTIONS for it.
-var plainBrowserRoutes = []string{"GET /v1/catalog"}
+// why: a page on another site reads the catalog and live speeds with a plain GET, which a browser sends without a
+// preflight, so the door carries its Origin for the relay to answer and serves no OPTIONS for it.
+var plainBrowserRoutes = []string{"GET /v1/catalog", "GET /v1/speeds", "GET /v1/speeds/{id...}"}
 
 func passages() (map[string]route, error) {
 	table := map[string]route{seal.Endpoint: {passage: carriedPassage, limit: seal.MaxBody + seal.Overhead}}
@@ -293,6 +295,8 @@ type Server struct {
 	entrance *entrance
 	closed   chan struct{}
 	once     sync.Once
+	worker   *worker.InProcess
+	directOn atomic.Bool
 }
 
 func NewServer(c Config) (*Server, error) {
@@ -308,7 +312,7 @@ func NewServer(c Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{door: c.Door, sealTo: bytes.Clone(c.SealTo), relay: strings.TrimSuffix(c.Relay.String(), "/"), proxyV2: c.RequireProxyV2, peers: slices.Clone(c.ProxyPeers), reports: c.Reports, limits: defaultLimits, now: c.Now, entrance: &entrance{}, closed: make(chan struct{})}
+	s := &Server{door: c.Door, sealTo: bytes.Clone(c.SealTo), relay: strings.TrimSuffix(c.Relay.String(), "/"), proxyV2: c.RequireProxyV2, peers: slices.Clone(c.ProxyPeers), reports: c.Reports, limits: defaultLimits, now: c.Now, entrance: &entrance{}, closed: make(chan struct{}), worker: c.Worker}
 	if s.reports == nil {
 		s.reports = NopReporter{}
 	}
@@ -429,6 +433,11 @@ func (s *Server) pass(pattern string, rt route) http.HandlerFunc {
 			}
 		}
 		s.entrance.markBusy(r.Context())
+		if rt.passage == sealedPassage && s.useDirect() && isKeyBearer(r.Header) {
+			if !s.passDirect(w, r, pattern, rt, peer.Addr(), body) {
+				return
+			}
+		}
 		resp, cek, err := s.send(r, rt, peer.Addr(), body, f)
 		if err != nil {
 			if r.Context().Err() != nil {
@@ -447,6 +456,7 @@ func (s *Server) pass(pattern string, rt route) http.HandlerFunc {
 			return
 		}
 		defer resp.Body.Close()
+		s.updateDirect(resp.Header.Get(seal.DoorDirect))
 		s.answer(w, r, resp, cek, pattern)
 	}
 }

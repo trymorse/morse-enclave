@@ -13,6 +13,7 @@ import (
 	"morse/backend/internal/completions"
 	"morse/backend/internal/fal"
 	"morse/backend/internal/gemini"
+	"morse/backend/internal/keypool"
 	"morse/backend/internal/media"
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/openaihosts"
@@ -27,6 +28,7 @@ import (
 	"morse/backend/internal/tee"
 	"morse/backend/internal/tokenizer"
 	"morse/backend/internal/upstream"
+	"morse/backend/internal/web"
 	"morse/backend/internal/worker"
 	"morse/backend/internal/xai"
 )
@@ -54,7 +56,28 @@ func NewClient() (*http.Transport, *http.Client) {
 type Deps struct {
 	Client              *http.Client
 	Gates               *Gates
+	Pools               map[string]*keypool.Pool
 	OnResearchUnwrapped func()
+}
+
+func (d Deps) poolFor(rt routes.Route) *keypool.Pool {
+	if d.Pools == nil || rt.APIKeyEnv == "" {
+		return nil
+	}
+	return d.Pools[rt.APIKeyEnv]
+}
+
+func (d Deps) keysFor(rt routes.Route, primary string) (*keypool.Pool, []string) {
+	pool := d.poolFor(rt)
+	if pool == nil || pool.Len() <= 1 {
+		return nil, []string{primary}
+	}
+	slots := pool.Slots()
+	keys := make([]string, len(slots))
+	for i, s := range slots {
+		keys[i] = s.Value
+	}
+	return pool, keys
 }
 
 type builder[S routes.Serves] func(rt routes.Route, s S, key string, d Deps) (worker.Serving, error)
@@ -201,9 +224,39 @@ func ReadKeys(rts []routes.Route, getenv func(string) string) (Keys, error) {
 		if key == "" {
 			return nil, fmt.Errorf("routes.json names api_key_env %s, which is unset", name)
 		}
+		if _, err := keypool.Load(getenv, name); err != nil {
+			return nil, fmt.Errorf("routes.json api_key_env %s: %w", name, err)
+		}
 		keys[name] = key
 	}
 	return keys, nil
+}
+
+func ReadPools(rts []routes.Route, getenv func(string) string, opts ...keypool.Option) (map[string]*keypool.Pool, error) {
+	pools := map[string]*keypool.Pool{}
+	for _, name := range routes.KeyEnvs(rts) {
+		if getenv(name) == "" {
+			return nil, fmt.Errorf("routes.json names api_key_env %s, which is unset", name)
+		}
+		slots, err := keypool.Load(getenv, name)
+		if err != nil {
+			return nil, fmt.Errorf("routes.json api_key_env %s: %w", name, err)
+		}
+		pools[name] = keypool.New(name, slots, opts...)
+	}
+	return pools, nil
+}
+
+func ReadPoolsEnviron(rts []routes.Route, environ []string, opts ...keypool.Option) (map[string]*keypool.Pool, error) {
+	pools := map[string]*keypool.Pool{}
+	for _, name := range routes.KeyEnvs(rts) {
+		slots, err := keypool.LoadEnviron(environ, name)
+		if err != nil {
+			return nil, fmt.Errorf("routes.json api_key_env %s: %w", name, err)
+		}
+		pools[name] = keypool.New(name, slots, opts...)
+	}
+	return pools, nil
 }
 
 func Models(rts []routes.Route, keys Keys, d Deps) (map[string]worker.Model, error) {
@@ -257,7 +310,18 @@ func chatBy(newProvider newChatProvider) builder[routes.Chat] {
 		if err != nil {
 			return nil, err
 		}
-		served.Upstream = worker.Plain{Provider: newProvider(rt, c, key, d), BusyWaits: chat.BusyWaits, Hedge: hedgeFor(rt, c)}
+		pool, slotKeys := d.keysFor(rt, key)
+		var provider chat.Provider
+		if pool != nil {
+			providers := make([]chat.Provider, len(slotKeys))
+			for i, k := range slotKeys {
+				providers[i] = newProvider(rt, c, k, d)
+			}
+			provider = keypool.WrapChat(pool, providers)
+		} else {
+			provider = newProvider(rt, c, key, d)
+		}
+		served.Upstream = worker.Plain{Provider: provider, BusyWaits: chat.BusyWaits, Hedge: hedgeFor(rt, c)}
 		served.Reasoning, served.ReasoningUncapped = rt.Upstream.(routes.Vendor).Provider.Reasoning(c.ReasoningEfforts), rt.ReasoningUncapped()
 		served.SilentWhileReasoning, served.IgnoresOutputLimit = rt.SilentWhileReasoning() && !c.ReasoningView.Summarizes(), rt.IgnoresOutputLimit()
 		return served, nil
@@ -307,7 +371,9 @@ func openAIHostProvider(rt routes.Route, c routes.Chat, key string, d Deps) chat
 }
 
 func attestedChat(rt routes.Route, attested routes.Attested, key string, d Deps) (worker.Serving, error) {
-	up := attester.Upstream{BaseURL: rt.BaseURL, Host: rt.Host, Model: rt.UpstreamModel, APIKey: key}
+	pool, slotKeys := d.keysFor(rt, key)
+	primaryKey := slotKeys[0]
+	up := attester.Upstream{BaseURL: rt.BaseURL, Host: rt.Host, Model: rt.UpstreamModel, APIKey: primaryKey}
 	gate, err := d.Gates.gate(rt.Model, attested.Attester, up)
 	if err != nil {
 		return nil, err
@@ -318,14 +384,36 @@ func attestedChat(rt routes.Route, attested routes.Attested, key string, d Deps)
 	}
 	if !rt.Tier.Sealed() {
 		plain := gate.Plain(up)
-		upstream := worker.Plain{Provider: plain, Attester: plain, Hedge: hedgeFor(rt, rt.Serves.(routes.Chat))}
+		var provider chat.Provider = plain
+		if pool != nil {
+			providers := make([]chat.Provider, len(slotKeys))
+			providers[0] = plain
+			for i := 1; i < len(slotKeys); i++ {
+				slotUp := up
+				slotUp.APIKey = slotKeys[i]
+				providers[i] = gate.Plain(slotUp)
+			}
+			provider = keypool.WrapChat(pool, providers)
+		}
+		upstream := worker.Plain{Provider: provider, Attester: plain, Hedge: hedgeFor(rt, rt.Serves.(routes.Chat))}
 		if attested.Attester.RetriesBusy() {
 			upstream.BusyWaits = chat.BusyWaits
 		}
 		served.Upstream = upstream
 		return served, nil
 	}
-	served.Upstream = worker.Verbatim{Route: gate.Route(up)}
+	route := gate.Route(up)
+	if pool != nil {
+		rts := make([]chat.VerbatimRoute, len(slotKeys))
+		rts[0] = route
+		for i := 1; i < len(slotKeys); i++ {
+			slotUp := up
+			slotUp.APIKey = slotKeys[i]
+			rts[i] = gate.Route(slotUp)
+		}
+		route = keypool.WrapVerbatim(pool, rts)
+	}
+	served.Upstream = worker.Verbatim{Route: route}
 	return served, nil
 }
 
@@ -337,7 +425,9 @@ func attestedTranscription(rt routes.Route, attested routes.Attested, key string
 	if !serves() {
 		return nil, fmt.Errorf("route %q is of kind %s, and %s serves no transcription", rt.Model, rt.Serves.Kind(), attested.Attester.Name)
 	}
-	up := attester.Upstream{BaseURL: rt.BaseURL, Host: rt.Host, Model: rt.UpstreamModel, APIKey: key}
+	pool, slotKeys := d.keysFor(rt, key)
+	primaryKey := slotKeys[0]
+	up := attester.Upstream{BaseURL: rt.BaseURL, Host: rt.Host, Model: rt.UpstreamModel, APIKey: primaryKey}
 	gate, err := d.Gates.gate(rt.Model, attested.Attester, up)
 	if err != nil {
 		return nil, err
@@ -347,18 +437,56 @@ func attestedTranscription(rt routes.Route, attested routes.Attested, key string
 		if !ok {
 			return nil, fmt.Errorf("route %q: %s relays no sealed recording", rt.Model, attested.Attester.Name)
 		}
-		return worker.Transcription{Sealed: relay, Attester: relay}, nil
+		sealed := relay
+		if pool != nil {
+			relays := make([]chat.SealedTranscriber, len(slotKeys))
+			relays[0] = relay
+			for i := 1; i < len(slotKeys); i++ {
+				slotUp := up
+				slotUp.APIKey = slotKeys[i]
+				relays[i] = gate.Route(slotUp).(chat.SealedTranscriber)
+			}
+			sealed = keypool.WrapSealedTranscriber(pool, relays)
+		}
+		return worker.Transcription{Sealed: sealed, Attester: relay}, nil
 	}
 	transcriber := gate.(tee.Transcribing).Transcriber(up)
-	return worker.Transcription{Transcriber: transcriber, Attester: transcriber}, nil
+	var wrapped audio.Transcriber = transcriber
+	if pool != nil {
+		transcribers := make([]audio.Transcriber, len(slotKeys))
+		transcribers[0] = transcriber
+		for i := 1; i < len(slotKeys); i++ {
+			slotUp := up
+			slotUp.APIKey = slotKeys[i]
+			transcribers[i] = gate.(tee.Transcribing).Transcriber(slotUp)
+		}
+		wrapped = keypool.WrapTranscriber(pool, transcribers)
+	}
+	return worker.Transcription{Transcriber: wrapped, Attester: transcriber}, nil
 }
 
 func openAITranscription(rt routes.Route, _ routes.PerCall, key string, d Deps) (worker.Serving, error) {
-	return worker.Transcription{Transcriber: audio.NewOpenAI(rt.BaseURL, key, rt.UpstreamModel, d.Client)}, nil
+	pool, slotKeys := d.keysFor(rt, key)
+	if pool == nil {
+		return worker.Transcription{Transcriber: audio.NewOpenAI(rt.BaseURL, key, rt.UpstreamModel, d.Client)}, nil
+	}
+	transcribers := make([]audio.Transcriber, len(slotKeys))
+	for i, k := range slotKeys {
+		transcribers[i] = audio.NewOpenAI(rt.BaseURL, k, rt.UpstreamModel, d.Client)
+	}
+	return worker.Transcription{Transcriber: keypool.WrapTranscriber(pool, transcribers)}, nil
 }
 
 func openAISpeech(rt routes.Route, _ routes.PerCall, key string, d Deps) (worker.Serving, error) {
-	return worker.Speech{Speaker: speech.NewOpenAI(rt.BaseURL, key, rt.UpstreamModel, d.Client)}, nil
+	pool, slotKeys := d.keysFor(rt, key)
+	if pool == nil {
+		return worker.Speech{Speaker: speech.NewOpenAI(rt.BaseURL, key, rt.UpstreamModel, d.Client)}, nil
+	}
+	speakers := make([]speech.Speaker, len(slotKeys))
+	for i, k := range slotKeys {
+		speakers[i] = speech.NewOpenAI(rt.BaseURL, k, rt.UpstreamModel, d.Client)
+	}
+	return worker.Speech{Speaker: keypool.WrapSpeaker(pool, speakers)}, nil
 }
 
 type newGenerator[G any] func(baseURL, apiKey, model string, client *http.Client) (G, error)
@@ -380,11 +508,23 @@ func screened(rt routes.Route) worker.Screened {
 
 func imagesBy[G media.ImageGenerator](newGen newGenerator[G]) builder[routes.Image] {
 	return func(rt routes.Route, _ routes.Image, key string, d Deps) (worker.Serving, error) {
-		gen, err := newGen(rt.BaseURL, key, rt.UpstreamModel, d.Client)
-		if err != nil {
-			return nil, upstreamModelError(rt, err)
+		pool, slotKeys := d.keysFor(rt, key)
+		if pool == nil {
+			gen, err := newGen(rt.BaseURL, key, rt.UpstreamModel, d.Client)
+			if err != nil {
+				return nil, upstreamModelError(rt, err)
+			}
+			return worker.Images{ImageGenerator: gen, Screened: screened(rt)}, nil
 		}
-		return worker.Images{ImageGenerator: gen, Screened: screened(rt)}, nil
+		gens := make([]media.ImageGenerator, len(slotKeys))
+		for i, k := range slotKeys {
+			gen, err := newGen(rt.BaseURL, k, rt.UpstreamModel, d.Client)
+			if err != nil {
+				return nil, upstreamModelError(rt, err)
+			}
+			gens[i] = gen
+		}
+		return worker.Images{ImageGenerator: keypool.WrapImages(pool, gens), Screened: screened(rt)}, nil
 	}
 }
 
@@ -399,19 +539,43 @@ func videosBy[G media.VideoGenerator](newGen newGenerator[G]) builder[routes.Vid
 }
 
 func parallelSearch(rt routes.Route, _ routes.PerCall, key string, d Deps) (worker.Serving, error) {
-	searcher, err := parallel.NewSearch(rt.BaseURL, key, rt.UpstreamModel, d.Client)
-	if err != nil {
-		return nil, upstreamModelError(rt, err)
+	pool, slotKeys := d.keysFor(rt, key)
+	if pool == nil {
+		searcher, err := parallel.NewSearch(rt.BaseURL, key, rt.UpstreamModel, d.Client)
+		if err != nil {
+			return nil, upstreamModelError(rt, err)
+		}
+		return worker.Search{Searcher: searcher}, nil
 	}
-	return worker.Search{Searcher: searcher}, nil
+	searchers := make([]web.Searcher, len(slotKeys))
+	for i, k := range slotKeys {
+		searcher, err := parallel.NewSearch(rt.BaseURL, k, rt.UpstreamModel, d.Client)
+		if err != nil {
+			return nil, upstreamModelError(rt, err)
+		}
+		searchers[i] = searcher
+	}
+	return worker.Search{Searcher: keypool.WrapSearch(pool, searchers)}, nil
 }
 
 func parallelFetch(rt routes.Route, _ routes.PerCall, key string, d Deps) (worker.Serving, error) {
-	fetcher, err := parallel.NewExtract(rt.BaseURL, key, rt.UpstreamModel, d.Client)
-	if err != nil {
-		return nil, upstreamModelError(rt, err)
+	pool, slotKeys := d.keysFor(rt, key)
+	if pool == nil {
+		fetcher, err := parallel.NewExtract(rt.BaseURL, key, rt.UpstreamModel, d.Client)
+		if err != nil {
+			return nil, upstreamModelError(rt, err)
+		}
+		return worker.Fetch{Fetcher: fetcher}, nil
 	}
-	return worker.Fetch{Fetcher: fetcher}, nil
+	fetchers := make([]web.Fetcher, len(slotKeys))
+	for i, k := range slotKeys {
+		fetcher, err := parallel.NewExtract(rt.BaseURL, k, rt.UpstreamModel, d.Client)
+		if err != nil {
+			return nil, upstreamModelError(rt, err)
+		}
+		fetchers[i] = fetcher
+	}
+	return worker.Fetch{Fetcher: keypool.WrapFetch(pool, fetchers)}, nil
 }
 
 func parallelResearch(rt routes.Route, _ routes.PerCall, key string, d Deps) (worker.Serving, error) {

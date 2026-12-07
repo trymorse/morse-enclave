@@ -33,6 +33,10 @@ func (r *Request) AsCompaction(prompt string) (*Request, error) {
 	out := *r
 	out.fields = maps.Clone(r.fields)
 	out.fields["messages"] = messages
+	out.summary = messageSummary{}
+	if !out.hasNonASCII && containsNonASCII(messages) {
+		out.hasNonASCII = true
+	}
 	if tools, ok := out.fields["tools"]; ok && string(tools) != "null" {
 		out.fields["tool_choice"] = json.RawMessage(`"none"`)
 		delete(out.fields, "parallel_tool_calls")

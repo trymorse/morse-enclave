@@ -3,6 +3,8 @@ package chat
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,6 +28,7 @@ type Cast struct {
 	prompts []PromptHash
 	rules   string
 	opening *regexp.Regexp
+	digest  string
 }
 
 func NewCast(prompts []PromptHash, rules string) Cast {
@@ -38,8 +41,37 @@ func NewCast(prompts []PromptHash, rules string) Cast {
 		quoted = strings.ReplaceAll(quoted, regexp.QuoteMeta("{short}"), name)
 		c.opening = regexp.MustCompile(`\A` + quoted + `(?:\z|\n\n)`)
 	}
+	if len(c.prompts) > 0 || c.rules != "" {
+		c.digest = castDigest(c.prompts, c.rules)
+	}
 	return c
 }
+
+func castDigest(prompts []PromptHash, rules string) string {
+	h := sha256.New()
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], uint64(len(rules)))
+	h.Write(buf[:])
+	h.Write([]byte(rules))
+	binary.LittleEndian.PutUint64(buf[:], uint64(len(prompts)))
+	h.Write(buf[:])
+	for _, p := range prompts {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(p.ID)))
+		h.Write(buf[:])
+		h.Write([]byte(p.ID))
+		binary.LittleEndian.PutUint64(buf[:], uint64(p.Len))
+		h.Write(buf[:])
+		h.Write(p.Sum[:])
+		if p.NSFW {
+			h.Write([]byte{1})
+		} else {
+			h.Write([]byte{0})
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (c Cast) Digest() string { return c.digest }
 
 func (c Cast) Prompts() []PromptHash { return c.prompts }
 
@@ -94,6 +126,9 @@ func (c Cast) Plays(text string) Character {
 }
 
 func (r *Request) SystemText() (string, error) {
+	if r.summary.valid {
+		return r.summary.firstSystemText, nil
+	}
 	msgs, err := r.Messages()
 	if err != nil {
 		return "", err

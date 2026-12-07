@@ -17,6 +17,7 @@ import (
 	"morse/backend/internal/clip"
 	"morse/backend/internal/door"
 	"morse/backend/internal/health"
+	"morse/backend/internal/keypool"
 	"morse/backend/internal/routesdata"
 	"morse/backend/internal/vendorpins"
 	"morse/backend/internal/worker"
@@ -29,6 +30,7 @@ const (
 	listening
 	shuttingDown
 	serveFailed
+	vsockListenFailed
 	routeFailed
 	lookupVendorBusy
 	vendorRefused
@@ -61,6 +63,9 @@ const (
 	clipUploadStored
 	clipUploadRefused
 	chatCutStep
+	keyPoolLoaded
+	keyPoolFailover
+	keyPoolCircuit
 )
 
 var messages = [...]struct {
@@ -71,6 +76,7 @@ var messages = [...]struct {
 	listening:                 {"listening", slog.LevelInfo},
 	shuttingDown:              {"shutting down", slog.LevelInfo},
 	serveFailed:               {"serve failed", slog.LevelError},
+	vsockListenFailed:         {"vsock listen failed", slog.LevelWarn},
 	routeFailed:               {"route failed", slog.LevelWarn},
 	lookupVendorBusy:          {"lookup vendor busy", slog.LevelWarn},
 	vendorRefused:             {"vendor refused", slog.LevelWarn},
@@ -104,6 +110,9 @@ var messages = [...]struct {
 	clipUploadStored:          {"clip upload stored sealed", slog.LevelInfo},
 	clipUploadRefused:         {"clip upload refused", slog.LevelWarn},
 	chatCutStep:               {"chat cut step", slog.LevelInfo},
+	keyPoolLoaded:             {"key pool loaded", slog.LevelInfo},
+	keyPoolFailover:           {"key_pool_failover", slog.LevelWarn},
+	keyPoolCircuit:            {"key_pool_circuit", slog.LevelWarn},
 }
 
 type fields struct {
@@ -127,6 +136,11 @@ type fields struct {
 	Pins       []slog.Attr
 	Routes     []slog.Attr
 	Cut        *worker.CutEvent
+	BaseEnv    string
+	KeyEnv     string
+	NextKeyEnv string
+	State      string
+	Slots      string
 }
 
 const unlisted = "unlisted"
@@ -199,6 +213,21 @@ func (l *logger) log(m message, f fields) {
 	}
 	if f.Drift != "" {
 		attrs = append(attrs, slog.String("drift", f.Drift))
+	}
+	if f.BaseEnv != "" {
+		attrs = append(attrs, slog.String("base_env", f.BaseEnv))
+	}
+	if f.KeyEnv != "" {
+		attrs = append(attrs, slog.String("key_env", f.KeyEnv))
+	}
+	if f.NextKeyEnv != "" {
+		attrs = append(attrs, slog.String("next_key_env", f.NextKeyEnv))
+	}
+	if f.State != "" {
+		attrs = append(attrs, slog.String("state", f.State))
+	}
+	if f.Slots != "" {
+		attrs = append(attrs, slog.String("slots", f.Slots))
 	}
 	if c := f.Cut; c != nil {
 		attrs = append(attrs, slog.Uint64("call", c.Call), slog.String("seal", c.Seal), slog.String("step", c.Step.String()))
@@ -279,8 +308,43 @@ func (l *logger) VendorRefused(model, host string, status int, code string) {
 	l.log(vendorRefused, fields{Route: model, Host: host, Status: status, VendorCode: code})
 }
 
+func (l *logger) VendorRefusedKey(model, host string, status int, code, keyEnv string) {
+	l.log(vendorRefused, fields{Route: model, Host: host, Status: status, VendorCode: code, KeyEnv: keyEnv})
+}
+
 func (l *logger) VendorUnanswered(model, endpoint string, outcome health.Outcome, sent bool) {
 	l.log(vendorUnanswered, fields{Route: model, Endpoint: endpoint, Outcome: &outcome, Sent: &sent})
+}
+
+func (l *logger) VendorUnansweredKey(model, endpoint string, outcome health.Outcome, sent bool, keyEnv string) {
+	l.log(vendorUnanswered, fields{Route: model, Endpoint: endpoint, Outcome: &outcome, Sent: &sent, KeyEnv: keyEnv})
+}
+
+func (l *logger) keyPoolsLoaded(pools map[string]*keypool.Pool) {
+	for _, baseEnv := range slices.Sorted(maps.Keys(pools)) {
+		pool := pools[baseEnv]
+		if pool == nil || pool.Len() <= 1 {
+			continue
+		}
+		slots := pool.Slots()
+		names := make([]string, len(slots))
+		for i, s := range slots {
+			names[i] = s.EnvName
+		}
+		l.log(keyPoolLoaded, fields{BaseEnv: baseEnv, Count: len(slots), Slots: strings.Join(names, ",")})
+	}
+}
+
+func (l *logger) keyPoolEvent(ev keypool.Event) {
+	outcome := ev.Outcome
+	switch ev.Kind {
+	case keypool.EventFailover:
+		l.log(keyPoolFailover, fields{BaseEnv: ev.BaseEnv, KeyEnv: ev.KeyEnv, NextKeyEnv: ev.NextKeyEnv, Outcome: &outcome})
+	case keypool.EventCircuitOpen:
+		l.log(keyPoolCircuit, fields{BaseEnv: ev.BaseEnv, KeyEnv: ev.KeyEnv, State: "open", Outcome: &outcome, Duration: ev.Backoff})
+	case keypool.EventCircuitClose:
+		l.log(keyPoolCircuit, fields{BaseEnv: ev.BaseEnv, KeyEnv: ev.KeyEnv, State: "closed", Outcome: &outcome})
+	}
 }
 
 func (l *logger) UpstreamErrorChunk(model string, code chat.ErrorCode) {

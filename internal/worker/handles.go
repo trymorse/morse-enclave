@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -22,11 +23,28 @@ type submits interface {
 	submit(w *InProcess, g JobGrant, reply http.ResponseWriter, accepted func(media.Submitted)) Measured
 }
 
+type sealedReopen struct {
+	pattern       string
+	method        string
+	path          string
+	query         string
+	header        http.Header
+	body          []byte
+	cek           [32]byte
+	veilHead      json.RawMessage
+	creditsOnly   bool
+	veilPartition string
+	clipKey       string
+	direct        *DirectSink
+}
+
 type entry struct {
 	opened
 	phase     phase
 	expire    *time.Timer
 	cek       *[32]byte
+	reopen    *sealedReopen
+	direct    *DirectSink
 	acked     chan struct{}
 	leave     func()
 	counted   <-chan Count
@@ -50,7 +68,21 @@ func (w *InProcess) keep(o Opening, run opened) Handle {
 	defer w.mu.Unlock()
 	w.last++
 	h := Handle{w.last}
-	e := &entry{opened: run, cek: o.cek, acked: make(chan struct{}, 1)}
+	if o.direct != nil {
+		o.direct.setHandle(h)
+	}
+	e := &entry{opened: run, cek: o.cek, reopen: o.reopen, direct: o.direct, acked: make(chan struct{}, 1)}
+	e.expire = time.AfterFunc(OpenedFor, func() { w.forget(h) })
+	w.opened[h] = e
+	return h
+}
+
+func (w *InProcess) keepReopen(r *sealedReopen) Handle {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.last++
+	h := Handle{w.last}
+	e := &entry{reopen: r, acked: make(chan struct{}, 1)}
 	e.expire = time.AfterFunc(OpenedFor, func() { w.forget(h) })
 	w.opened[h] = e
 	return h
@@ -81,14 +113,30 @@ func (w *InProcess) forget(h Handle) {
 	delete(w.opened, h)
 }
 
+func (w *InProcess) popReopen(h Handle) (*sealedReopen, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	e := w.opened[h]
+	if e == nil || e.phase != waiting || e.reopen == nil {
+		return nil, false
+	}
+	e.expire.Stop()
+	if veiled, ok := e.opened.(interface{ dropVeil() }); ok {
+		veiled.dropVeil()
+	}
+	delete(w.opened, h)
+	return e.reopen, true
+}
+
 func (w *InProcess) start(h Handle, reply http.ResponseWriter) *entry {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	e := w.opened[h]
-	if e == nil || e.phase != waiting {
+	if e == nil || e.phase != waiting || e.opened == nil {
 		return nil
 	}
 	e.expire.Stop()
+	e.reopen = nil
 	e.phase = running
 	if l, ok := reply.(leaver); ok {
 		e.leave = l.leave
@@ -155,20 +203,37 @@ func (w *InProcess) Submit(_ context.Context, h Handle, g JobGrant, reply http.R
 	})
 }
 
+func (w *InProcess) SetDirectOuterHeaders(h Handle, origin, vary string) {
+	if origin == "" && vary == "" {
+		return
+	}
+	if e := w.entry(h); e != nil && e.direct != nil {
+		e.direct.SetOuterHeaders(origin, vary)
+	}
+}
+
 func (w *InProcess) serve(h Handle, reply http.ResponseWriter, run func(e *entry, reply http.ResponseWriter) Measured) Measured {
 	e := w.start(h, reply)
 	if e == nil {
 		return unrunnable(reply)
 	}
 	var sealed *sealedReply
-	if e.cek != nil {
+	var direct *directReply
+	switch {
+	case e.cek != nil:
 		sealed = newSealedReply(reply, *e.cek)
 		defer sealed.close()
 		reply = sealed
+	case e.direct != nil:
+		direct = newDirectReply(e.direct, reply)
+		reply = direct
 	}
 	m := run(e, reply)
 	if sealed != nil {
 		sealed.finish(&m)
+	}
+	if direct != nil {
+		direct.finish(&m)
 	}
 	w.ran(h, m)
 	return m

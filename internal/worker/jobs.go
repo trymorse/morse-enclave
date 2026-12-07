@@ -40,7 +40,7 @@ func (w *InProcess) openVideo(o Opening) (Admission, error) {
 	if !known {
 		return nil, apierr.ErrModelNotFound
 	}
-	if o.cek == nil && w.sealsClipsOf(req.Model) {
+	if !o.inEnclave() && w.sealsClipsOf(req.Model) {
 		return nil, errClipsSealedOnly
 	}
 	if err := refuseProtocol(nil, protocolOf(o.Header.Get)); err != nil {

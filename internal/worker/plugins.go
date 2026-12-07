@@ -40,7 +40,7 @@ func (w *InProcess) openPlugin(o Opening, kind plugins.Kind) (Admission, error) 
 	if w.plugins == nil {
 		return nil, errNoSuchRoute
 	}
-	if o.cek == nil {
+	if !o.inEnclave() {
 		return nil, errPluginsSealedOnly
 	}
 	req, err := w.plugins.Open(kind, o.Body)

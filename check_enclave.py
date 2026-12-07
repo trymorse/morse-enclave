@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
-ATTESTATION_URL = "https://api.trymorse.ai/v1/attestation"
+ATTESTATION_URL = "https://backend.trymorse.ai/v1/attestation"
 PINS_URL = "https://raw.githubusercontent.com/trymorse/morse-pins/main/enclave_pins.json"
 SOURCE_URL = "https://github.com/trymorse/morse-enclave/tree/"
 MAX_AGE_SECONDS = 30 * 60

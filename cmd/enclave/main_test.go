@@ -21,7 +21,7 @@ import (
 	"morse/backend/internal/routes"
 )
 
-var imageSettings = []string{"PROXY_WORKER_ADDR", "PROXY_ROUTES_FILE", "PROXY_ENVIRONMENT", "PROXY_DOOR_FLOOR", "PROXY_DOOR_ADDR", "PROXY_DOOR_RELAY_URL", "PROXY_DOOR_PROXY_PROTOCOL", "PROXY_DOOR_PROXY_PEERS", "PROXY_VENDOR_PINS", "PROXY_ROUTES_DATA", "PROXY_PRIVACY_VEIL_FILTER_CALLS", "PROXY_CLIP_UPLOAD_ORIGIN", "PROXY_CLIP_STORE_URL"}
+var imageSettings = []string{"PROXY_WORKER_ADDR", "PROXY_WORKER_VSOCK_PORT", "PROXY_ROUTES_FILE", "PROXY_ENVIRONMENT", "PROXY_DOOR_FLOOR", "PROXY_DOOR_ADDR", "PROXY_DOOR_RELAY_URL", "PROXY_DOOR_PROXY_PROTOCOL", "PROXY_DOOR_PROXY_PEERS", "PROXY_VENDOR_PINS", "PROXY_ROUTES_DATA", "PROXY_PRIVACY_VEIL_FILTER_CALLS", "PROXY_CLIP_UPLOAD_ORIGIN", "PROXY_CLIP_STORE_URL"}
 
 var neverInAnImage = []string{"PROXY_HPKE_DEV_KEY"}
 
@@ -68,6 +68,32 @@ func TestTheRelaysOwnSecretsNeverReachTheWorker(t *testing.T) {
 	env, dropped := environ(nil, relay, credentials(rts))
 	if len(env) != 0 || len(dropped) != len(relay) {
 		t.Errorf("env %q dropped %q; want every relay secret dropped", env, dropped)
+	}
+}
+
+func TestEnvironForRoutesAdmitsRouteKeyCompanionsAndDropsNonRouteCompanions(t *testing.T) {
+	rts, err := routes.Load("../../routes.json", money.ListPrice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := []secret{
+		{"LYBER_API_KEY", "k1"},
+		{"LYBER_API_KEY_2", "k2"},
+		{"LYBER_API_KEY_0", "typo-0"},
+		{"LYBER_API_KEY_17", "typo-17"},
+		{"COINGECKO_API_KEY_2", "not-a-route-key"},
+		{"DATABASE_URL_2", "not-a-credential"},
+	}
+	env, dropped := environForRoutes(nil, host, credentials(rts), routes.KeyEnvs(rts))
+	wantEnv := []string{"LYBER_API_KEY=k1", "LYBER_API_KEY_2=k2", "LYBER_API_KEY_0=typo-0", "LYBER_API_KEY_17=typo-17"}
+	wantDropped := []string{"COINGECKO_API_KEY_2", "DATABASE_URL_2"}
+	if !slices.Equal(env, wantEnv) || !slices.Equal(dropped, wantDropped) {
+		t.Fatalf("environForRoutes got env=%q dropped=%q, want env=%q dropped=%q", env, dropped, wantEnv, wantDropped)
+	}
+	for _, name := range credentials(rts) {
+		if strings.HasPrefix(name, "LYBER_API_KEY_") {
+			t.Fatalf("credentials.txt output must stay unchanged without numbered companions, got %q", name)
+		}
 	}
 }
 

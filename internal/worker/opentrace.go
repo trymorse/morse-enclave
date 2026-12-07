@@ -20,10 +20,11 @@ type OpenTook struct {
 }
 
 type OpenTrace struct {
-	Ended time.Time
-	Bytes int64
-	Call  upstream.CallTimes
-	Took  OpenTook
+	Ended      time.Time
+	Bytes      int64
+	Call       upstream.CallTimes
+	Took       OpenTook
+	DirectWork time.Duration
 }
 
 type openTraceKey struct{}

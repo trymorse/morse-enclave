@@ -309,7 +309,7 @@ func veilFieldRefusal(param string) error {
 // its body; and a key's floor asks for every chat. A chat the worker cannot veil is refused, never served unveiled.
 func (w *InProcess) veilAsk(o Opening, p protocol, req *chat.Request) (*privacyveil.Ask, error) {
 	raw, inBody := req.Field(privacyVeilField)
-	if o.cek != nil {
+	if o.inEnclave() {
 		if inBody && o.veilHead == nil {
 			return nil, errVeilMisplaced
 		}
@@ -396,7 +396,7 @@ func (w *InProcess) planVeil(o Opening, ask privacyveil.Ask, original *chat.Requ
 }
 
 func veilPartition(o Opening) (privacyveil.Namespace, []byte) {
-	if o.cek != nil {
+	if o.inEnclave() {
 		partition, err := base64.RawURLEncoding.DecodeString(o.veilPartition)
 		if err != nil {
 			return privacyveil.SealedPartition, nil

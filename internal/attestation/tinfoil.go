@@ -64,12 +64,18 @@ type TinfoilReport struct {
 	FMC         *uint8
 	Policy      uint64
 	VMPL        uint32
+	TDX         *TinfoilTDX
 	Endpoint    Endpoint[aci.SPKI]
 	Provenance  Provenance
 }
 
 func (r TinfoilReport) Facts() []any {
-	facts := []any{"endpoint", r.Endpoint.ID, "not_after", r.Endpoint.NotAfter.UTC().Format(time.RFC3339), "measurement", r.Measurement, "chip_id", r.ChipID, "tcb", r.tcbText(), "policy", fmt.Sprintf("%#x", r.Policy), "vmpl", r.VMPL, "hpke_key", hex.EncodeToString(r.HPKE[:])}
+	var facts []any
+	if r.TDX != nil {
+		facts = []any{"endpoint", r.Endpoint.ID, "not_after", r.Endpoint.NotAfter.UTC().Format(time.RFC3339), "platform", "tdx", "mrtd", r.TDX.MRTD, "rtmr0", r.TDX.RTMR0, "rtmr1", r.TDX.RTMR1, "rtmr2", r.TDX.RTMR2, "ppid", r.ChipID, "td_attributes", r.TDX.TDAttributes, "tcb", string(r.TDX.TCBStatus), "hpke_key", hex.EncodeToString(r.HPKE[:])}
+	} else {
+		facts = []any{"endpoint", r.Endpoint.ID, "not_after", r.Endpoint.NotAfter.UTC().Format(time.RFC3339), "measurement", r.Measurement, "chip_id", r.ChipID, "tcb", r.tcbText(), "policy", fmt.Sprintf("%#x", r.Policy), "vmpl", r.VMPL, "hpke_key", hex.EncodeToString(r.HPKE[:])}
+	}
 	if rel, ok := r.Provenance.Release(); ok {
 		facts = append(facts, "release_tag", rel.Tag)
 	}

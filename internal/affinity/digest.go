@@ -15,6 +15,8 @@ func DigestOfSum(sum [32]byte) Digest { return Digest{sum: sum, set: true} }
 
 func (d Digest) IsZero() bool { return !d.set }
 
+func (d Digest) Sum() [32]byte { return d.sum }
+
 func (d Digest) MarshalText() ([]byte, error) { return []byte(hex.EncodeToString(d.sum[:])), nil }
 
 // UnmarshalText takes exactly 64 hex characters. Anything else is a protocol error, never a zero digest.

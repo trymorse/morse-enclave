@@ -29,6 +29,11 @@ func DigestOf(req *chat.Request) (Digest, bool) {
 	return d, !d.IsZero()
 }
 
+func OptedOut(req *chat.Request) bool {
+	key, ok := stringField(req, "prompt_cache_key")
+	return ok && key == ""
+}
+
 func stringField(req *chat.Request, name string) (string, bool) {
 	raw, ok := req.Field(name)
 	if !ok {
@@ -49,6 +54,12 @@ func tagged(tag, value string) Digest {
 }
 
 func openingDigest(req *chat.Request) Digest {
+	if sum, has, ok := req.OpeningDigest(); ok {
+		if !has {
+			return Digest{}
+		}
+		return DigestOfSum(sum)
+	}
 	msgs, err := req.Messages()
 	if err != nil {
 		return Digest{}

@@ -15,6 +15,7 @@ import (
 	"morse/backend/internal/chat"
 	"morse/backend/internal/frameconsent"
 	"morse/backend/internal/health"
+	"morse/backend/internal/keypool"
 	"morse/backend/internal/media"
 	"morse/backend/internal/promptcheck"
 	"morse/backend/internal/strictjson"
@@ -79,6 +80,8 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	}
 	ctx, cancel := context.WithTimeout(o.cuts.run, media.ImageTimeout)
 	defer cancel()
+	ctx = keypool.WithAffinity(ctx, keypool.Affinity{UsePool: mg.UseKeyPool})
+	ctx, usedKey := keypool.TrackKeyEnv(ctx)
 	announceSuccessor(reply, o.successor)
 	rw := newReplyWriter(reply)
 	opened := time.Now()
@@ -119,10 +122,10 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	// why: unlike a chat's, an image vendor's 4xx is mostly its own judgment of a request Morse built, such as FLUX 3's
 	// refusals that reached apps as invalid_request, so its code is logged too. The code is one plain word, never vendor text.
 	if refused, isRefusal := errors.AsType[upstream.Refused](err); isRefusal && (vendorFaults[m.Health.Outcome] || m.Health.Outcome == health.ClientError) {
-		w.reports.VendorRefused(o.req.Model, refused.Host, refused.Status, refused.PlainCode)
+		reportVendorRefused(w.reports, o.req.Model, refused.Host, refused.Status, refused.PlainCode, usedKey())
 	}
 	if empty, ok := errors.AsType[media.EmptyReply](err); ok {
-		w.reports.VendorRefused(o.req.Model, empty.Host, http.StatusOK, upstream.PlainCode(empty.Reason))
+		reportVendorRefused(w.reports, o.req.Model, empty.Host, http.StatusOK, upstream.PlainCode(empty.Reason), usedKey())
 	}
 	if rw.unsent(err) {
 		refuse(ctx, rw, err)
@@ -200,10 +203,11 @@ func (w *InProcess) openFetch(o Opening) (Admission, error) {
 func (o *openedCall) cut(reason measure.Cut) { o.cuts.cut(reason, false) }
 
 func (o *openedCall) run(_ context.Context, w *InProcess, h Handle, g Grant, reply http.ResponseWriter) Measured {
-	if _, ok := g.(CallGrant); !ok {
+	cg, ok := g.(CallGrant)
+	if !ok {
 		return unrunnable(reply)
 	}
-	ctx := o.cuts.run
+	ctx := keypool.WithAffinity(o.cuts.run, keypool.Affinity{UsePool: cg.UseKeyPool})
 	rw := newReplyWriter(reply)
 	opened := time.Now()
 	write, err := o.call(ctx)
