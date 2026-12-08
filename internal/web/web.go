@@ -61,12 +61,23 @@ type SearchRequest struct {
 	queries   []string
 	objective string
 	domains   []string
+	country   string
+	maxPrice  float64
 }
 
 func (r SearchRequest) ModelName() string { return r.Model }
 func (r SearchRequest) Queries() []string { return slices.Clone(r.queries) }
 func (r SearchRequest) Objective() string { return r.objective }
 func (r SearchRequest) Domains() []string { return slices.Clone(r.domains) }
+func (r SearchRequest) MaxPrice() float64 { return r.maxPrice }
+
+func (r SearchRequest) Country() string { return r.country }
+
+func (r *SearchRequest) InCountry(country string) {
+	if countryCode.MatchString(country) {
+		r.country = country
+	}
+}
 func (r SearchRequest) String() string {
 	return fmt.Sprintf("web.SearchRequest(%s, %d queries, objective %t)", r.Model, len(r.queries), r.objective != "")
 }
@@ -93,7 +104,7 @@ func (r FetchRequest) String() string   { return fmt.Sprintf("web.FetchRequest(%
 func (r FetchRequest) GoString() string { return r.String() }
 
 func ParseSearchRequest(body io.Reader) (*SearchRequest, error) {
-	fields, err := strictjson.Object(body, "model", "queries", "objective", "domains")
+	fields, err := strictjson.Object(body, "model", "queries", "objective", "domains", "max_price")
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +133,11 @@ func ParseSearchRequest(body io.Reader) (*SearchRequest, error) {
 	if objective = strings.TrimSpace(objective); utf8.RuneCountInString(objective) > MaxObjectiveChars {
 		return nil, strictjson.Invalid(fmt.Sprintf("objective must be at most %d characters.", MaxObjectiveChars))
 	}
-	return &SearchRequest{Model: model, queries: queries, objective: objective, domains: domains}, nil
+	maxPrice, err := maxPriceOf(fields)
+	if err != nil {
+		return nil, err
+	}
+	return &SearchRequest{Model: model, queries: queries, objective: objective, domains: domains, maxPrice: maxPrice}, nil
 }
 
 func domainsOf(fields map[string]json.RawMessage) ([]string, error) {
@@ -255,8 +270,9 @@ type Result struct {
 }
 
 type Results struct {
-	list  []Result
-	chars int
+	list     []Result
+	chars    int
+	products []Product
 }
 
 func (rs *Results) Add(link string, title, published *string, excerpts []string) {
@@ -370,8 +386,9 @@ type wireResult struct {
 }
 
 type wireResults struct {
-	Object  string       `json:"object"`
-	Results []wireResult `json:"results"`
+	Object   string       `json:"object"`
+	Results  []wireResult `json:"results"`
+	Products []Product    `json:"products,omitempty"`
 }
 
 type wirePage struct {
@@ -389,6 +406,7 @@ func WriteResults(w io.Writer, rs Results) error {
 	for _, r := range rs.list {
 		out.Results = append(out.Results, wireResult{URL: r.url, Title: r.title, Published: nullable(r.published), Excerpts: r.excerpts})
 	}
+	out.Products = rs.products
 	return encode(w, out)
 }
 

@@ -453,6 +453,7 @@ func (o *openedChat) applyVeil(ctx context.Context, w *InProcess, rw http.Respon
 	}
 	o.call.Request, v.veil, m.Millis = veiled, veil, w.now().Sub(started).Milliseconds()
 	o.veilMeasure = m
+	o.veilEntities = len(veil.Entities())
 	rw.Header().Set(HeaderPrivacyVeil, v.header())
 	return Measured{}, false
 }

@@ -32,6 +32,7 @@ type InProcess struct {
 	videos            map[string]media.VideoGenerator
 	uploadsVideo      map[string]bool
 	searches          map[string]web.Searcher
+	sealedSearches    map[string]bool
 	fetches           map[string]web.Fetcher
 	researchers       map[string]research.Researcher
 	transcribers      map[string]transcriber
@@ -44,6 +45,7 @@ type InProcess struct {
 	vendorPins        func() *VendorPinsLag
 	vendorPinsMode    string
 	routesData        func() *RoutesData
+	routesDigest      string
 	now               func() time.Time
 	keepaliveEvery    time.Duration
 	videoSubmit       time.Duration
@@ -130,6 +132,7 @@ type Config struct {
 	VendorPins        func() *VendorPinsLag
 	VendorPinsMode    string
 	RoutesData        func() *RoutesData
+	RoutesDigest      string
 	PrivacyVeil       *PrivacyVeil
 	PromptCheck       *PromptCheck
 	Clips             *SealedClips
@@ -160,10 +163,10 @@ func NewInProcess(cfg Config) (*InProcess, error) {
 	}
 	w := &InProcess{
 		chats: indexChats(cfg.Models), retired: cfg.Retired, images: map[string]media.ImageGenerator{}, videos: map[string]media.VideoGenerator{}, uploadsVideo: map[string]bool{},
-		searches: map[string]web.Searcher{}, fetches: map[string]web.Fetcher{}, researchers: map[string]research.Researcher{}, transcribers: map[string]transcriber{},
+		searches: map[string]web.Searcher{}, sealedSearches: map[string]bool{}, fetches: map[string]web.Fetcher{}, researchers: map[string]research.Researcher{}, transcribers: map[string]transcriber{},
 		speakers:  map[string]speech.Speaker{},
 		endpoints: map[string]catalog.EndpointID{},
-		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt, cutRecord: cfg.CutRecord,
+		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, routesDigest: cfg.RoutesDigest, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt, cutRecord: cfg.CutRecord,
 		now: cfg.Now, keepaliveEvery: cmp.Or(cfg.Keepalive, keepalive), videoSubmit: cmp.Or(cfg.VideoSubmit, videoSubmitTimeout), proofBudget: cmp.Or(cfg.ProofBudget, proofBudget), retryAloneWait: cmp.Or(cfg.RetryAloneWait, aloneRetryWait), opened: map[Handle]*entry{},
 		tiers: map[string]catalog.Tier{}, runs: map[Handle]*taskRun{}, taskLife: taskrun.RunLife,
 	}
@@ -221,6 +224,7 @@ func (w *InProcess) indexNonChat(name string, m Model) {
 			w.uploadsVideo[name] = s.UploadsOutput
 		case Search:
 			w.searches[name] = s.Searcher
+			w.sealedSearches[name] = s.SealedOnly
 		case Fetch:
 			w.fetches[name] = s.Fetcher
 		case Research:

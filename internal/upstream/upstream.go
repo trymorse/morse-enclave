@@ -2,6 +2,8 @@ package upstream
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"expvar"
 	"fmt"
@@ -41,6 +43,12 @@ func Stalled(err error) error {
 // reached the vendor's connection, which says nothing of whether the vendor accepted or served it.
 var chatHeadersWritten = expvar.NewInt("upstream_chat_headers_written")
 
+type peerSPKIKey struct{}
+
+func WithPeerSPKI(ctx context.Context, record func(spki string)) context.Context {
+	return context.WithValue(ctx, peerSPKIKey{}, record)
+}
+
 func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	if _, set := req.Header["User-Agent"]; !set {
 		req.Header["User-Agent"] = []string{""}
@@ -76,6 +84,12 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 			watch.end(wrote.Load())
 		}
 		return nil, transportFailure(req.Context(), err, wrote.Load())
+	}
+	if req.Method == http.MethodPost && resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
+		if record, ok := req.Context().Value(peerSPKIKey{}).(func(string)); ok && record != nil {
+			sum := sha256.Sum256(resp.TLS.PeerCertificates[0].RawSubjectPublicKeyInfo)
+			record(hex.EncodeToString(sum[:]))
+		}
 	}
 	if watch != nil {
 		resp.Body = &watchedBody{ReadCloser: resp.Body, end: func() { watch.end(wrote.Load()) }}

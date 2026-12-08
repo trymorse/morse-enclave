@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"slices"
@@ -25,6 +28,7 @@ import (
 	"morse/backend/internal/e2ee/ehbp"
 	"morse/backend/internal/health"
 	"morse/backend/internal/keypool"
+	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/phala"
 	"morse/backend/internal/plans/limits"
@@ -112,17 +116,23 @@ type openedChat struct {
 	afterCut *afterCut
 	record   *cutRecord
 	// veil is set on a chat that asked for the Privacy Veil, from /open until its run ends, and veilMeasure once it ran.
-	veil        *openedVeil
-	veilMeasure *VeilMeasure
-	runStart    time.Time
-	veilTook    time.Duration
-	dialect     dialect.Dialect
-	reply       func() dialect.Encoder
-	relayNamed  bool
-	ownCacheKey func(catalog.EndpointID) string
-	keySeed     [32]byte
-	hasKeySeed  bool
-	successor   string
+	veil          *openedVeil
+	veilMeasure   *VeilMeasure
+	veilEntities  int
+	runStart      time.Time
+	veilTook      time.Duration
+	dialect       dialect.Dialect
+	reply         func() dialect.Encoder
+	relayNamed    bool
+	ownCacheKey   func(catalog.EndpointID) string
+	keySeed       [32]byte
+	hasKeySeed    bool
+	successor     string
+	reqMethod     string
+	reqPath       string
+	reqBodySHA256 string
+	reqNonce      string
+	reqTransport  string
 }
 
 // played is the character the chat plays: the launch the proxy checked, the user's own character whose rules it
@@ -147,8 +157,17 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		return nil, err
 	}
 	var rawBody []byte
-	if o.rawBody != nil && d.Native() {
-		rawBody = o.rawBody
+	var reqHasher hash.Hash
+	var reqBodySHA256 string
+	if o.rawBody != nil {
+		sum := sha256.Sum256(o.rawBody)
+		reqBodySHA256 = hex.EncodeToString(sum[:])
+		if d.Native() {
+			rawBody = o.rawBody
+		}
+	} else if o.Body != nil {
+		reqHasher = sha256.New()
+		o.Body = io.TeeReader(o.Body, reqHasher)
 	}
 	reply := func() dialect.Encoder { return dialect.ChatCompletions{} }
 	if !d.Native() {
@@ -161,6 +180,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	req, err := requestOfWithRaw(o.Body, rawBody, p)
 	if err != nil {
 		return nil, err
+	}
+	if reqBodySHA256 == "" && reqHasher != nil {
+		reqBodySHA256 = hex.EncodeToString(reqHasher.Sum(nil))
 	}
 	name, known := w.chats[req.Model]
 	if !known {
@@ -220,8 +242,10 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	}
 	route := routes[0]
 	keySeed, hasKeySeed := keyAffinityOf(o, name.model, req)
+	reqTransport, reqNonce := receiptRequestMeta(o)
 	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
-		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), keySeed: keySeed, hasKeySeed: hasKeySeed, successor: w.retired[req.Model]}
+		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), keySeed: keySeed, hasKeySeed: hasKeySeed, successor: w.retired[req.Model],
+		reqMethod: cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBodySHA256: reqBodySHA256, reqNonce: reqNonce, reqTransport: reqTransport}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):
 		err = phala.ErrSessionsRequired
@@ -575,7 +599,11 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		ctx = upstream.WithWatch(ctx, o.record.watch)
 	}
 	ctx = keypool.WithAffinity(ctx, keypool.Affinity{Seed: o.keySeed, HasSeed: o.hasKeySeed, UsePool: cg.UseKeyPool})
-	end := o.walk(ctx, w, granted, cg, rw)
+	var receiptID string
+	if cg.EnclaveReceipt && w.sealing.ReceiptSigner != nil {
+		receiptID = morsereceipt.NewReceiptID()
+	}
+	end := o.walk(ctx, w, granted, cg, rw, receiptID)
 	a, got, e, m := end.a, end.got, end.e, end.m
 	unsent := rw.unsent(got.callErr)
 	if unsent && errors.Is(got.callErr, upstream.ErrEgressRefused) {
@@ -590,6 +618,13 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		refuse(ctx, rw, got.callErr)
 	}
 	m.PrivacyVeil = o.veilMeasure
+	if receiptID != "" && !unsent && got.callErr == nil && end.rw != nil && end.rw.statusCode() >= http.StatusOK && end.rw.statusCode() < http.StatusMultipleChoices {
+		if signed, err := o.signReceipt(w, receiptID, end); err == nil {
+			m.MorseReceipt = &chat.ProvenReceipt{ID: receiptID, Raw: signed}
+		} else {
+			w.reports.Failed("morse-receipt", err)
+		}
+	}
 	p := a.route.Upstream.count(a, e, got)
 	switch {
 	case got.unproven != nil && e.Outcome == measure.Completed:

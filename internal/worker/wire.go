@@ -33,6 +33,8 @@ const (
 	headerVendorStatus  = "Worker-Vendor-Status"
 	headerKeyID         = "Worker-Key-Id"
 	headerXWingKey      = "Worker-XWing-Key"
+	headerReceiptKey    = "Worker-Receipt-Key"
+	headerReceiptDoc    = "Worker-Receipt-Document"
 	headerTaskEpoch     = "Worker-Task-Epoch"
 	headerTaskKey       = "Worker-Task-Key"
 	taskKeyPending      = "pending"
@@ -269,22 +271,23 @@ type openingWire struct {
 	KeyFloor     string            `json:"key_floor,omitempty"`
 	KeySettings  bool              `json:"key_settings,omitempty"`
 	CallerHost   string            `json:"caller_host,omitempty"`
+	Country      string            `json:"country,omitempty"`
 	Veil         VeilOpening       `json:"privacy_veil,omitzero"`
 	PhalaE2EEV21 bool              `json:"phala_e2ee_v21,omitempty"`
 	Reopenable   bool              `json:"reopenable,omitempty"`
 	keyFloor     catalog.Tier
 }
 
-func setOpening(header http.Header, c chat.Cast, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost string, veil VeilOpening, v21 bool) {
-	setOpeningDigest(header, c, "", f, keyCaller, keyFloor, keySettings, callerHost, veil, v21)
+func setOpening(header http.Header, c chat.Cast, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost, country string, veil VeilOpening, v21 bool) {
+	setOpeningDigest(header, c, "", f, keyCaller, keyFloor, keySettings, callerHost, country, veil, v21)
 }
 
-func setOpeningDigest(header http.Header, c chat.Cast, castDigest string, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost string, veil VeilOpening, v21 bool) {
-	setOpeningWire(header, c, castDigest, f, keyCaller, keyFloor, keySettings, callerHost, veil, v21, false)
+func setOpeningDigest(header http.Header, c chat.Cast, castDigest string, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost, country string, veil VeilOpening, v21 bool) {
+	setOpeningWire(header, c, castDigest, f, keyCaller, keyFloor, keySettings, callerHost, country, veil, v21, false)
 }
 
-func setOpeningWire(header http.Header, c chat.Cast, castDigest string, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost string, veil VeilOpening, v21, reopenable bool) {
-	o := openingWire{CastDigest: castDigest, Launch: f.Launch, Own: f.Own, Writing: f.Writing, KeyCaller: keyCaller, KeySettings: keySettings, CallerHost: callerHost, Veil: veil, PhalaE2EEV21: v21, Reopenable: reopenable}
+func setOpeningWire(header http.Header, c chat.Cast, castDigest string, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost, country string, veil VeilOpening, v21, reopenable bool) {
+	o := openingWire{CastDigest: castDigest, Launch: f.Launch, Own: f.Own, Writing: f.Writing, KeyCaller: keyCaller, KeySettings: keySettings, CallerHost: callerHost, Country: country, Veil: veil, PhalaE2EEV21: v21, Reopenable: reopenable}
 	if castDigest == "" {
 		o.Prompts, o.Rules = c.Prompts(), c.Rules()
 	}

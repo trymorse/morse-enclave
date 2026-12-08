@@ -24,6 +24,7 @@ import (
 	"morse/backend/internal/door"
 	"morse/backend/internal/keypool"
 	"morse/backend/internal/lookup"
+	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/nitro"
 	"morse/backend/internal/plugins"
 	"morse/backend/internal/privacyveil"
@@ -209,6 +210,10 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	if err != nil {
 		return built{}, err
 	}
+	receiptSigner, err := morsereceipt.NewSigner(environment)
+	if err != nil {
+		return built{}, err
+	}
 	var filter *tee.PrivacyFilter
 	var veil *worker.PrivacyVeil
 	if getenv(privacyFilterKeyEnv) != "" && (nitro.Name(attester) == "nsm" || environment == "dev") {
@@ -232,7 +237,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 		Lookup:   lookup.New(services, client, time.Now),
 		Plugins:  pluginRelay,
 		Reports:  log,
-		Sealing:  worker.Sealing{Keys: sealingKeys, Attest: gate.Attest, CacheSecret: gate.CacheSecret},
+		Sealing:  worker.Sealing{Keys: sealingKeys, Attest: gate.Attest, CacheSecret: gate.CacheSecret, ReceiptSigner: receiptSigner},
 		Unpinned: gates.Unpinned,
 		VendorPins: func() *worker.VendorPinsLag {
 			lag, ok := pins.Lag()
@@ -243,6 +248,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 		},
 		VendorPinsMode:    string(mode),
 		RoutesData:        seen.report,
+		RoutesDigest:      digest,
 		PrivacyVeil:       veil,
 		PromptCheck:       promptCheck,
 		Clips:             clips,

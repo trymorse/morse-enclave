@@ -125,7 +125,10 @@ type Videos struct {
 	Screened
 }
 
-type Search struct{ web.Searcher }
+type Search struct {
+	web.Searcher
+	SealedOnly bool
+}
 
 type Fetch struct{ web.Fetcher }
 

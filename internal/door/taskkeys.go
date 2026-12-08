@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"morse/backend/internal/door/wire"
 	"morse/backend/internal/nitro/verify"
 	"morse/backend/internal/taskseal"
 )
@@ -18,9 +19,7 @@ const (
 	taskSecretSize  = 32
 )
 
-// MaxTaskKeyAge bounds how long a task key may pass between enclaves. Past it the key is handed to no one and taken
-// from no one, so the first restart after it makes a new key and devices seal the tasks again.
-const MaxTaskKeyAge = 30 * 24 * time.Hour
+const MaxTaskKeyAge = wire.MaxTaskKeyAge
 
 // TaskKeys is the worker's task key as the door hands it: a taskseal.Holder.
 type TaskKeys interface {
@@ -30,26 +29,16 @@ type TaskKeys interface {
 	Settle(why taskseal.SettleReason)
 }
 
-// TaskKeysAnswer is GET /door's task_keys: pending while the worker waits to take a key, then settled with its epoch, whether
-// it took the key from a peer or made do with its own, and why it did.
-type TaskKeysAnswer struct {
-	Object string                `json:"object"`
-	State  string                `json:"state"`
-	Epoch  *taskseal.Epoch       `json:"epoch,omitempty"`
-	Source string                `json:"source,omitempty"`
-	Why    taskseal.SettleReason `json:"why,omitempty"`
-}
+type TaskKeysAnswer = wire.TaskKeysAnswer
 
 const (
-	TaskKeysPending = "pending"
-	TaskKeysSettled = "settled"
-	TaskKeysTaken   = "taken"
-	TaskKeysOwn     = "own"
+	TaskKeysPending = wire.TaskKeysPending
+	TaskKeysSettled = wire.TaskKeysSettled
+	TaskKeysTaken   = wire.TaskKeysTaken
+	TaskKeysOwn     = wire.TaskKeysOwn
 )
 
-type TaskKeysSettle struct {
-	Why taskseal.SettleReason `json:"why"`
-}
+type TaskKeysSettle = wire.TaskKeysSettle
 
 type taskPayload struct {
 	Type   string    `json:"type"`
@@ -58,7 +47,7 @@ type taskPayload struct {
 	Floor  uint64    `json:"floor"`
 }
 
-var TaskKey = HandedKey{Label: "task keys", PeerPath: taskKeysPath + "/handoff", HandoffPath: taskKeysPath + "/handoff", Path: taskKeysPath, payload: taskPayloadType}
+var TaskKey = wire.TaskKey
 
 // ServeTaskKeys has Register serve the task key's routes for keys. Call it before Register.
 func (d *Door) ServeTaskKeys(keys TaskKeys) { d.tasks = keys }
@@ -134,12 +123,12 @@ func (d *Door) registerTaskKeys(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+taskKeysPath+"/settle", func(w http.ResponseWriter, r *http.Request) {
 		var req TaskKeysSettle
 		if refused := readJSON(w, r, &req); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		if !req.Why.Valid() {
 			refused := refuse(http.StatusBadRequest, "body_unreadable", "why is %q; want no_peer, key_expired, or no_handoff", req.Why)
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		d.tasks.Settle(req.Why)
@@ -148,12 +137,12 @@ func (d *Door) registerTaskKeys(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+taskKeysPath+"/handoff", func(w http.ResponseWriter, r *http.Request) {
 		var req Handoff
 		if refused := readJSON(w, r, &req); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		handed, refused := d.handTaskKeys(r.Context(), req)
 		if refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		writeJSON(w, http.StatusOK, handed)
@@ -161,11 +150,11 @@ func (d *Door) registerTaskKeys(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+taskKeysPath, func(w http.ResponseWriter, r *http.Request) {
 		var req Handed
 		if refused := readJSON(w, r, &req); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		if refused := d.takeTaskKeys(r.Context(), req); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

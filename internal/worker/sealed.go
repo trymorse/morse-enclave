@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"path"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"morse/backend/internal/affinity"
@@ -21,6 +24,8 @@ import (
 	"morse/backend/internal/clip"
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/health"
+	"morse/backend/internal/morsereceipt"
+	"morse/backend/internal/nitro/verify"
 	"morse/backend/internal/plugins"
 	"morse/backend/internal/research"
 	"morse/backend/internal/seal"
@@ -48,8 +53,9 @@ var (
 
 type Sealing struct {
 	Keys
-	Attest      func(ctx context.Context, nonce []byte) ([]byte, error)
-	CacheSecret func() [32]byte
+	Attest        func(ctx context.Context, nonce []byte) ([]byte, error)
+	CacheSecret   func() [32]byte
+	ReceiptSigner *morsereceipt.Signer
 }
 
 type Keys struct {
@@ -104,6 +110,7 @@ type SealedOpening struct {
 	PrivacyVeil  VeilOpening
 	KeySettings  bool
 	CallerHost   string
+	Country      string
 	PhalaE2EEV21 bool
 	Reopenable   bool
 }
@@ -127,6 +134,7 @@ type Attested struct {
 	KeyID          seal.KeyID
 	TaskEpoch      *taskseal.Epoch
 	XWingPublicKey []byte
+	ReceiptKey     *morsereceipt.KeyAttestation
 }
 
 type KeyUnknown struct{ Holds seal.KeyID }
@@ -140,6 +148,14 @@ type sealedState struct {
 	started time.Time
 	replays seal.Replays
 	floors  taskrun.Floors
+	pcr0    atomic.Pointer[string]
+}
+
+func (s *sealedState) cachedPCR0() string {
+	if p := s.pcr0.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 func (w *InProcess) Attestation(ctx context.Context) (Attested, error) {
@@ -150,7 +166,22 @@ func (w *InProcess) Attestation(ctx context.Context) (Attested, error) {
 	if err != nil {
 		return Attested{}, err
 	}
+	if pcr0, err := verify.PCR0Unverified(document); err == nil && pcr0 != "" {
+		w.sealing.pcr0.Store(&pcr0)
+	}
 	a := Attested{Document: document, KeyID: w.sealing.identity.KeyID(), TaskEpoch: &taskseal.Epoch{}, XWingPublicKey: w.sealing.identity.XWingPublicKey()}
+	if w.sealing.ReceiptSigner != nil {
+		receiptDoc, err := w.sealing.Attest(ctx, w.sealing.ReceiptSigner.Nonce())
+		if err != nil {
+			w.reports.Failed("morse-receipt-attestation", err)
+		} else {
+			if pcr0, err := verify.PCR0Unverified(receiptDoc); err == nil && pcr0 != "" {
+				w.sealing.pcr0.Store(&pcr0)
+			}
+			ka := w.sealing.ReceiptSigner.KeyAttestation(receiptDoc)
+			a.ReceiptKey = &ka
+		}
+	}
 	if w.sealing.tasks != nil {
 		a.TaskEpoch = nil
 		if epoch, settled := w.sealing.tasks.State(); settled {
@@ -201,6 +232,8 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 		header.Add(name, value)
 	}
 	cek := req.CEK
+	encSum := sha256.Sum256(req.Enc[:])
+	receiptNonce := hex.EncodeToString(encSum[:])
 	contentHdr := ContentHeaders(header)
 	clipKey := header.Get(clip.KeyHeader)
 	var reopen *sealedReopen
@@ -208,11 +241,11 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 		reopen = &sealedReopen{
 			pattern: pattern, method: req.Method, path: target.Path, query: target.RawQuery,
 			header: contentHdr, body: req.Body, cek: cek, veilHead: req.PrivacyVeil,
-			creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: clipKey,
+			creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: clipKey, receiptNonce: receiptNonce,
 		}
 	}
 	admitted, err := w.Open(ctx, Opening{Method: req.Method, Path: target.Path, Query: target.RawQuery, Header: contentHdr, Body: bytes.NewReader(req.Body), rawBody: req.Body, reopen: reopen, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
-		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, cek: &cek, veilHead: req.PrivacyVeil, creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: clipKey})
+		CallerHost: o.CallerHost, Country: o.Country, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, cek: &cek, veilHead: req.PrivacyVeil, creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: clipKey, receiptNonce: receiptNonce})
 	if err != nil {
 		refusal := refusalWire(contentRefusal(err))
 		var reopenHandle Handle
@@ -235,7 +268,7 @@ func (w *InProcess) ReopenSealed(ctx context.Context, h Handle, o SealedOpening)
 		cek = &k
 	}
 	admitted, err := w.Open(ctx, Opening{Method: saved.method, Path: saved.path, Query: saved.query, Header: saved.header, Body: bytes.NewReader(saved.body), rawBody: saved.body, direct: saved.direct, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
-		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, cek: cek, veilHead: saved.veilHead, creditsOnly: saved.creditsOnly, veilPartition: saved.veilPartition, clipKey: saved.clipKey})
+		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, cek: cek, veilHead: saved.veilHead, creditsOnly: saved.creditsOnly, veilPartition: saved.veilPartition, clipKey: saved.clipKey, receiptNonce: saved.receiptNonce})
 	if err != nil {
 		refusal := refusalWire(contentRefusal(err))
 		if saved.direct != nil {

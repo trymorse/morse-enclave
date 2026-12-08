@@ -172,7 +172,7 @@ func (s *Server) opening(header http.Header) (Opening, bool, error) {
 	case len(o.Prompts) > 0 || o.Rules != "":
 		cast = s.casts.of(o.Prompts, o.Rules)
 	}
-	return Opening{Cast: cast, Framing: Framing{Launch: o.Launch, Own: o.Own, Writing: o.Writing}, KeyCaller: o.KeyCaller, KeyFloor: o.keyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.Veil, PhalaE2EEV21: o.PhalaE2EEV21}, o.Reopenable, nil
+	return Opening{Cast: cast, Framing: Framing{Launch: o.Launch, Own: o.Own, Writing: o.Writing}, KeyCaller: o.KeyCaller, KeyFloor: o.keyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, PrivacyVeil: o.Veil, PhalaE2EEV21: o.PhalaE2EEV21}, o.Reopenable, nil
 }
 
 func (s *Server) open(w http.ResponseWriter, r *http.Request) {
@@ -204,7 +204,7 @@ func (s *Server) openSealed(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, apierr.ErrRequestTooLarge)
 		return
 	}
-	opened, err := s.inner.OpenSealed(r.Context(), SealedOpening{Body: body, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, Reopenable: reopenable})
+	opened, err := s.inner.OpenSealed(r.Context(), SealedOpening{Body: body, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, Reopenable: reopenable})
 	s.writeSealedAdmission(w, r, opened, err, timed.took(began))
 }
 
@@ -220,7 +220,7 @@ func (s *Server) reopenSealed(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, apierr.ErrInvalidBody)
 		return
 	}
-	opened, err := s.inner.ReopenSealed(r.Context(), Handle{id: id}, SealedOpening{Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21})
+	opened, err := s.inner.ReopenSealed(r.Context(), Handle{id: id}, SealedOpening{Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21})
 	s.writeSealedAdmission(w, r, opened, err, OpenTook{Work: time.Since(began)})
 }
 
@@ -462,6 +462,10 @@ func (s *Server) attestation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(headerKeyID, string(keyID))
 	if len(attested.XWingPublicKey) > 0 {
 		w.Header().Set(headerXWingKey, base64.StdEncoding.EncodeToString(attested.XWingPublicKey))
+	}
+	if attested.ReceiptKey != nil {
+		w.Header().Set(headerReceiptKey, attested.ReceiptKey.PublicKey)
+		w.Header().Set(headerReceiptDoc, attested.ReceiptKey.Document)
 	}
 	if attested.TaskEpoch == nil {
 		w.Header().Set(headerTaskKey, taskKeyPending)

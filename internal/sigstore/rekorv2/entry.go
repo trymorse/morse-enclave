@@ -168,3 +168,39 @@ func Verify(raw []byte, s Shards, p WitnessPolicy, when When) (Entry, error) {
 	}
 	return Entry{index: uint64(e.LogIndex), body: body, checkpoint: c}, nil
 }
+
+func RebuildProof(entry []byte, note string, prove func(size, index uint64, root [32]byte) ([][32]byte, error)) ([]byte, error) {
+	e, err := parseEntry(entry)
+	if err != nil {
+		return nil, fmt.Errorf("rekorv2: the entry: %v", err)
+	}
+	text, _, err := parseNote(note)
+	if err != nil {
+		return nil, fmt.Errorf("rekorv2: the checkpoint: %v", err)
+	}
+	ct, err := parseCheckpointText(text)
+	if err != nil {
+		return nil, fmt.Errorf("rekorv2: the checkpoint: %v", err)
+	}
+	index := uint64(e.LogIndex)
+	if index >= ct.size || ct.size >= 1<<62 {
+		return nil, fmt.Errorf("rekorv2: a tree of size %d does not hold index %d", ct.size, index)
+	}
+	hashes, err := prove(ct.size, index, ct.root)
+	if err != nil {
+		return nil, fmt.Errorf("rekorv2: building the proof from tiles: %v", err)
+	}
+	root, err := rootFromProof(index, ct.size, leafHash(e.CanonicalizedBody), hashes)
+	if err != nil || root != ct.root {
+		return nil, fmt.Errorf("rekorv2: the rebuilt proof does not reach the checkpoint's root")
+	}
+	e.InclusionProof.LogIndex = e.LogIndex
+	e.InclusionProof.TreeSize = protoUint(ct.size)
+	e.InclusionProof.RootHash = ct.root[:]
+	e.InclusionProof.Hashes = make([][]byte, len(hashes))
+	for i := range hashes {
+		e.InclusionProof.Hashes[i] = hashes[i][:]
+	}
+	e.InclusionProof.Checkpoint.Envelope = note
+	return json.Marshal(e)
+}

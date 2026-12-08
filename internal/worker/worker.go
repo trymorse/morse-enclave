@@ -18,6 +18,7 @@ import (
 	"morse/backend/internal/health"
 	"morse/backend/internal/jobs"
 	"morse/backend/internal/media"
+	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/plans/limits"
 	"morse/backend/internal/promptcheck"
 	"morse/backend/internal/upstream"
@@ -126,6 +127,7 @@ type Opening struct {
 	// why: the API name the inference door says the caller used picks the console a refusal links to. The worker maps
 	// it to one of a fixed few consoles itself, so the relay can pick between them but never write a link of its own.
 	CallerHost    string
+	Country       string
 	rawBody       []byte
 	reopen        *sealedReopen
 	direct        *DirectSink
@@ -134,6 +136,7 @@ type Opening struct {
 	creditsOnly   bool
 	veilPartition string
 	clipKey       string
+	receiptNonce  string
 	ctx           context.Context
 }
 
@@ -141,7 +144,7 @@ func (o Opening) inEnclave() bool { return o.cek != nil || o.direct != nil }
 
 func ContentHeaders(from http.Header) http.Header {
 	to := http.Header{}
-	names := []string{"Content-Type"}
+	names := []string{"Content-Type", morsereceipt.HeaderReceiptNonce}
 	for _, s := range schemesNarrowestFirst {
 		names = append(names, s.Headers...)
 	}
@@ -255,8 +258,9 @@ type ChatGrant struct {
 	VeilPrice    money.VeilRate                `json:",omitempty"`
 	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post
 	// reach a vendor at most once; a worker that does not allow it refuses the post rather than run it without the cap.
-	OneAttempt bool `json:",omitempty"`
-	UseKeyPool bool `json:",omitempty"`
+	OneAttempt     bool `json:",omitempty"`
+	UseKeyPool     bool `json:",omitempty"`
+	EnclaveReceipt bool `json:",omitempty"`
 }
 
 func (ChatGrant) kind() grantKind { return grantsChat }
@@ -343,14 +347,15 @@ type Measured struct {
 	// refusal of the request, a prompt too long for its window among them, an unattested endpoint, and a cut before
 	// the first byte are not unserved. Endpoint then names only the last one tried, which its health and breaker still
 	// count.
-	Unserved    bool          `json:",omitempty"`
-	FailedOver  []Try         `json:",omitempty"`
-	VendorWait  time.Duration `json:",omitempty"`
-	PrivacyVeil *VeilMeasure  `json:",omitempty"`
-	Late        <-chan Try    `json:"-"`
-	Lingers     bool          `json:",omitempty"`
-	Counted     <-chan Count  `json:"-"`
-	Timing      *RunTiming    `json:",omitempty"`
+	Unserved     bool                `json:",omitempty"`
+	FailedOver   []Try               `json:",omitempty"`
+	VendorWait   time.Duration       `json:",omitempty"`
+	PrivacyVeil  *VeilMeasure        `json:",omitempty"`
+	Late         <-chan Try          `json:"-"`
+	Lingers      bool                `json:",omitempty"`
+	Counted      <-chan Count        `json:"-"`
+	Timing       *RunTiming          `json:",omitempty"`
+	MorseReceipt *chat.ProvenReceipt `json:",omitempty"`
 }
 
 type RunTiming struct {

@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // why: npm `yaml`, the website's reader, and the core's port of its lexer refuse a flow collection or quoted string

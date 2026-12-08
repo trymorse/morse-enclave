@@ -9,6 +9,8 @@ import (
 	"morse/backend/internal/strictjson"
 )
 
+const KeyDetailsECDSAP256SHA256 = "PKIX_ECDSA_P256_SHA_256"
+
 // HashedRekord is the body of a hashedrekord v0.0.2 entry whose verifier is
 // an X.509 certificate with a P-256 key.
 type HashedRekord struct {
@@ -64,7 +66,7 @@ func parseHashedRekord(body []byte) (HashedRekord, error) {
 	if err != nil {
 		return HashedRekord{}, err
 	}
-	if err := wantString(verifier["keyDetails"], "PKIX_ECDSA_P256_SHA_256"); err != nil {
+	if err := wantString(verifier["keyDetails"], KeyDetailsECDSAP256SHA256); err != nil {
 		return HashedRekord{}, fmt.Errorf("keyDetails: %v", err)
 	}
 	cert, err := exactFields(verifier["x509Certificate"], "rawBytes")

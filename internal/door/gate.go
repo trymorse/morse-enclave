@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"time"
 
+	"morse/backend/internal/door/wire"
 	"morse/backend/internal/sigstore/rekorv2"
 	"morse/backend/internal/sigstore/tuf"
 )
@@ -25,10 +26,7 @@ import (
 // the record extension's OID lives.
 const morsePEN = 67561
 
-// KeyAgeMargin is how long before MaxKeyAge a key stops being taken, handed
-// or ordered for, so every certificate an honest host orders starts before
-// the key reaches MaxKeyAge.
-const KeyAgeMargin = 24 * time.Hour
+const KeyAgeMargin = wire.KeyAgeMargin
 
 // RecordOID marks the record certificate's extension, which carries the
 // record's JSON as a DER OCTET STRING.

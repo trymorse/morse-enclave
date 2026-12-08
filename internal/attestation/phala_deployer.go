@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // why: these lists and rules are web/src/lib/e2ee/dstack/deployer.ts's, which the agreement run holds this reader to.

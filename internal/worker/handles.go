@@ -35,6 +35,7 @@ type sealedReopen struct {
 	creditsOnly   bool
 	veilPartition string
 	clipKey       string
+	receiptNonce  string
 	direct        *DirectSink
 }
 

@@ -6,8 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -18,8 +21,24 @@ import (
 // runtime netpoller drive Accept, Read, Write, deadlines, and the EINPROGRESS writability wait on Connect without a
 // third-party dependency.
 type listener struct {
-	file  *os.File
-	local Addr
+	file   *os.File
+	local  Addr
+	closed atomic.Bool
+}
+
+// why: os.File wraps deadline and close errors in *os.PathError, which lacks Temporary() and fails net.Error checks
+// such as net/http's abortPendingRead; *net.OpError preserves timeout, temporary, and net.ErrClosed contracts.
+func opErr(op string, local, remote net.Addr, err error) error {
+	if err == nil || err == io.EOF {
+		return err
+	}
+	if pe, ok := errors.AsType[*os.PathError](err); ok {
+		err = pe.Err
+	}
+	if errors.Is(err, os.ErrClosed) {
+		err = net.ErrClosed
+	}
+	return &net.OpError{Op: op, Net: "vsock", Source: local, Addr: remote, Err: err}
 }
 
 func Listen(port uint32) (net.Listener, error) {
@@ -51,7 +70,7 @@ func Listen(port uint32) (net.Listener, error) {
 func (l *listener) Accept() (net.Conn, error) {
 	raw, err := l.file.SyscallConn()
 	if err != nil {
-		return nil, err
+		return nil, opErr("accept", nil, l.local, err)
 	}
 	var (
 		nfd       int
@@ -66,10 +85,13 @@ func (l *listener) Accept() (net.Conn, error) {
 		return true
 	})
 	if err != nil {
-		return nil, err
+		if l.closed.Load() && !errors.Is(err, os.ErrDeadlineExceeded) {
+			err = net.ErrClosed
+		}
+		return nil, opErr("accept", nil, l.local, err)
 	}
 	if acceptErr != nil {
-		return nil, acceptErr
+		return nil, opErr("accept", nil, l.local, acceptErr)
 	}
 	remote := Addr{}
 	if vm, ok := peer.(*unix.SockaddrVM); ok {
@@ -79,7 +101,10 @@ func (l *listener) Accept() (net.Conn, error) {
 	return &conn{file: f, local: l.local, remote: remote}, nil
 }
 
-func (l *listener) Close() error { return l.file.Close() }
+func (l *listener) Close() error {
+	l.closed.Store(true)
+	return opErr("close", nil, l.local, l.file.Close())
+}
 
 func (l *listener) Addr() net.Addr { return l.local }
 
@@ -87,27 +112,44 @@ func DialContext(ctx context.Context, cid, port uint32) (net.Conn, error) {
 	if port == 0 {
 		return nil, errors.New("vsock: port must be nonzero")
 	}
+	remote := Addr{CID: cid, Port: port}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, opErr("dial", nil, remote, err)
 	}
 	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("vsock: socket: %w", err)
 	}
-	remote := Addr{CID: cid, Port: port}
 	connectErr := unix.Connect(fd, &unix.SockaddrVM{CID: cid, Port: port})
 	file := os.NewFile(uintptr(fd), fmt.Sprintf("vsock:%s", remote))
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = file.SetWriteDeadline(deadline)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = file.SetWriteDeadline(time.Unix(1, 0)) })
-	defer stop()
+	afterDone := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(afterDone)
+		_ = file.SetWriteDeadline(time.Unix(1, 0))
+	})
+	var stopOnce sync.Once
+	unwatch := func() {
+		stopOnce.Do(func() {
+			if !stop() {
+				<-afterDone
+			}
+		})
+	}
+	var connected bool
+	defer func() {
+		unwatch()
+		if !connected {
+			_ = file.Close()
+		}
+	}()
 
 	if errors.Is(connectErr, unix.EINPROGRESS) {
 		raw, err := file.SyscallConn()
 		if err != nil {
-			file.Close()
-			return nil, err
+			return nil, opErr("dial", nil, remote, err)
 		}
 		var optErr error
 		if werr := raw.Write(func(u uintptr) bool {
@@ -130,23 +172,24 @@ func DialContext(ctx context.Context, cid, port uint32) (net.Conn, error) {
 			connectErr = nil
 			return true
 		}); werr != nil {
-			file.Close()
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+			if err := ctx.Err(); err != nil {
+				return nil, opErr("dial", nil, remote, err)
 			}
-			return nil, werr
+			return nil, opErr("dial", nil, remote, werr)
 		}
 		if optErr != nil {
-			file.Close()
-			return nil, optErr
+			return nil, opErr("dial", nil, remote, optErr)
 		}
 	}
 	if connectErr != nil {
-		file.Close()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return nil, opErr("dial", nil, remote, err)
 		}
-		return nil, fmt.Errorf("vsock: dial %s: %w", remote, connectErr)
+		return nil, opErr("dial", nil, remote, connectErr)
+	}
+	unwatch()
+	if err := ctx.Err(); err != nil {
+		return nil, opErr("dial", nil, remote, err)
 	}
 	_ = file.SetWriteDeadline(time.Time{})
 	local := Addr{}
@@ -155,6 +198,7 @@ func DialContext(ctx context.Context, cid, port uint32) (net.Conn, error) {
 			local = Addr{CID: vm.CID, Port: vm.Port}
 		}
 	}
+	connected = true
 	return &conn{file: file, local: local, remote: remote}, nil
 }
 
@@ -164,11 +208,31 @@ type conn struct {
 	remote Addr
 }
 
-func (c *conn) Read(b []byte) (int, error)         { return c.file.Read(b) }
-func (c *conn) Write(b []byte) (int, error)        { return c.file.Write(b) }
-func (c *conn) Close() error                       { return c.file.Close() }
-func (c *conn) LocalAddr() net.Addr                { return c.local }
-func (c *conn) RemoteAddr() net.Addr               { return c.remote }
-func (c *conn) SetDeadline(t time.Time) error      { return c.file.SetDeadline(t) }
-func (c *conn) SetReadDeadline(t time.Time) error  { return c.file.SetReadDeadline(t) }
-func (c *conn) SetWriteDeadline(t time.Time) error { return c.file.SetWriteDeadline(t) }
+func (c *conn) Read(b []byte) (int, error) {
+	n, err := c.file.Read(b)
+	return n, opErr("read", c.local, c.remote, err)
+}
+
+func (c *conn) Write(b []byte) (int, error) {
+	n, err := c.file.Write(b)
+	return n, opErr("write", c.local, c.remote, err)
+}
+
+func (c *conn) Close() error {
+	return opErr("close", c.local, c.remote, c.file.Close())
+}
+
+func (c *conn) LocalAddr() net.Addr  { return c.local }
+func (c *conn) RemoteAddr() net.Addr { return c.remote }
+
+func (c *conn) SetDeadline(t time.Time) error {
+	return opErr("set", nil, c.local, c.file.SetDeadline(t))
+}
+
+func (c *conn) SetReadDeadline(t time.Time) error {
+	return opErr("set", nil, c.local, c.file.SetReadDeadline(t))
+}
+
+func (c *conn) SetWriteDeadline(t time.Time) error {
+	return opErr("set", nil, c.local, c.file.SetWriteDeadline(t))
+}

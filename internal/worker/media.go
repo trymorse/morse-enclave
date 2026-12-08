@@ -154,12 +154,15 @@ func writeBody(w http.ResponseWriter, contentType string, write func(io.Writer) 
 	return write(w)
 }
 
+var ErrSealedOnly = apierr.Invalid(http.StatusForbidden, "sealed_required", "This model takes a request only through POST /v1/sealed.")
+
 type openedCall struct {
 	cuts
 	endpoint    catalog.EndpointID
 	call        func(ctx context.Context) (func(io.Writer) error, error)
 	contentType string
 	headers     []chat.Header
+	refusal     error
 }
 
 func (w *InProcess) openSearch(o Opening) (Admission, error) {
@@ -174,10 +177,14 @@ func (w *InProcess) openSearch(o Opening) (Admission, error) {
 	if err := refuseProtocol(nil, protocolOf(o.Header.Get)); err != nil {
 		return nil, err
 	}
+	req.InCountry(o.Country)
 	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], call: func(ctx context.Context) (func(io.Writer) error, error) {
 		results, err := vendor.Search(ctx, req)
 		return func(w io.Writer) error { return web.WriteResults(w, results) }, err
 	}}
+	if w.sealedSearches[req.Model] && o.cek == nil {
+		oc.refusal = ErrSealedOnly
+	}
 	return CallAdmission{admitted: admitted{w.keep(o, oc)}, Route: req.Model}, nil
 }
 
@@ -210,7 +217,11 @@ func (o *openedCall) run(_ context.Context, w *InProcess, h Handle, g Grant, rep
 	ctx := keypool.WithAffinity(o.cuts.run, keypool.Affinity{UsePool: cg.UseKeyPool})
 	rw := newReplyWriter(reply)
 	opened := time.Now()
-	write, err := o.call(ctx)
+	var write func(io.Writer) error
+	err := o.refusal
+	if err == nil {
+		write, err = o.call(ctx)
+	}
 	returned := time.Now()
 	var writeErr error
 	if err == nil {

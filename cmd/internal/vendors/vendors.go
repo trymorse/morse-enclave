@@ -21,6 +21,7 @@ import (
 	"morse/backend/internal/openairesponses"
 	"morse/backend/internal/parallel"
 	"morse/backend/internal/phala"
+	"morse/backend/internal/productimage"
 	"morse/backend/internal/routes"
 	"morse/backend/internal/runware"
 	"morse/backend/internal/speech"
@@ -539,6 +540,9 @@ func videosBy[G media.VideoGenerator](newGen newGenerator[G]) builder[routes.Vid
 }
 
 func parallelSearch(rt routes.Route, _ routes.PerCall, key string, d Deps) (worker.Serving, error) {
+	if rt.UpstreamModel == parallel.ShoppingModel {
+		return worker.Search{Searcher: parallel.NewShopping(rt.BaseURL, key, d.Client, productimage.New()), SealedOnly: true}, nil
+	}
 	pool, slotKeys := d.keysFor(rt, key)
 	if pool == nil {
 		searcher, err := parallel.NewSearch(rt.BaseURL, key, rt.UpstreamModel, d.Client)

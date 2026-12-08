@@ -12,6 +12,7 @@ import (
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/health"
+	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/upstream"
 )
 
@@ -28,6 +29,7 @@ type leg struct {
 	silent              bool
 	role                LegRole
 	clock               *upstream.CallClock
+	tlsSPKI             atomic.Pointer[string]
 	ended               time.Time
 	retried, selfHedged bool
 }
@@ -61,7 +63,7 @@ type legEnd struct {
 // call to itself, as the last one does.
 // why: MORS-2780. A try left running once another holds the reply sends no hedge, retry or other request
 // (upstream.WithRace), so the vendor is not paid for a call the client can never see.
-func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute, g ChatGrant, rw *replyWriter) legEnd {
+func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute, g ChatGrant, rw *replyWriter, receiptID string) legEnd {
 	var claim atomic.Pointer[leg]
 	silent := make(chan *leg, len(granted))
 	ended := make(chan legEnd, len(granted))
@@ -87,6 +89,13 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			tryCtx = upstream.WithCallClock(tryCtx, l.clock)
 		}
 		l.rw.Header().Set(HeaderTier, l.a.route.tier.String())
+		if receiptID != "" {
+			l.rw.Header().Set(morsereceipt.HeaderReceiptID, receiptID)
+			l.rw.enableBodyHash()
+			tryCtx = upstream.WithPeerSPKI(tryCtx, func(spki string) {
+				l.tlsSPKI.Store(&spki)
+			})
+		}
 		if wait := h.Wait(o.promptTokens()); away && wait > 0 {
 			l.hedge = time.AfterFunc(wait, func() { silent <- l })
 		}

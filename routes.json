@@ -4720,7 +4720,7 @@
           "api_key_env": "PHALA_API_KEY",
           "attester": "phala",
           "base_url": "https://inference.phala.com",
-          "context_tokens": 262144,
+          "context_tokens": 1000000,
           "default_max_tokens": 65536,
           "default_reasoning_effort": "medium",
           "included": {
@@ -4751,7 +4751,7 @@
           "api_key_env": "PHALA_API_KEY",
           "attester": "phala",
           "base_url": "https://inference.phala.com",
-          "context_tokens": 262144,
+          "context_tokens": 1000000,
           "default_max_tokens": 65536,
           "included": {
             "from": "pro"
@@ -4862,18 +4862,20 @@
       "method": "abliterated",
       "open_weights": true,
       "picks": [
+        "private",
+        "tee",
         "e2ee"
       ],
-      "reasoning_efforts": [
-        "low",
-        "high",
-        "xhigh"
-      ],
       "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 200000,
+          "cached_prompt_micros_per_mtok": 75000,
+          "completion_micros_per_mtok": 700000
+        },
         "tee": {
-          "prompt_micros_per_mtok": 75000,
-          "cached_prompt_micros_per_mtok": 3750,
-          "completion_micros_per_mtok": 450000
+          "prompt_micros_per_mtok": 200000,
+          "cached_prompt_micros_per_mtok": 75000,
+          "completion_micros_per_mtok": 700000
         },
         "e2ee": {
           "prompt_micros_per_mtok": 75000,
@@ -4883,6 +4885,40 @@
       },
       "uncensored": true,
       "endpoints": [
+        {
+          "id": "phala-zdr",
+          "api_key_env": "PHALA_API_KEY",
+          "base_url": "https://inference.phala.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 32768,
+          "default_reasoning_effort": "high",
+          "max_output_tokens": 131072,
+          "openrouter_id": "qwen/qwen4-35b-a3b",
+          "provider": "phala-zdr",
+          "provider_name": "phala",
+          "quantization": "fp8",
+          "reasoning_efforts": [
+            "none",
+            "low",
+            "high",
+            "xhigh"
+          ],
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "logit_bias",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "tier": "private",
+          "upstream_model": "phala/qwen4-35b-a3b-uncensored"
+        },
         {
           "id": "phala-tee",
           "api_key_env": "PHALA_API_KEY",
@@ -4898,6 +4934,11 @@
           "openrouter_id": "qwen/qwen4-35b-a3b",
           "provider_name": "phala",
           "quantization": "fp8",
+          "reasoning_efforts": [
+            "low",
+            "high",
+            "xhigh"
+          ],
           "response_formats": [
             "json_object",
             "json_schema"
@@ -4928,6 +4969,11 @@
           "openrouter_id": "qwen/qwen4-35b-a3b",
           "provider_name": "phala",
           "quantization": "fp8",
+          "reasoning_efforts": [
+            "low",
+            "high",
+            "xhigh"
+          ],
           "requires_plan": "pro",
           "retention": "zdr",
           "tier": "e2ee",
@@ -9661,6 +9707,55 @@
       ]
     },
     {
+      "id": "parallel/shopping",
+      "app_only": true,
+      "flag": "shopping_search",
+      "kind": "search",
+      "lab": "Parallel",
+      "label": "Parallel Shopping",
+      "prices": {
+        "anon": {
+          "micros_per_call": 5000
+        },
+        "private": {
+          "micros_per_call": 5000
+        }
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "parallel-shopping",
+          "api_key_env": "PARALLEL_API_KEY",
+          "base_url": "https://api.parallel.ai",
+          "included": {
+            "from": "free",
+            "quota": "web_calls"
+          },
+          "owned_by": "Parallel",
+          "provider": "parallel",
+          "provider_name": "parallel",
+          "retention": "zdr",
+          "tier": "anon",
+          "upstream_model": "shopping"
+        },
+        {
+          "id": "parallel-shopping-zdr",
+          "api_key_env": "PARALLEL_API_KEY",
+          "base_url": "https://api.parallel.ai",
+          "included": {
+            "from": "free",
+            "quota": "web_calls"
+          },
+          "owned_by": "Parallel",
+          "provider": "parallel",
+          "provider_name": "parallel",
+          "retention": "zdr",
+          "tier": "private",
+          "upstream_model": "shopping"
+        }
+      ]
+    },
+    {
       "id": "parallel/extract",
       "app_only": true,
       "kind": "fetch",
@@ -9940,69 +10035,6 @@
           "upstream_model": "ternary-bonsai-2.5-27b-uncensored",
           "owned_by": "morse",
           "ehbp_key": "357879132cc5fa62377c47ada174a71e300b6ee089c97658d181596f6a15791c2df144a06a744a6f0581616c8d25faab8bca08ad27c2c7b06eaa516a57b70299acc73b389f26f18706273048d9849878a39f77cf68e25f789c14d6d69c31e78f4f486d5f7027931654193659dfb9af480a634d18133cb70ce80687508a1e6b55438b4056fdfb1749ba4daa794ca4a2885a77c124a61fe43b6db737576863230e98531ddc4133e64d7317443fba1f3fcc134fc1143c121d5467c1274aa5caf62767241364e76916faaf803056c4b5097fe1a87c45c8c7b3a6151731b3907609005de3a87391bb1b2dc27d6ca404768a58a4a37d27c385a5485472303b928978899377df8045cb36ae26213533d481e94326017c8b0307c29092942136a134e53a8d725cbdf559892483220c35baac47cf381d73fb20934b172c4909e1259bf8c0334a85895eb36d0e6a537b7aa23446cc72854f8e3815dc7b6ff221c6c28974801168ead049ae03ca02fa0a09657be3d45e233b1097ba6e2f2a73be330a5645c2f6902caca7c3bbdc9ef9b9a68d836914c02ecdd203f5f9ce8e385d0cb15ef4f696b7298e2568ade49701acc4b1c17372f90138a410892e3c9b7000c2aa31ac6540bd54248fd33abea8fa54d14699a67042cab20651d6610480b8db5b26e3f84e849c38f6291224fcaf1be76bf623a251ec95f4d71f4d750295e23d58ba076404679083a84a208440d40baa4c452b933669e08918577b43ec0cb95129bfc4cbb22978eae67df5863d1c139479a73e40419b800273f3e61009421cd3c22f5ed2a32f999a70e3667ca3931e78be5e4bb91bb4332d798a35378f9eb03013164655108b65b568b84bc6c4c5737b926d78b594029c78a3357a0575055b25ca4a5a1912c77b2007381fd08306c4acbe09a897a31ab1e53146b61cfa4194d5a567610894fae37d96348484d4701f9003af96c6cbe711040ab18fd8440509330902978547bc0a110d42e8010cba8875ba67e54b46410ca3ec7ac7391ba7007b222833b26d56a301d0b93399b88b63568c196fdc299b96c93660eb194fe309dfc7b1ee375060a289c4da459c8a3a8278136e706dd8aa58182c1866a81890227c1a27230e7a10f217a1dd721e2b9421a124bf1d8481467808f4715f817b65289c3cf6274515ca565d01cdb91729bf35352c9b63c087531ddb9df4f700cddb1a45b19653f8c2dca057129b3ab8780bbe700988a02733e30963977530c7524b743551e3cd66f26d7aa3cf6e9644198a94e4c10b5da7070d63ad57885ad114a5dfc9493cfa61aa6724fb2c1b23f1c8b50ab56729bf4351887fa3b979440a854985e6ab347c30a8b8cb0512f83a36362912f53b6a80a05bc946ccd59738a660b8704250e2a280c65104ab2e74a6365d7b3d91112ba8f1871e652a010a822ce303e7023c88f3347f2705ed57837f813b871609833354864215b78c5cd6b63dbe66ad96d578d8402c59f8158caba540e95092b50e7a8c586ba183e9256d333743db0176eff64b817b4e666cbafab12f33b1c3ba7cb40cd65d7b282661e178c512464a761bb02488a9543f4b2c903e54ab96b304f2437209f43e9562bab4aa66e895205fc886671537e8fba77c36d8471aaafd55ea3f7806c027e826d64d83424cde8a9dd2cd085f6c631f74b023382d405831d531eee21809e1f535f4fb2d40a4cb293bf7773daf0a"
-        }
-      ],
-      "tools": true
-    },
-    {
-      "id": "qwen/qwen4-35b-a3b-uncensored",
-      "lab": "Morse-AI",
-      "label": "Qwen4 35B A3B Uncensored",
-      "flag": "qwen4_35b_uncensored_model",
-      "picks": [
-        "private"
-      ],
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "open_weights": true,
-      "uncensored": true,
-      "reasoning_efforts": [
-        "none",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 200000,
-          "cached_prompt_micros_per_mtok": 75000,
-          "completion_micros_per_mtok": 700000
-        }
-      },
-      "endpoints": [
-        {
-          "id": "a100",
-          "provider": "morse-hosted",
-          "provider_name": "morse-hosted",
-          "api_key_env": "MORSE_INFERENCE_UPSTREAM_KEY",
-          "base_url": "https://g5oy6bch-8182.thundercompute.net",
-          "context_tokens": 1048576,
-          "default_max_tokens": 32768,
-          "default_reasoning_effort": "high",
-          "max_output_tokens": 32768,
-          "quantization": "fp8",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "tier": "private",
-          "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "logit_bias",
-            "min_p",
-            "presence_penalty",
-            "repetition_penalty",
-            "top_k"
-          ],
-          "upstream_model": "qwen4-35b-a3b-uncensored",
-          "owned_by": "morse",
-          "ehbp_key": "927a530f17c2f69664fb0a345db557928153554b854d41b84f1a8362f36dded5bef66a776e115154e528041674535a07aaa0390650b3fc253d3dc166d68a7c6f29a76cc9ca1abcb6c390289f77b997d8c5c4b50327b0232fa9119f8937209a2bea286f4d68001da1809ba1c5cb52b49140570c1496fa9c69f55529ddd3c22b1b6fa3928f9a2894efa647a6c33a2b1b7152e73c0d450b9b33c2b18c3a7952225ffb8d27130fe083534067ab8a942a3c286daea61d90506277268f78a01a299c749144b721863e7fd220c0b31d6ed4168fe380bc610795270316a29b24d49e5f939243a467d4c5337c5212884c99f7b478648207685053e39a4a66ca2ea12a680907563951624c889b7bd597a96b1aa60358b59b1eba2703d352523718472b515fd72c31fca50833687a4b6853548c91bbb3197e750e55c31bd2a03958746b48a4418eb113bdf98b36919f786328a45b6a7a64cb86310a7f387d0d308185300866b8b191063858a87ca7a18d69d3786c827b0e8cafc937050f0206732072ff27a922d6c855c71ce1096e44e0c03499199189c6b4ab6f29cb8d2d31805cd51240454433b66ccb502169f2a72696a8387ca43f352df92a854a4a28113a7b22f7a71843b2e9cc1470f090f2bca2154c8b2cd5b1360755f6a74446aa58a2e55faad8167d7854cd60cc51857353f34f942b602c8078f027a59941aee3eaabb9f92748269ed04c6ad8416777a63e0ac62dd681b15bd92616e90da6b32d03b06371b21e59260b08112fd08266b0f354cf7154fc0a7e29b7bbf4cb00d794984c885619a1587681a577b8c56f714ac3e6289a3744c7d3534fb25dfb590ae492ba7de2ce2977ca2f76464450154ae33962f8206be136a0842c3b74444190a542d5716799a1e4fa1fa91c5c840123fa6b535694a0b84b19141cbc43c864eaf0c650b2c85ff551fcd1c17482aabdb73c7f9238198a1293f984f3968bb98226cb38b78e2116ba896b3a221c438337449918ebdbc2e73b63f16c4dce2c2eaa970dd15a0bb6449079a1a30375bac8081924957aca6185a0eb64bffab7e2c69c87f47d28837bfb04c2fb1a750950996670b6c2b11b1754bbbabaab02c21ac9b19e5b8709b4b688dcc3acadb4afc85c9d20c66de58708cb7a06dd2c4855a18a0461a60be88dc24941bd48a8bc6aaaeb789de7cab273a10667a9bed243a6ea7258f08298c55111e856c2a5e7014bf23d482293321997544045840b5aed3b16c132b57ecb1aff928300f04c50d604d8b15a02398b9cf89d9b1b740e701e2029288d7c9be7f62dd2031fc84519441675d1f2529f81978c4257ce975878acb0cf37104fd042f9c30e180126985aa7509ca416288d0bc3a46b92116d1602d5138d40e80ab0b9100a387b2efc145a6ccf7d60ab9dfb66f1240d0e6391a7f40fff6a511390312bd5c6b0db6eebc81baaf6301d020fc339482a5abc8e09650f5c80d072c963a2359b76b43aa76f44022aab8475c197ce6d42a04738a6221420dc98cd6c82c86c04c7c5ab5baa2872f159267da3aa89ca9c07b8cb60c03ea8551d1a2b113a3864afb40a3d3c401e2529e3564a7682bf4bc367bdba909d986e28b18f2875932a17c9a3579a1627a7bcabd267261daf36bd56f4cbfe827c6e82979c801eb6beef8f938b1cfba74db697d346992e447d21af82da61f7c88a4782842b4faa59df7eaa1a159a61ef095f"
         }
       ],
       "tools": true
@@ -10453,6 +10485,11 @@
       "name": "qwen4-35b-a3b-tee",
       "model": "qwen/qwen4-35b-a3b",
       "endpoint": "phala-tee"
+    },
+    {
+      "name": "qwen4-35b-a3b-uncensored",
+      "model": "phala/qwen4-35b-a3b-uncensored",
+      "endpoint": "phala-zdr"
     },
     {
       "name": "qwen4-35b-a3b-uncensored-tee",
@@ -11005,6 +11042,16 @@
       "endpoint": "parallel-zdr"
     },
     {
+      "name": "parallel-shopping",
+      "model": "parallel/shopping",
+      "endpoint": "parallel-shopping"
+    },
+    {
+      "name": "parallel-shopping-zdr",
+      "model": "parallel/shopping",
+      "endpoint": "parallel-shopping-zdr"
+    },
+    {
       "name": "parallel-extract",
       "model": "parallel/extract",
       "endpoint": "parallel"
@@ -11345,6 +11392,11 @@
       "name": "deepseek-v4.1-flash-1017-ultrafast",
       "to": "deepseek-v4.1-flash-1017",
       "since": "2026-12-01"
+    },
+    {
+      "name": "qwen/qwen4-35b-a3b-uncensored",
+      "to": "qwen4-35b-a3b-uncensored",
+      "since": "2026-12-07"
     },
     {
       "name": "nokeepai/inkling-2-mini-unbound-v3",

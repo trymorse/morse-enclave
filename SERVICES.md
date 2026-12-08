@@ -26,8 +26,9 @@ Model and media vendors that only the Morse Chat app reaches. An API key cannot 
 - Google, `generativelanguage.googleapis.com`
 - Meta, `api.meta.ai`
 - OpenAI, `api.openai.com`
-- Parallel, `api.parallel.ai`
+- Parallel, `api.parallel.ai`, for web searches, page reads and product searches
 - Runware, `api.runware.ai`
+- Any shop or image host a product's picture is hosted on, reached over https for the picture alone: the server reads it, shrinks it and hands it on, so the app never contacts that host
 - SpicyAPI, `api.spicyapi.ai`
 - xAI, `api.x.ai`
 

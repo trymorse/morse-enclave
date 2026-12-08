@@ -24,21 +24,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"morse/backend/internal/door/wire"
 	"morse/backend/internal/nitro/verify"
 	"morse/backend/internal/seal"
 )
 
-var hosts = map[string][]string{
-	"prod": {"inference.trymorse.ai", "api.morseinference.com"},
-	"dev":  {"inference.watermark.ac"},
-}
-
-func Hosts(environment string) []string { return slices.Clone(hosts[environment]) }
+func Hosts(environment string) []string { return wire.Hosts(environment) }
 
 const (
 	maxChain      = 64 << 10
 	answerRetries = 3
-	PinsMaxAge    = 7 * 24 * time.Hour
+	PinsMaxAge    = wire.PinsMaxAge
 	originType    = "morse-door-origin-v1"
 )
 
@@ -91,9 +87,9 @@ func receiptOf(s State) (Receipt, bool) {
 }
 
 const (
-	StateUnserved   = "unserved"
-	StateServing    = "serving"
-	StateUnrecorded = "unrecorded"
+	StateUnserved   = wire.StateUnserved
+	StateServing    = wire.StateServing
+	StateUnrecorded = wire.StateUnrecorded
 )
 
 // custody is the snapshot the door swaps atomically. origin, record and
@@ -156,13 +152,13 @@ func New(environment string, enclave Enclave, trust Trust, floor uint64) (*Door,
 }
 
 func newDoor(environment string, roots *x509.CertPool, enclave Enclave, trust Trust, key *ecdsa.PrivateKey, floor uint64) (*Door, error) {
-	if _, known := hosts[environment]; !known {
+	if len(Hosts(environment)) == 0 {
 		return nil, fmt.Errorf("door: environment %q is neither dev nor prod", environment)
 	}
 	if environment == "prod" && roots == nil {
 		return nil, errors.New("door: prod verifies each chain to the image's CA bundle, and has none")
 	}
-	h, err := hold(hosts[environment], key)
+	h, err := hold(Hosts(environment), key)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +196,7 @@ func (d *Door) hostOf(r *http.Request) string {
 	if r.TLS != nil {
 		sni = r.TLS.ServerName
 	}
-	own := hosts[d.environment]
+	own := Hosts(d.environment)
 	var named []string
 	for _, name := range []string{r.Host, sni} {
 		if h, _, err := net.SplitHostPort(name); err == nil {
@@ -319,36 +315,11 @@ func selfSigned(key held) (*tls.Certificate, error) {
 	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key.private}, nil
 }
 
-type Answer struct {
-	Object            string             `json:"object"`
-	State             string             `json:"state"`
-	Environment       string             `json:"environment"`
-	SPKISHA256        string             `json:"spki_sha256"`
-	Names             []string           `json:"names"`
-	CSR               string             `json:"csr,omitempty"`
-	Origin            AnswerOrigin       `json:"origin"`
-	RecordCertificate []byte             `json:"record"`
-	TUFRoot           int64              `json:"tuf_root_version"`
-	Receipt           *Logged            `json:"receipt"`
-	Records           []Logged           `json:"records"`
-	Certificate       *AnswerCertificate `json:"certificate,omitempty"`
-	Document          []byte             `json:"document"`
-	TaskKeys          *TaskKeysAnswer    `json:"task_keys,omitempty"`
-	XWingPublicKey    []byte             `json:"xwing_public_key,omitempty"`
-}
+type Answer = wire.Answer
 
-type AnswerOrigin struct {
-	Born  time.Time   `json:"born"`
-	From  *seal.KeyID `json:"from"`
-	Floor uint64      `json:"floor"`
-}
+type AnswerOrigin = wire.AnswerOrigin
 
-type AnswerCertificate struct {
-	Issuer    string    `json:"issuer"`
-	Serial    string    `json:"serial"`
-	NotBefore time.Time `json:"not_before"`
-	NotAfter  time.Time `json:"not_after"`
-}
+type AnswerCertificate = wire.AnswerCertificate
 
 type originStatement struct {
 	Origin struct {
@@ -401,7 +372,7 @@ func (d *Door) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /door/entry", func(w http.ResponseWriter, r *http.Request) {
 		e, refused := d.entry()
 		if refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		writeJSON(w, http.StatusOK, e)
@@ -409,11 +380,11 @@ func (d *Door) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /door/record", func(w http.ResponseWriter, r *http.Request) {
 		var p Proof
 		if refused := readJSON(w, r, &p); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		if refused := d.record(r.Context(), p); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -421,12 +392,12 @@ func (d *Door) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+DoorKey.HandoffPath, func(w http.ResponseWriter, r *http.Request) {
 		var req Handoff
 		if refused := readJSON(w, r, &req); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		handed, refused := d.handoff(r.Context(), req)
 		if refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		writeJSON(w, http.StatusOK, handed)
@@ -434,11 +405,11 @@ func (d *Door) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+DoorKey.Path, func(w http.ResponseWriter, r *http.Request) {
 		var req Handed
 		if refused := readJSON(w, r, &req); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		if refused := d.take(r.Context(), req); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -454,7 +425,7 @@ func (d *Door) Register(mux *http.ServeMux) {
 			return
 		}
 		if refused := d.install(r.Context(), chain); refused != nil {
-			writeJSON(w, refused.status, refused)
+			writeJSON(w, refused.Status, refused)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -499,15 +470,10 @@ func refusedUnrecorded() *Refusal {
 	return refuse(http.StatusConflict, "unrecorded", "the log is not yet proven to hold this door's record")
 }
 
-type Refusal struct {
-	status  int
-	Object  string `json:"object"`
-	Reason  string `json:"reason"`
-	Message string `json:"message"`
-}
+type Refusal = wire.Refusal
 
 func refuse(status int, reason, format string, args ...any) *Refusal {
-	return &Refusal{status: status, Object: "error", Reason: reason, Message: fmt.Sprintf(format, args...)}
+	return &Refusal{Status: status, Object: "error", Reason: reason, Message: fmt.Sprintf(format, args...)}
 }
 
 func (d *Door) install(ctx context.Context, chainPEM []byte) *Refusal {

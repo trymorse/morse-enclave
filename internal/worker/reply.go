@@ -3,7 +3,10 @@ package worker
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"hash"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -30,6 +33,8 @@ type replyWriter struct {
 	writeErr  error
 	claim     func() bool
 	heldCode  int
+	status    int
+	bodyHash  hash.Hash
 	since     time.Time
 	firstByte atomic.Int64
 }
@@ -70,6 +75,21 @@ func (w *replyWriter) WriteHeader(code int) {
 	}
 }
 
+func (w *replyWriter) enableBodyHash() {
+	if w.bodyHash == nil {
+		w.bodyHash = sha256.New()
+	}
+}
+
+func (w *replyWriter) bodySHA256() string {
+	if w.bodyHash == nil {
+		return ""
+	}
+	return hex.EncodeToString(w.bodyHash.Sum(nil))
+}
+
+func (w *replyWriter) statusCode() int { return w.status }
+
 func (w *replyWriter) sendHeader(code int) {
 	if w.at != unclaimed {
 		return
@@ -79,6 +99,7 @@ func (w *replyWriter) sendHeader(code int) {
 		return
 	}
 	w.enter(claimed)
+	w.status = code
 	outer := w.outer.Header()
 	for name, values := range w.header {
 		outer[name] = values
@@ -112,6 +133,9 @@ func (w *replyWriter) Write(p []byte) (int, error) {
 		w.enter(bodyBegun)
 	}
 	n, err := w.outer.Write(p)
+	if w.bodyHash != nil && n > 0 {
+		w.bodyHash.Write(p[:n])
+	}
 	if w.writeErr == nil {
 		w.writeErr = err
 	}

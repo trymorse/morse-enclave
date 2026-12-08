@@ -18,6 +18,7 @@ import (
 
 const (
 	ExtractModel      = "extract"
+	ShoppingModel     = "shopping"
 	searchPath        = "/v1/search"
 	extractPath       = "/v1/extract"
 	maxReplyBytes     = 8 << 20

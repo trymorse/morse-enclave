@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"morse/backend/internal/health"
 	"morse/backend/internal/jobs"
 	"morse/backend/internal/media"
+	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/seal"
 	"morse/backend/internal/taskseal"
 	"morse/backend/internal/upstream"
@@ -209,7 +211,7 @@ func (c *Client) Open(ctx context.Context, o Opening) (Admission, error) {
 		req.Header.Set(headerMethod, o.Method)
 		req.Header.Set(headerPath, o.Path)
 		req.Header.Set(headerQuery, o.Query)
-		setOpeningDigest(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21)
+		setOpeningDigest(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.Country, o.PrivacyVeil, o.PhalaE2EEV21)
 		data, _, err := c.callOpen(ctx, req)
 		if err != nil {
 			if attempt == 0 && castDigest != "" && isCastUnknown(err) {
@@ -246,7 +248,7 @@ func (c *Client) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmissi
 		}
 		req.Header.Set("Content-Type", seal.ContentType)
 		req.Header.Set(headerWire, strconv.Itoa(WireVersion))
-		setOpeningWire(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21, o.Reopenable)
+		setOpeningWire(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.Country, o.PrivacyVeil, o.PhalaE2EEV21, o.Reopenable)
 		data, header, err := c.callOpen(ctx, req)
 		switch {
 		case err != nil:
@@ -278,7 +280,7 @@ func (c *Client) ReopenSealed(ctx context.Context, h Handle, o SealedOpening) (S
 		}
 		req.Header.Set(headerHandle, strconv.FormatUint(h.id, 10))
 		req.Header.Set(headerWire, strconv.Itoa(WireVersion))
-		setOpeningWire(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.PrivacyVeil, o.PhalaE2EEV21, false)
+		setOpeningWire(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.Country, o.PrivacyVeil, o.PhalaE2EEV21, false)
 		data, header, err := c.callOpen(ctx, req)
 		switch {
 		case err != nil:
@@ -328,14 +330,29 @@ func (c *Client) Attestation(ctx context.Context) (Attested, error) {
 			return Attested{}, fmt.Errorf("worker: /attestation's X-Wing key: %w", err)
 		}
 	}
+	var receiptKey *morsereceipt.KeyAttestation
+	if pubText, docText := header.Get(headerReceiptKey), header.Get(headerReceiptDoc); pubText != "" && docText != "" {
+		pubBytes, err := base64.StdEncoding.DecodeString(pubText)
+		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+			return Attested{}, fmt.Errorf("worker: /attestation's receipt key is not a valid Ed25519 key")
+		}
+		if _, err := base64.StdEncoding.DecodeString(docText); err != nil {
+			return Attested{}, fmt.Errorf("worker: /attestation's receipt document: %w", err)
+		}
+		receiptKey = &morsereceipt.KeyAttestation{
+			KeyID:     morsereceipt.KeyID(ed25519.PublicKey(pubBytes)),
+			PublicKey: pubText,
+			Document:  docText,
+		}
+	}
 	if header.Get(headerTaskKey) == taskKeyPending && header.Get(headerTaskEpoch) == "" {
-		return Attested{Document: data, KeyID: keyID, XWingPublicKey: xwing}, nil
+		return Attested{Document: data, KeyID: keyID, XWingPublicKey: xwing, ReceiptKey: receiptKey}, nil
 	}
 	var epoch taskseal.Epoch
 	if err := epoch.UnmarshalText([]byte(header.Get(headerTaskEpoch))); err != nil {
 		return Attested{}, fmt.Errorf("worker: /attestation named no task epoch: %w", err)
 	}
-	return Attested{Document: data, KeyID: keyID, TaskEpoch: &epoch, XWingPublicKey: xwing}, nil
+	return Attested{Document: data, KeyID: keyID, TaskEpoch: &epoch, XWingPublicKey: xwing, ReceiptKey: receiptKey}, nil
 }
 
 func (c *Client) Run(ctx context.Context, h Handle, g Grant, reply http.ResponseWriter) Measured {

@@ -15,34 +15,24 @@ import (
 	"net/http"
 	"time"
 
+	"morse/backend/internal/door/wire"
 	"morse/backend/internal/nitro/verify"
 	"morse/backend/internal/pinsig"
 	"morse/backend/internal/seal"
 )
 
 const (
-	MaxKeyAge   = 60 * 24 * time.Hour
+	MaxKeyAge   = wire.MaxKeyAge
 	payloadType = "morse-door-key-v1"
 	keyPath     = "/door/key"
 	maxHandoff  = 256 << 10
 )
 
-type Pins struct {
-	Statement []byte `json:"statement"`
-	Bundle    []byte `json:"bundle"`
-}
+type Pins = wire.Pins
 
-type Handoff struct {
-	Receiver      []byte `json:"receiver"`
-	ReceiverXWing []byte `json:"receiver_xwing,omitempty"`
-	Pins          Pins   `json:"pins"`
-}
+type Handoff = wire.Handoff
 
-type Handed struct {
-	Blob     []byte `json:"blob"`
-	Document []byte `json:"document"`
-	Pins     Pins   `json:"pins"`
-}
+type Handed = wire.Handed
 
 type payload struct {
 	Type        string    `json:"type"`
@@ -70,18 +60,9 @@ func handoffNonce(typ string, blob []byte) []byte {
 	return canonicalSum(handoffStatement{BlobSHA256: hex.EncodeToString(sum[:]), Type: typ})
 }
 
-// HandedKey describes a key a door hands to a peer's door. Label names it in a host's log. PeerPath is the route a
-// peer's host serves its handoff at, HandoffPath the route of the door behind that host that makes the handoff, and
-// Path the route of the receiving door that takes it, which the blob is sealed for.
-type HandedKey struct {
-	Label       string
-	PeerPath    string
-	HandoffPath string
-	Path        string
-	payload     string
-}
+type HandedKey = wire.HandedKey
 
-var DoorKey = HandedKey{Label: "door", PeerPath: "/handoff", HandoffPath: "/door/handoff", Path: keyPath, payload: payloadType}
+var DoorKey = wire.DoorKey
 
 func (d *Door) handOver(ctx context.Context, k HandedKey, in admitted, req Handoff, payload func() ([]byte, *Refusal)) (Handed, *Refusal) {
 	_, receiver, err := d.enclave.Peer(req.Receiver, in.expect(d.environment))
@@ -103,7 +84,7 @@ func (d *Door) handOver(ctx context.Context, k HandedKey, in admitted, req Hando
 	if err != nil {
 		return Handed{}, refuse(http.StatusUnprocessableEntity, "unsealed", "%v", err)
 	}
-	document, _, err := d.attest(ctx, func(*custody) []byte { return handoffNonce(k.payload, blob) })
+	document, _, err := d.attest(ctx, func(*custody) []byte { return handoffNonce(k.Payload, blob) })
 	if err != nil {
 		return Handed{}, refuse(http.StatusServiceUnavailable, "unattested", "this enclave could not attest: %v", err)
 	}
@@ -126,7 +107,7 @@ func (d *Door) receive(ctx context.Context, k HandedKey, req Handed) (received, 
 	if err != nil {
 		return received{}, refuse(http.StatusUnprocessableEntity, "sender_refused", "%v", err)
 	}
-	if !bytes.Equal(sender.Nonce, handoffNonce(k.payload, req.Blob)) {
+	if !bytes.Equal(sender.Nonce, handoffNonce(k.Payload, req.Blob)) {
 		return received{}, refuse(http.StatusUnprocessableEntity, "nonce_mismatch", "the sender's document does not name this blob")
 	}
 	opened, err := d.enclave.Open(req.Blob)
@@ -224,7 +205,7 @@ func (d *Door) take(ctx context.Context, req Handed) *Refusal {
 	if refused != nil {
 		return refused
 	}
-	key, err := hold(hosts[d.environment], private)
+	key, err := hold(Hosts(d.environment), private)
 	if err != nil {
 		return refuse(http.StatusUnprocessableEntity, "payload_unreadable", "%v", err)
 	}
