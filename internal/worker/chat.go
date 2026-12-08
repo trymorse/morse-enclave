@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"net/http"
 	"slices"
@@ -116,23 +115,33 @@ type openedChat struct {
 	afterCut *afterCut
 	record   *cutRecord
 	// veil is set on a chat that asked for the Privacy Veil, from /open until its run ends, and veilMeasure once it ran.
-	veil          *openedVeil
-	veilMeasure   *VeilMeasure
-	veilEntities  int
-	runStart      time.Time
-	veilTook      time.Duration
-	dialect       dialect.Dialect
-	reply         func() dialect.Encoder
-	relayNamed    bool
-	ownCacheKey   func(catalog.EndpointID) string
-	keySeed       [32]byte
-	hasKeySeed    bool
-	successor     string
-	reqMethod     string
-	reqPath       string
-	reqBodySHA256 string
-	reqNonce      string
-	reqTransport  string
+	veil         *openedVeil
+	veilMeasure  *VeilMeasure
+	veilEntities int
+	runStart     time.Time
+	veilTook     time.Duration
+	dialect      dialect.Dialect
+	reply        func() dialect.Encoder
+	relayNamed   bool
+	ownCacheKey  func(catalog.EndpointID) string
+	keySeed      [32]byte
+	hasKeySeed   bool
+	successor    string
+	reqMethod    string
+	reqPath      string
+	// why: hashed only when a receipt is signed, so the open never waits on it. The door's fallback seals these bytes
+	// in place after the open, but only once it has cut this chat, which then signs no receipt.
+	reqBody      []byte
+	reqNonce     string
+	reqTransport string
+}
+
+func (o *openedChat) reqBodySHA256() string {
+	if o.reqBody == nil {
+		return ""
+	}
+	sum := sha256.Sum256(o.reqBody)
+	return hex.EncodeToString(sum[:])
 }
 
 // played is the character the chat plays: the launch the proxy checked, the user's own character whose rules it
@@ -156,22 +165,21 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if err := refuseV21(o); err != nil {
 		return nil, err
 	}
-	var rawBody []byte
-	var reqHasher hash.Hash
-	var reqBodySHA256 string
-	if o.rawBody != nil {
-		sum := sha256.Sum256(o.rawBody)
-		reqBodySHA256 = hex.EncodeToString(sum[:])
-		if d.Native() {
-			rawBody = o.rawBody
+	sent := o.rawBody
+	if sent == nil && o.Body != nil {
+		read, err := io.ReadAll(o.Body)
+		if err != nil {
+			return nil, contentRefusal(err)
 		}
-	} else if o.Body != nil {
-		reqHasher = sha256.New()
-		o.Body = io.TeeReader(o.Body, reqHasher)
+		sent, o.Body = read, bytes.NewReader(read)
+	}
+	var rawBody []byte
+	if d.Native() {
+		rawBody = sent
 	}
 	reply := func() dialect.Encoder { return dialect.ChatCompletions{} }
 	if !d.Native() {
-		decoded, err := w.decode(o, p, d)
+		decoded, err := w.decode(sent, p, d)
 		if err != nil {
 			return nil, err
 		}
@@ -180,9 +188,6 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	req, err := requestOfWithRaw(o.Body, rawBody, p)
 	if err != nil {
 		return nil, err
-	}
-	if reqBodySHA256 == "" && reqHasher != nil {
-		reqBodySHA256 = hex.EncodeToString(reqHasher.Sum(nil))
 	}
 	name, known := w.chats[req.Model]
 	if !known {
@@ -245,7 +250,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	reqTransport, reqNonce := receiptRequestMeta(o)
 	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
 		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), keySeed: keySeed, hasKeySeed: hasKeySeed, successor: w.retired[req.Model],
-		reqMethod: cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBodySHA256: reqBodySHA256, reqNonce: reqNonce, reqTransport: reqTransport}
+		reqMethod: cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBody: sent, reqNonce: reqNonce, reqTransport: reqTransport}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):
 		err = phala.ErrSessionsRequired
@@ -964,13 +969,9 @@ func complete(ctx context.Context, w http.ResponseWriter, prov chat.BusyRetry, c
 
 var errDialectSealed = apierr.InvalidParameter("This route takes a plaintext request only. Send an end-to-end encrypted chat to POST /v1/chat/completions.")
 
-func (w *InProcess) decode(o Opening, p protocol, d dialect.Dialect) (dialect.Decoded, error) {
+func (w *InProcess) decode(raw []byte, p protocol, d dialect.Dialect) (dialect.Decoded, error) {
 	if p.scheme != nil || p.err != nil {
 		return dialect.Decoded{}, errDialectSealed
-	}
-	raw, err := io.ReadAll(o.Body)
-	if err != nil {
-		return dialect.Decoded{}, contentRefusal(err)
 	}
 	decoded, err := d.Decode(raw, func(model string) bool {
 		_, known := w.chats[model]

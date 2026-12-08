@@ -5548,87 +5548,6 @@
       ]
     },
     {
-      "id": "moonshotai/kimi-k2",
-      "input_modalities": [
-        "text"
-      ],
-      "lab": "Moonshot AI",
-      "label": "Kimi K2",
-      "open_weights": true,
-      "reasoning_efforts": [],
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 600000,
-          "cached_prompt_micros_per_mtok": 570000,
-          "completion_micros_per_mtok": 2500000
-        }
-      },
-      "uncensored": false,
-      "endpoints": [
-        {
-          "id": "novita",
-          "api_key_env": "NOVITA_API_KEY",
-          "base_url": "https://api.novita.ai/openai",
-          "context_tokens": 131072,
-          "default_max_tokens": 32768,
-          "max_output_tokens": 98304,
-          "openrouter_id": "moonshotai/kimi-k2",
-          "provider": "novita",
-          "provider_name": "novita",
-          "quantization": "fp8",
-          "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "presence_penalty",
-            "repetition_penalty"
-          ],
-          "tier": "private",
-          "upstream_model": "moonshotai/kimi-k2-instruct"
-        }
-      ]
-    },
-    {
-      "id": "moonshotai/kimi-k2-0905",
-      "input_modalities": [
-        "text"
-      ],
-      "lab": "Moonshot AI",
-      "label": "Kimi K2 0905",
-      "open_weights": true,
-      "reasoning_efforts": [],
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 750000,
-          "cached_prompt_micros_per_mtok": 750000,
-          "completion_micros_per_mtok": 3125000
-        }
-      },
-      "uncensored": false,
-      "endpoints": [
-        {
-          "id": "novita",
-          "api_key_env": "NOVITA_API_KEY",
-          "base_url": "https://api.novita.ai/openai",
-          "context_tokens": 262144,
-          "default_max_tokens": 32768,
-          "max_output_tokens": 98304,
-          "openrouter_id": "moonshotai/kimi-k2-0905",
-          "provider": "novita",
-          "provider_name": "novita",
-          "quantization": "fp8",
-          "response_formats": [
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "repetition_penalty"
-          ],
-          "tier": "private",
-          "upstream_model": "moonshotai/kimi-k2-0905"
-        }
-      ]
-    },
-    {
       "id": "inclusionai/ling-3.1-flash",
       "input_modalities": [
         "text"
@@ -7989,6 +7908,55 @@
       ]
     },
     {
+      "id": "meta/muse-ember-1.1",
+      "app_only": true,
+      "hides_reasoning": true,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "Meta",
+      "label": "Muse Ember 1.1",
+      "reasoning_efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "prices": {
+        "anon": {
+          "prompt_micros_per_mtok": 70000,
+          "cached_prompt_micros_per_mtok": 2000,
+          "completion_micros_per_mtok": 350000
+        }
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "openai-responses",
+          "api_key_env": "META_API_KEY",
+          "base_url": "https://api.meta.ai",
+          "context_tokens": 1048576,
+          "decode_max_tps": 1000,
+          "default_max_tokens": 128000,
+          "hidden_reasoning_tps": 650,
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 524288,
+          "openrouter_id": "meta/muse-ember-1.1:free",
+          "owned_by": "Meta",
+          "provider": "openai-responses",
+          "provider_name": "meta",
+          "quantization": "unknown",
+          "tier": "anon",
+          "upstream_model": "muse-ember-1.1"
+        }
+      ]
+    },
+    {
       "id": "meta/muse-ember-1.0",
       "app_only": true,
       "hides_reasoning": true,
@@ -9014,6 +8982,37 @@
           "provider_name": "runware",
           "tier": "anon",
           "upstream_model": "ideogram:4.6@0"
+        }
+      ]
+    },
+    {
+      "id": "google/gemini-nano-banana-3",
+      "app_only": true,
+      "kind": "image",
+      "lab": "Google",
+      "label": "Nano Banana 3",
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "gemini",
+          "api_key_env": "GEMINI_API_KEY",
+          "base_url": "https://generativelanguage.googleapis.com",
+          "included": {
+            "from": "pro"
+          },
+          "owned_by": "Google",
+          "price": {
+            "hold_micros_per_image": 58100,
+            "hold_micros_per_image_by_resolution": {
+              "2k": 74900,
+              "4k": 137900
+            },
+            "hold_micros_per_reference": 1800
+          },
+          "provider": "gemini",
+          "provider_name": "gemini",
+          "tier": "anon",
+          "upstream_model": "gemini-nano-banana-3"
         }
       ]
     },
@@ -10708,6 +10707,11 @@
       "endpoint": "openai-responses"
     },
     {
+      "name": "muse-ember-1.1",
+      "model": "meta/muse-ember-1.1",
+      "endpoint": "openai-responses"
+    },
+    {
       "name": "muse-ember-1.0",
       "model": "meta/muse-ember-1.0",
       "endpoint": "openai-responses"
@@ -10886,6 +10890,11 @@
       "name": "ideogram-4.6",
       "model": "ideogram/ideogram-4.6",
       "endpoint": "runware"
+    },
+    {
+      "name": "gemini-nano-banana-3",
+      "model": "google/gemini-nano-banana-3",
+      "endpoint": "gemini"
     },
     {
       "name": "gemini-nano-banana-2.1",
@@ -11093,16 +11102,6 @@
       "endpoint": "novita"
     },
     {
-      "name": "kimi-k2",
-      "model": "moonshotai/kimi-k2",
-      "endpoint": "novita"
-    },
-    {
-      "name": "kimi-k2-0905",
-      "model": "moonshotai/kimi-k2-0905",
-      "endpoint": "novita"
-    },
-    {
       "name": "ling-3.1-flash",
       "model": "inclusionai/ling-3.1-flash",
       "endpoint": "novita"
@@ -11173,6 +11172,26 @@
       "name": "kimi-k2.5",
       "to": "kimi-k2.6",
       "since": "2026-11-30"
+    },
+    {
+      "name": "moonshotai/kimi-k2",
+      "to": "moonshotai/kimi-k2.6",
+      "since": "2026-12-08"
+    },
+    {
+      "name": "kimi-k2",
+      "to": "kimi-k2.6",
+      "since": "2026-12-08"
+    },
+    {
+      "name": "moonshotai/kimi-k2-0905",
+      "to": "moonshotai/kimi-k2.6",
+      "since": "2026-12-08"
+    },
+    {
+      "name": "kimi-k2-0905",
+      "to": "kimi-k2.6",
+      "since": "2026-12-08"
     },
     {
       "name": "moonshotai/kimi-k2-thinking",

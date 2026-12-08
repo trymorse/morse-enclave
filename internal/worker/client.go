@@ -378,8 +378,7 @@ func (c *Client) Submit(ctx context.Context, h Handle, g JobGrant, reply http.Re
 }
 
 func (c *Client) relay(ctx context.Context, path string, body any, h Handle, reply http.ResponseWriter) Measured {
-	origin, vary := outerDirectHeaders(reply.Header())
-	resp, err := c.sendWithHeaders(ctx, path, body, origin, vary)
+	resp, err := c.sendWithHeaders(ctx, path, body, outerWire(reply.Header()))
 	switch {
 	case errors.Is(err, upstream.ErrNotSent):
 		return unreached(reply)
@@ -676,10 +675,10 @@ func (c *Client) post(ctx context.Context, path string, body any) (*http.Respons
 }
 
 func (c *Client) send(ctx context.Context, path string, body any) (*http.Response, error) {
-	return c.sendWithHeaders(ctx, path, body, "", "")
+	return c.sendWithHeaders(ctx, path, body, nil)
 }
 
-func (c *Client) sendWithHeaders(ctx context.Context, path string, body any, origin, vary string) (*http.Response, error) {
+func (c *Client) sendWithHeaders(ctx context.Context, path string, body any, outer http.Header) (*http.Response, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -689,11 +688,8 @@ func (c *Client) sendWithHeaders(ctx context.Context, path string, body any, ori
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if origin != "" {
-		req.Header.Set(headerOuterOrigin, origin)
-	}
-	if vary != "" {
-		req.Header.Set(headerOuterVary, vary)
+	for name, values := range outer {
+		req.Header[http.CanonicalHeaderKey(name)] = values
 	}
 	return upstream.Do(c.http, req)
 }

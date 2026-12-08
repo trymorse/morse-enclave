@@ -41,7 +41,11 @@ func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
 	if o.KeyCaller && protocol.scheme != nil {
 		return nil, catalog.ErrKeyE2EE
 	}
-	decoded, err := w.decode(o, protocol, messages.CountDialect)
+	raw, err := io.ReadAll(o.Body)
+	if err != nil {
+		return nil, contentRefusal(err)
+	}
+	decoded, err := w.decode(raw, protocol, messages.CountDialect)
 	if err != nil {
 		return nil, err
 	}

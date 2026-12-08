@@ -204,12 +204,12 @@ func (w *InProcess) Submit(_ context.Context, h Handle, g JobGrant, reply http.R
 	})
 }
 
-func (w *InProcess) SetDirectOuterHeaders(h Handle, origin, vary string) {
-	if origin == "" && vary == "" {
+func (w *InProcess) SetDirectOuterHeaders(h Handle, outer http.Header) {
+	if len(outer) == 0 {
 		return
 	}
 	if e := w.entry(h); e != nil && e.direct != nil {
-		e.direct.SetOuterHeaders(origin, vary)
+		e.direct.SetOuterHeaders(outer)
 	}
 }
 
@@ -226,6 +226,9 @@ func (w *InProcess) serve(h Handle, reply http.ResponseWriter, run func(e *entry
 		defer sealed.close()
 		reply = sealed
 	case e.direct != nil:
+		// why: a run in this process has no link to carry the proxy's own reply headers, so it reads them off the
+		// writer it is about to write through, as a run over the link reads them off the request.
+		e.direct.SetOuterHeaders(reply.Header())
 		direct = newDirectReply(e.direct, reply)
 		reply = direct
 	}

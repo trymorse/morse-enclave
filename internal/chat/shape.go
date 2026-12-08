@@ -1,9 +1,11 @@
 package chat
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"hash"
+	"math/bits"
 	"slices"
 	"strings"
 	"unicode"
@@ -379,48 +381,131 @@ func (s *jsonScanner) recordObjectKey(keyBase int, keySet *map[string]struct{}, 
 }
 
 func (s *jsonScanner) scanStringBounds() (start, end int, hasEsc, nonASCII bool, err error) {
+	t, err := s.scanText()
+	return t.start, t.end, t.escaped, t.nonASCII, err
+}
+
+type stringToken struct {
+	start, end, decoded int
+	escaped, nonASCII   bool
+}
+
+// why: production bodies are mostly long ASCII strings, so 8 bytes at a time are read as one word, and the scan jumps to
+// the first byte in it that can end, escape or break the string or leave ASCII. Each test below is the zero-byte trick,
+// which can mark bytes above a marked one wrongly but never the lowest, so the lowest mark is that first byte.
+const (
+	lowBits  = 0x0101010101010101
+	highBits = 0x8080808080808080
+)
+
+func specialBytes(v uint64) uint64 {
+	quote := v ^ (lowBits * '"')
+	backslash := v ^ (lowBits * '\\')
+	special := (quote - lowBits) &^ quote
+	special |= (backslash - lowBits) &^ backslash
+	special |= (v - lowBits*0x20) &^ v
+	return (special | v) & highBits
+}
+
+// why: encoding/json decodes each invalid UTF-8 byte and each unpaired surrogate escape as U+FFFD, three bytes, and
+// the decoded length must equal what the full read of the messages counts.
+func (s *jsonScanner) scanText() (stringToken, error) {
 	b := s.raw
-	start = s.pos
-	i := start + 1
+	t := stringToken{start: s.pos}
+	i := s.pos + 1
 	n := len(b)
 	for i < n {
-		c := b[i]
-		if c == '"' {
-			s.pos = i + 1
-			return start, i + 1, hasEsc, nonASCII, nil
-		}
-		if c == '\\' {
-			hasEsc = true
-			i++
-			if i >= n {
-				return 0, 0, false, false, errInvalidJSON
-			}
-			switch b[i] {
-			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
-				i++
-			case 'u':
-				if i+4 >= n {
-					return 0, 0, false, false, errInvalidJSON
-				}
-				if !isHexDigit(b[i+1]) || !isHexDigit(b[i+2]) || !isHexDigit(b[i+3]) || !isHexDigit(b[i+4]) {
-					return 0, 0, false, false, errInvalidJSON
-				}
-				i += 5
-			default:
-				return 0, 0, false, false, errInvalidJSON
-			}
+		plain := plainRun(b, i)
+		i += plain
+		t.decoded += plain
+		if plain == 8 {
 			continue
 		}
-		if c < 0x20 {
-			return 0, 0, false, false, errInvalidJSON
-		}
-		if c >= 0x80 {
-			nonASCII = true
+		c := b[i]
+		switch {
+		case c == '"':
+			s.pos = i + 1
+			t.end = i + 1
+			return t, nil
+		case c == '\\':
+			t.escaped = true
+			next, size, ok := escapeAt(b, i)
+			if !ok {
+				return stringToken{}, errInvalidJSON
+			}
+			i = next
+			t.decoded += size
+		case c < 0x20:
+			return stringToken{}, errInvalidJSON
+		case c < 0x80:
+			i++
+			t.decoded++
+		default:
+			t.nonASCII = true
 			s.hasNonASCII = true
+			size, decoded := utf8At(b[i:])
+			i += size
+			t.decoded += decoded
 		}
-		i++
 	}
-	return 0, 0, false, false, errInvalidJSON
+	return stringToken{}, errInvalidJSON
+}
+
+func plainRun(b []byte, i int) int {
+	if i+8 > len(b) {
+		return 0
+	}
+	mask := specialBytes(binary.LittleEndian.Uint64(b[i:]))
+	if mask == 0 {
+		return 8
+	}
+	return bits.TrailingZeros64(mask) >> 3
+}
+
+func escapeAt(b []byte, i int) (next, size int, ok bool) {
+	if i+1 < len(b) && shortEscapes[b[i+1]] {
+		return i + 2, 1, true
+	}
+	return unicodeEscapeAt(b, i)
+}
+
+func utf8At(b []byte) (size, decoded int) {
+	r, size := utf8.DecodeRune(b)
+	if r == utf8.RuneError && size == 1 {
+		return 1, utf8.RuneLen(unicode.ReplacementChar)
+	}
+	return size, size
+}
+
+var shortEscapes = [256]bool{'"': true, '\\': true, '/': true, 'b': true, 'f': true, 'n': true, 'r': true, 't': true}
+
+// why: JSON writes a rune above U+FFFF as a pair of surrogate escapes (RFC 8259, section 7), which decode to one
+// four-byte rune.
+func unicodeEscapeAt(b []byte, i int) (next, size int, ok bool) {
+	if i+1 >= len(b) || b[i+1] != 'u' {
+		return 0, 0, false
+	}
+	r1, ok := hex4At(b, i+2)
+	if !ok {
+		return 0, 0, false
+	}
+	next = i + 6
+	if r1 >= 0xD800 && r1 <= 0xDBFF && next+1 < len(b) && b[next] == '\\' && b[next+1] == 'u' {
+		if r2, ok := hex4At(b, next+2); ok && r2 >= 0xDC00 && r2 <= 0xDFFF {
+			return next + 6, 4, true
+		}
+	}
+	if r1 >= 0xD800 && r1 <= 0xDFFF {
+		r1 = unicode.ReplacementChar
+	}
+	return next, utf8.RuneLen(r1), true
+}
+
+func hex4At(b []byte, i int) (rune, bool) {
+	if i+4 > len(b) || !isHexDigit(b[i]) || !isHexDigit(b[i+1]) || !isHexDigit(b[i+2]) || !isHexDigit(b[i+3]) {
+		return 0, false
+	}
+	return parseHex4(b[i : i+4]), true
 }
 
 func (s *jsonScanner) scanLiteral(lit string) error {
@@ -536,51 +621,6 @@ func hexVal(c byte) rune {
 
 func parseHex4(b []byte) rune {
 	return hexVal(b[0])<<12 | hexVal(b[1])<<8 | hexVal(b[2])<<4 | hexVal(b[3])
-}
-
-func decodedStringLen(tok []byte) (int, error) {
-	b := tok[1 : len(tok)-1]
-	n := 0
-	for i := 0; i < len(b); {
-		c := b[i]
-		if c == '\\' {
-			i++
-			switch b[i] {
-			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
-				n++
-				i++
-			case 'u':
-				r1 := parseHex4(b[i+1 : i+5])
-				i += 5
-				if r1 >= 0xD800 && r1 <= 0xDBFF && i+6 <= len(b) && b[i] == '\\' && b[i+1] == 'u' {
-					r2 := parseHex4(b[i+2 : i+6])
-					if r2 >= 0xDC00 && r2 <= 0xDFFF {
-						i += 6
-						r1 = 0x10000 + ((r1 - 0xD800) << 10) + (r2 - 0xDC00)
-					} else {
-						r1 = unicode.ReplacementChar
-					}
-				} else if r1 >= 0xD800 && r1 <= 0xDFFF {
-					r1 = unicode.ReplacementChar
-				}
-				n += utf8.RuneLen(r1)
-			}
-			continue
-		}
-		if c < 0x80 {
-			n++
-			i++
-			continue
-		}
-		r, sz := utf8.DecodeRune(b[i:])
-		if r == utf8.RuneError && sz == 1 {
-			n += utf8.RuneLen(unicode.ReplacementChar)
-		} else {
-			n += sz
-		}
-		i += sz
-	}
-	return n, nil
 }
 
 func decodeStringPrefix(tok []byte, limit int, dst []byte) []byte {

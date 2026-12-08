@@ -289,7 +289,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, apierr.ErrInvalidBody)
 		return
 	}
-	s.inner.SetDirectOuterHeaders(h, r.Header.Get(headerOuterOrigin), r.Header.Get(headerOuterVary))
+	s.inner.SetDirectOuterHeaders(h, namedOuter(r.Header))
 	s.serve(w, r, h, func(reply http.ResponseWriter) Measured { return s.inner.Run(r.Context(), h, g, reply) })
 }
 
@@ -298,7 +298,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	if !decodeWire(w, r, &req) {
 		return
 	}
-	s.inner.SetDirectOuterHeaders(req.Handle, r.Header.Get(headerOuterOrigin), r.Header.Get(headerOuterVary))
+	s.inner.SetDirectOuterHeaders(req.Handle, namedOuter(r.Header))
 	s.serve(w, r, req.Handle, func(reply http.ResponseWriter) Measured {
 		return s.inner.Submit(r.Context(), req.Handle, req.Grant, reply, func(sub media.Submitted) { s.awaitAck(w, r, req.Handle, sub) })
 	})

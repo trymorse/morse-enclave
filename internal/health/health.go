@@ -122,6 +122,12 @@ type Observation struct {
 	LedgerOpen    time.Duration `json:"-"`
 	OpenRoundTrip time.Duration `json:"-"`
 	Dispatch      time.Duration `json:"-"`
+	WorkerReopen  time.Duration `json:"-"`
+	Standing      time.Duration `json:"-"`
+	Checks        time.Duration `json:"-"`
+	Admission     time.Duration `json:"-"`
+	BodyBytes     int64         `json:"-"`
+	Lease         Lease         `json:"-"`
 }
 
 // Recorded is the outcome the observation counts under: its own, or Malformed for an ok reply with an unusable call.
@@ -203,6 +209,10 @@ type series struct {
 	firstAnswer, thinking    Histogram
 	workerOpen, ledgerOpen   Histogram
 	openRoundTrip, dispatch  Histogram
+	workerReopen, standing   Histogram
+	checks, admission        Histogram
+	bodyBytes                sizeHistogram
+	leases                   leaseCounter
 	decodeRate               rateHistogram
 	outputTokens             atomic.Uint64
 	generationMicros         atomic.Uint64
@@ -226,11 +236,16 @@ func (m *Meter) Observe(o Observation) {
 		took time.Duration
 	}{{&s.duration, o.Duration}, {&s.ttft, o.TTFT}, {&s.overhead, o.Overhead}, {&s.vendorWait, o.VendorWait},
 		{&s.firstAnswer, o.FirstAnswer}, {&s.thinking, o.Thinking},
-		{&s.workerOpen, o.WorkerOpen}, {&s.ledgerOpen, o.LedgerOpen}, {&s.openRoundTrip, o.OpenRoundTrip}, {&s.dispatch, o.Dispatch}} {
+		{&s.workerOpen, o.WorkerOpen}, {&s.ledgerOpen, o.LedgerOpen}, {&s.openRoundTrip, o.OpenRoundTrip}, {&s.dispatch, o.Dispatch},
+		{&s.workerReopen, o.WorkerReopen}, {&s.standing, o.Standing}, {&s.checks, o.Checks}, {&s.admission, o.Admission}} {
 		if measured.took > 0 {
 			measured.hist.Record(measured.took)
 		}
 	}
+	if o.BodyBytes > 0 {
+		s.bodyBytes.record(o.BodyBytes)
+	}
+	s.leases.record(o.Lease)
 	if decode := o.Duration - o.TTFT; o.OutputTokens >= MinDecodeTokens && o.TTFT > 0 && !Burst(o.OutputTokens, decode) {
 		s.outputTokens.Add(uint64(o.OutputTokens))
 		s.generationMicros.Add(uint64(decode.Microseconds()))
@@ -343,13 +358,20 @@ type Row struct {
 	LedgerOpen       Counts
 	OpenRoundTrip    Counts
 	Dispatch         Counts
+	WorkerReopen     Counts
+	Standing         Counts
+	Checks           Counts
+	Admission        Counts
+	BodyBytes        Sizes
+	Leases           LeaseCounts
 }
 
 func (r Row) empty() bool {
 	return r.Requests == 0 && len(r.Duration) == 0 && len(r.TTFT) == 0 && len(r.Overhead) == 0 && len(r.DecodeRate) == 0 &&
 		r.OutputTokens == 0 && r.GenerationMicros == 0 && r.Retries == 0 && r.Hedges == 0 && r.FailedOver == 0 && len(r.VendorWait) == 0 &&
 		len(r.FirstAnswer) == 0 && len(r.Thinking) == 0 &&
-		len(r.WorkerOpen) == 0 && len(r.LedgerOpen) == 0 && len(r.OpenRoundTrip) == 0 && len(r.Dispatch) == 0
+		len(r.WorkerOpen) == 0 && len(r.LedgerOpen) == 0 && len(r.OpenRoundTrip) == 0 && len(r.Dispatch) == 0 &&
+		len(r.WorkerReopen) == 0 && len(r.Standing) == 0 && len(r.Checks) == 0 && len(r.Admission) == 0 && len(r.BodyBytes) == 0 && len(r.Leases) == 0
 }
 
 type Batch []Row
@@ -374,6 +396,8 @@ func (r *Recorder) Drain() Batch {
 					OutputTokens: s.outputTokens.Swap(0), GenerationMicros: s.generationMicros.Swap(0), Retries: s.retries.Swap(0), Hedges: s.hedges.Swap(0),
 					FailedOver: s.failedOver.Swap(0), VendorWait: s.vendorWait.Drain(), FirstAnswer: s.firstAnswer.Drain(), Thinking: s.thinking.Drain(),
 					WorkerOpen: s.workerOpen.Drain(), LedgerOpen: s.ledgerOpen.Drain(), OpenRoundTrip: s.openRoundTrip.Drain(), Dispatch: s.dispatch.Drain(),
+					WorkerReopen: s.workerReopen.Drain(), Standing: s.standing.Drain(), Checks: s.checks.Drain(), Admission: s.admission.Drain(),
+					BodyBytes: s.bodyBytes.drain(), Leases: s.leases.drain(),
 				}
 				if !row.empty() {
 					batch = append(batch, row)

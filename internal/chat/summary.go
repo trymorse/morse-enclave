@@ -7,6 +7,24 @@ import (
 	"strings"
 )
 
+// why: a long chat repeats the same few keys, roles and part types in every message, so the scanner returns these
+// names without copying them out of the body, which would allocate one string per key per message.
+var (
+	messageKeys = []string{"role", "content", "tool_calls", "reasoning_content", "reasoning"}
+	roleNames   = []string{"user", "assistant", "tool", "system", "developer"}
+	partKeys    = []string{"type", "text", "image_url", "video_url", "audio_url", "file_url", "file", "input_audio"}
+	partTypes   = []string{"text", "image_url"}
+)
+
+func interned(b []byte, names []string) string {
+	for _, name := range names {
+		if string(b) == name {
+			return name
+		}
+	}
+	return string(b)
+}
+
 func (s *jsonScanner) scanMessagesArray() error {
 	if err := s.countValue(); err != nil {
 		return err
@@ -110,7 +128,7 @@ func (s *jsonScanner) scanMessageObject() error {
 			return err
 		}
 		if keyStr == "" && !hasEsc {
-			keyStr = string(s.raw[kStart+1 : kEnd-1])
+			keyStr = interned(s.raw[kStart+1:kEnd-1], messageKeys)
 		} else if keyStr == "" {
 			if err := json.Unmarshal(s.raw[kStart:kEnd], &keyStr); err != nil {
 				return errInvalidJSON
@@ -141,7 +159,7 @@ func (s *jsonScanner) scanMessageObject() error {
 						return errInvalidJSON
 					}
 				} else {
-					role = string(s.raw[rs+1 : re-1])
+					role = interned(s.raw[rs+1:re-1], roleNames)
 				}
 				hasRole = role != ""
 			} else {
@@ -157,24 +175,15 @@ func (s *jsonScanner) scanMessageObject() error {
 				if err := s.countValue(); err != nil {
 					return err
 				}
-				cs, ce, cEsc, cNonASCII, err := s.scanStringBounds()
+				c, err := s.scanText()
 				if err != nil {
 					return err
 				}
-				contentRaw = s.raw[cs:ce]
+				contentRaw = s.raw[c.start:c.end]
 				contentKind = 1
-				contentHasEsc = cEsc || cNonASCII
-				if !cEsc && !cNonASCII {
-					msgTextBytes = ce - cs - 2
-					if s.summary.couldLookSealed && !isHexBytes(s.raw[cs+1:ce-1]) {
-						s.summary.couldLookSealed = false
-					}
-				} else {
-					n, err := decodedStringLen(contentRaw)
-					if err != nil {
-						return errInvalidJSON
-					}
-					msgTextBytes = n
+				contentHasEsc = c.escaped || c.nonASCII
+				msgTextBytes = c.decoded
+				if s.summary.couldLookSealed && (contentHasEsc || !isHexBytes(s.raw[c.start+1:c.end-1])) {
 					s.summary.couldLookSealed = false
 				}
 			case '[':
@@ -191,6 +200,14 @@ func (s *jsonScanner) scanMessageObject() error {
 				msgSystemOK = sysOK
 				msgTextBytes = textBytes
 				msgOpeningBuf = openText
+			case 'n':
+				// why: agent clients send null content beside an assistant's tool calls. parseMessages reads null content
+				// as one empty text part, which adds nothing to any answer and is never a sealed body, so the summary
+				// holds and the open skips the full read.
+				if err := s.scanValue(); err != nil {
+					return err
+				}
+				s.summary.couldLookSealed = false
 			default:
 				s.summary.valid = false
 				if err := s.scanValue(); err != nil {
@@ -208,19 +225,11 @@ func (s *jsonScanner) scanMessageObject() error {
 				if err := s.countValue(); err != nil {
 					return err
 				}
-				rs, re, rEsc, rNonASCII, err := s.scanStringBounds()
+				r, err := s.scanText()
 				if err != nil {
 					return err
 				}
-				if !rEsc && !rNonASCII {
-					reasoningCLen = re - rs - 2
-				} else {
-					n, err := decodedStringLen(s.raw[rs:re])
-					if err != nil {
-						return errInvalidJSON
-					}
-					reasoningCLen = n
-				}
+				reasoningCLen = r.decoded
 			} else {
 				if err := s.scanValue(); err != nil {
 					return err
@@ -231,19 +240,11 @@ func (s *jsonScanner) scanMessageObject() error {
 				if err := s.countValue(); err != nil {
 					return err
 				}
-				rs, re, rEsc, rNonASCII, err := s.scanStringBounds()
+				r, err := s.scanText()
 				if err != nil {
 					return err
 				}
-				if !rEsc && !rNonASCII {
-					reasoningLen = re - rs - 2
-				} else {
-					n, err := decodedStringLen(s.raw[rs:re])
-					if err != nil {
-						return errInvalidJSON
-					}
-					reasoningLen = n
-				}
+				reasoningLen = r.decoded
 			} else {
 				if err := s.scanValue(); err != nil {
 					return err
@@ -387,32 +388,15 @@ func (s *jsonScanner) scanContentArray(wantSystem bool, sysBuf *strings.Builder)
 			if err := s.countValue(); err != nil {
 				return 0, nil, false, false, err
 			}
-			ps, pe, pEsc, pNonASCII, err := s.scanStringBounds()
+			p, err := s.scanText()
 			if err != nil {
 				return 0, nil, false, false, err
 			}
 			s.summary.allPlainText = false
 			sysAllText = false
-			if !pEsc && !pNonASCII {
-				inner := s.raw[ps+1 : pe-1]
-				totalText += len(inner)
-				if !s.openingDone && len(openText) < openingTextCap {
-					rem := openingTextCap - len(openText)
-					if len(inner) > rem {
-						openText = append(openText, inner[:rem]...)
-					} else {
-						openText = append(openText, inner...)
-					}
-				}
-			} else {
-				n, err := decodedStringLen(s.raw[ps:pe])
-				if err != nil {
-					return 0, nil, false, false, errInvalidJSON
-				}
-				totalText += n
-				if !s.openingDone && len(openText) < openingTextCap {
-					openText = appendDecodedPrefix(openText, s.raw[ps:pe], openingTextCap)
-				}
+			totalText += p.decoded
+			if !s.openingDone && len(openText) < openingTextCap {
+				openText = appendOpeningText(openText, s.raw[p.start:p.end], !p.escaped && !p.nonASCII)
 			}
 		case '{':
 			pStart := s.pos
@@ -506,7 +490,7 @@ func (s *jsonScanner) scanPartObject(wantSys bool, sysBuf *strings.Builder, want
 			return "", 0, false, false, false, err
 		}
 		if keyStr == "" && !hasEsc {
-			keyStr = string(s.raw[kStart+1 : kEnd-1])
+			keyStr = interned(s.raw[kStart+1:kEnd-1], partKeys)
 		} else if keyStr == "" {
 			if err := json.Unmarshal(s.raw[kStart:kEnd], &keyStr); err != nil {
 				return "", 0, false, false, false, errInvalidJSON
@@ -534,7 +518,7 @@ func (s *jsonScanner) scanPartObject(wantSys bool, sysBuf *strings.Builder, want
 				if tEsc {
 					_ = json.Unmarshal(s.raw[ts:te], &partType)
 				} else {
-					partType = string(s.raw[ts+1 : te-1])
+					partType = interned(s.raw[ts+1:te-1], partTypes)
 				}
 				if partType == "image_url" {
 					hasImage = true
@@ -549,22 +533,14 @@ func (s *jsonScanner) scanPartObject(wantSys bool, sysBuf *strings.Builder, want
 				if err := s.countValue(); err != nil {
 					return "", 0, false, false, false, err
 				}
-				ts, te, tEsc, tNonASCII, err := s.scanStringBounds()
+				t, err := s.scanText()
 				if err != nil {
 					return "", 0, false, false, false, err
 				}
 				hasText = true
-				textRaw = s.raw[ts:te]
-				textEsc = tEsc || tNonASCII
-				if !tEsc && !tNonASCII {
-					textBytes = te - ts - 2
-				} else {
-					n, err := decodedStringLen(textRaw)
-					if err != nil {
-						return "", 0, false, false, false, errInvalidJSON
-					}
-					textBytes = n
-				}
+				textRaw = s.raw[t.start:t.end]
+				textEsc = t.escaped || t.nonASCII
+				textBytes = t.decoded
 			} else {
 				if err := s.scanValue(); err != nil {
 					return "", 0, false, false, false, err
@@ -628,4 +604,12 @@ done:
 		}
 	}
 	return partType, textBytes, hasText, hasMedia, hasImage, nil
+}
+
+func appendOpeningText(dst, tok []byte, plain bool) []byte {
+	if !plain {
+		return appendDecodedPrefix(dst, tok, openingTextCap)
+	}
+	inner := tok[1 : len(tok)-1]
+	return append(dst, inner[:min(len(inner), openingTextCap-len(dst))]...)
 }

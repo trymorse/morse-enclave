@@ -8,12 +8,14 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
+	"morse/backend/internal/catalog"
 	"morse/backend/internal/health"
 	"morse/backend/internal/seal"
 )
@@ -21,8 +23,7 @@ import (
 const (
 	headerDirect        = "Worker-Direct"
 	headerDirectRefusal = "Worker-Direct-Refusal"
-	headerOuterOrigin   = "Worker-Outer-Origin"
-	headerOuterVary     = "Worker-Outer-Vary"
+	headerOuterPrefix   = "Worker-Outer-"
 )
 
 type DoorOpening struct {
@@ -67,17 +68,15 @@ func NewDirectSink(w http.ResponseWriter, stall time.Duration) *DirectSink {
 	return &DirectSink{w: w, stall: stall, hdr: http.Header{}}
 }
 
-func (s *DirectSink) SetOuterHeaders(origin, vary string) {
+// why: only the proxy's own reply headers reach here, so nothing the caller sent can set one.
+func (s *DirectSink) SetOuterHeaders(outer http.Header) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.wrote {
 		return
 	}
-	if origin != "" {
-		s.hdr.Set("Access-Control-Allow-Origin", origin)
-	}
-	if vary != "" {
-		s.hdr.Set("Vary", vary)
+	for name, values := range outer {
+		s.hdr[http.CanonicalHeaderKey(name)] = slices.Clone(values)
 	}
 }
 
@@ -254,49 +253,71 @@ func (d *directReply) finish(m *Measured) {
 	}
 }
 
-func (w *InProcess) OpenDoor(ctx context.Context, o DoorOpening, sink *DirectSink) (SealedAdmission, error) {
+// why: the proxy compares what the door opened with the hop it chose before serving that handle; the Veil is named by
+// settings alone, since the partition the enclave cache keys on is the door's and never the proxy's.
+type DoorOpened struct {
+	VeilEnabled   bool         `json:"veil_enabled,omitempty"`
+	VeilFloor     bool         `json:"veil_floor,omitempty"`
+	VeilPartition bool         `json:"veil_partition,omitempty"`
+	KeyFloor      catalog.Tier `json:"key_floor,omitempty"`
+	KeySettings   bool         `json:"key_settings,omitempty"`
+	PhalaE2EEV21  bool         `json:"phala_e2ee_v21,omitempty"`
+}
+
+// why: the proxy runs the Veil for every key caller and holds every key to at least the anon tier, so the door opens
+// with both, and a chat asking for the Veil is veiled in the enclave rather than refused and opened again. It names no
+// 2.1, which the proxy's standing alone decides, so a 2.1 ask is refused here and opened again there.
+func (w *InProcess) OpenDoor(ctx context.Context, o DoorOpening, sink *DirectSink) (SealedAdmission, DoorOpened, error) {
+	opening := Opening{
+		Method: o.Method, Path: o.Path, Query: o.Query, Header: ContentHeaders(o.Header),
+		Body: bytes.NewReader(o.Body), rawBody: o.Body,
+		KeyCaller: true, KeyFloor: catalog.Anon, KeySettings: false, CallerHost: o.CallerHost,
+		PrivacyVeil: VeilOpening{Enabled: true}, PhalaE2EEV21: false,
+		veilHead: o.VeilHead, veilPartition: o.VeilPartition, clipKey: o.ClipKey,
+	}
+	// why: the summary the proxy compares with its own hop is read from the opening itself, so the two cannot drift.
+	opened := DoorOpened{
+		KeyFloor: opening.KeyFloor, KeySettings: opening.KeySettings,
+		VeilEnabled: opening.PrivacyVeil.Enabled, VeilFloor: opening.PrivacyVeil.Floor,
+		VeilPartition: opening.veilPartition != "", PhalaE2EEV21: opening.PhalaE2EEV21,
+	}
 	target := o.Path
 	if o.Query != "" {
 		target += "?" + o.Query
 	}
 	pattern, parsed, ok := sealedRoute(o.Method, target)
 	if !ok {
-		return SealedAdmission{}, DoorRefusal{Status: ErrSealedInvalid.Status, Body: ErrSealedInvalid.Envelope()}
+		return SealedAdmission{}, opened, DoorRefusal{Status: ErrSealedInvalid.Status, Body: ErrSealedInvalid.Envelope()}
 	}
 	if limit, capped := SealedBodyCaps[pattern]; capped && len(o.Body) > limit {
-		return SealedAdmission{}, DoorRefusal{Status: apierr.ErrRequestTooLarge.Status, Body: apierr.ErrRequestTooLarge.Envelope()}
+		return SealedAdmission{}, opened, DoorRefusal{Status: apierr.ErrRequestTooLarge.Status, Body: apierr.ErrRequestTooLarge.Envelope()}
 	}
-	contentHdr := ContentHeaders(o.Header)
 	reopen := &sealedReopen{
 		pattern: pattern, method: o.Method, path: parsed.Path, query: parsed.RawQuery,
-		header: contentHdr, body: o.Body, veilHead: o.VeilHead, veilPartition: o.VeilPartition,
+		header: opening.Header, body: o.Body, veilHead: o.VeilHead, veilPartition: o.VeilPartition,
 		clipKey: o.ClipKey, direct: sink,
 	}
-	admitted, err := w.Open(ctx, Opening{
-		Method: o.Method, Path: parsed.Path, Query: parsed.RawQuery, Header: contentHdr,
-		Body: bytes.NewReader(o.Body), rawBody: o.Body, reopen: reopen, direct: sink,
-		KeyCaller: true, KeyFloor: 0, KeySettings: false, CallerHost: o.CallerHost,
-		PrivacyVeil: VeilOpening{}, PhalaE2EEV21: true,
-		veilHead: o.VeilHead, veilPartition: o.VeilPartition, clipKey: o.ClipKey,
-	})
+	opening.Path, opening.Query, opening.reopen, opening.direct = parsed.Path, parsed.RawQuery, reopen, sink
+	admitted, err := w.Open(ctx, opening)
 	if err != nil {
 		refusal := refusalWire(contentRefusal(err))
 		reopenHandle := w.keepReopen(reopen)
-		return SealedAdmission{}, DoorRefusal{Status: refusal.Status, Body: refusal.Envelope(), ReopenHandle: reopenHandle}
+		return SealedAdmission{}, opened, DoorRefusal{Status: refusal.Status, Body: refusal.Envelope(), ReopenHandle: reopenHandle}
 	}
-	return SealedAdmission{Pattern: pattern, Admission: admitted}, nil
+	return SealedAdmission{Pattern: pattern, Admission: admitted}, opened, nil
 }
 
 type doorHandoffWire struct {
 	Admission     json.RawMessage `json:"admission,omitempty"`
+	Opened        DoorOpened      `json:"opened,omitzero"`
 	RefusalStatus int             `json:"refusal_status,omitempty"`
 	RefusalBody   json.RawMessage `json:"refusal_body,omitempty"`
 	ReopenHandle  Handle          `json:"reopen_handle,omitzero"`
 	OpenWorkUS    int64           `json:"open_work_us,omitempty"`
 }
 
-func MarshalDoorHandoff(admitted SealedAdmission, openErr error, work time.Duration) ([]byte, error) {
-	wire := doorHandoffWire{OpenWorkUS: work.Microseconds()}
+func MarshalDoorHandoff(admitted SealedAdmission, opened DoorOpened, openErr error, work time.Duration) ([]byte, error) {
+	wire := doorHandoffWire{Opened: opened, OpenWorkUS: work.Microseconds()}
 	if openErr != nil {
 		refused, ok := errors.AsType[DoorRefusal](openErr)
 		if !ok {
@@ -316,32 +337,49 @@ func MarshalDoorHandoff(admitted SealedAdmission, openErr error, work time.Durat
 	return json.Marshal(wire)
 }
 
-func UnmarshalDoorHandoff(data []byte) (SealedAdmission, *DoorRefusal, time.Duration, error) {
+func UnmarshalDoorHandoff(data []byte) (SealedAdmission, DoorOpened, *DoorRefusal, time.Duration, error) {
 	var wire doorHandoffWire
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return SealedAdmission{}, nil, 0, ErrSealedInvalid
+		return SealedAdmission{}, DoorOpened{}, nil, 0, ErrSealedInvalid
 	}
 	work := time.Duration(wire.OpenWorkUS) * time.Microsecond
 	if wire.RefusalStatus != 0 {
-		return SealedAdmission{}, &DoorRefusal{
+		return SealedAdmission{}, wire.Opened, &DoorRefusal{
 			Status:       wire.RefusalStatus,
 			Body:         wire.RefusalBody,
 			ReopenHandle: wire.ReopenHandle,
 		}, work, nil
 	}
 	if len(wire.Admission) == 0 {
-		return SealedAdmission{}, nil, work, ErrSealedInvalid
+		return SealedAdmission{}, wire.Opened, nil, work, ErrSealedInvalid
 	}
 	admitted, err := admissionOf(wire.Admission)
 	if err != nil {
-		return SealedAdmission{}, nil, work, ErrSealedInvalid
+		return SealedAdmission{}, wire.Opened, nil, work, ErrSealedInvalid
 	}
-	return admitted, nil, work, nil
+	return admitted, wire.Opened, nil, work, nil
 }
 
-// why: keeps direct-handoff headers out of any untrusted header copy.
-func outerDirectHeaders(h http.Header) (origin, vary string) {
-	return h.Get("Access-Control-Allow-Origin"), h.Get("Vary")
+// why: the worker runs where no app metadata header's name may appear, so the proxy names each reply header it wants set
+// on the door's writer and the link carries that name after the prefix, every value of it.
+func outerWire(h http.Header) http.Header {
+	out := http.Header{}
+	for name, values := range h {
+		if len(values) > 0 {
+			out[headerOuterPrefix+name] = slices.Clone(values)
+		}
+	}
+	return out
+}
+
+func namedOuter(h http.Header) http.Header {
+	out := http.Header{}
+	for name, values := range h {
+		if public, ok := strings.CutPrefix(name, headerOuterPrefix); ok && public != "" && len(values) > 0 {
+			out[public] = slices.Clone(values)
+		}
+	}
+	return out
 }
 
 func setDirectServed(h http.Header) { h.Set(seal.DoorDirectServed, "1") }

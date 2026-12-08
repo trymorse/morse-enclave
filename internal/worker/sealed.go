@@ -24,6 +24,7 @@ import (
 	"morse/backend/internal/clip"
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/health"
+	"morse/backend/internal/lookup"
 	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/nitro/verify"
 	"morse/backend/internal/plugins"
@@ -369,6 +370,7 @@ const sealedCodeOther = "other"
 var sealedFailureCodes = []string{
 	apierr.ErrUpstream.Code, apierr.ErrUpstreamBusy.Code, apierr.ErrUpstreamUnavailable.Code, apierr.ErrUpstreamRefused.Code,
 	apierr.ErrUnattested.Code, apierr.ErrUpstreamRetention.Code, apierr.ErrUnavailable.Code, apierr.ErrPromptCheckDown.Code,
+	lookup.ErrUnavailable.Code, lookup.ErrBusy.Code,
 }
 
 func sealedFailureCode(body []byte) string {

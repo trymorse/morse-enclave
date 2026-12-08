@@ -60,7 +60,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 	defer sink.Close()
 
 	began := time.Now()
-	admitted, openErr := s.worker.OpenDoor(r.Context(), worker.DoorOpening{
+	admitted, opened, openErr := s.worker.OpenDoor(r.Context(), worker.DoorOpening{
 		Method:        r.Method,
 		Path:          r.URL.Path,
 		Query:         r.URL.RawQuery,
@@ -73,7 +73,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 	}, sink)
 	openWork := time.Since(began)
 
-	handoff, err := worker.MarshalDoorHandoff(admitted, openErr, openWork)
+	handoff, err := worker.MarshalDoorHandoff(admitted, opened, openErr, openWork)
 	if err != nil {
 		s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
 		return true

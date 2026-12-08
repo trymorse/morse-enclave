@@ -68,7 +68,7 @@ func (o *openedChat) signReceipt(w *InProcess, receiptID string, end legEnd) (js
 			Dialect:    dialectName(o.reqPath),
 			Method:     o.reqMethod,
 			Path:       o.reqPath,
-			BodySHA256: o.reqBodySHA256,
+			BodySHA256: o.reqBodySHA256(),
 			Nonce:      o.reqNonce,
 			Transport:  o.reqTransport,
 		},
@@ -94,11 +94,20 @@ func (o *openedChat) signReceipt(w *InProcess, receiptID string, end legEnd) (js
 			Status:       end.rw.statusCode(),
 			Stream:       o.call.Stream,
 			BodySHA256:   end.rw.bodySHA256(),
-			FinishReason: string(got.finish),
+			FinishReason: receiptFinishReason(got.finish),
 			Usage:        usage,
 		},
 	}
 	return w.sealing.ReceiptSigner.Sign(r)
+}
+
+// why: the API reply's finish_reason is null when a reply has no finish, so the receipt leaves the field out
+// rather than signing the enum's "none". string(got.finish) would sign the byte as a control character.
+func receiptFinishReason(f chat.Finish) string {
+	if f == chat.FinishNone {
+		return ""
+	}
+	return f.String()
 }
 
 func dialectName(path string) string {

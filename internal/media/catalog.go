@@ -56,7 +56,7 @@ var (
 
 // why: Runware's schemas (2026-11-22) draw Muse Image only at its 2K presets and Kling Image 4.0 from 2K up, neither
 // at 4:5 or 5:4; GPT Image 2.6 takes 16 references, FLUX 3 Klein 4, and only Klein and Ideogram 4.6 a seed. Google
-// lists Nano Banana 2.1 at 1K, 2K, and 4K, and xAI takes a quality only on Grok Imagine Image 2.0.
+// lists Nano Banana 2.1 and 3 at 1K, 2K, and 4K (3 also at 8K), and xAI takes a quality only on Grok Imagine Image 2.0.
 var (
 	MuseImage    = ImageSpec{AspectRatios: without(AspectRatios, "4:5", "5:4"), Resolutions: []string{"2k"}, MaxReferences: 10}
 	Seedream55   = ImageSpec{AspectRatios: AspectRatios, Resolutions: UpTo2K, MaxReferences: 10}
@@ -66,6 +66,7 @@ var (
 	GPTImage26   = ImageSpec{AspectRatios: AspectRatios, Resolutions: UpTo2K, MaxReferences: 16, Qualities: []string{"low", "medium", "high"}}
 	Ideogram46   = ImageSpec{AspectRatios: AspectRatios, Resolutions: UpTo2K, MaxReferences: 5, Qualities: []string{"low", "medium", "high"}, Seed: true}
 	NanoBanana21 = ImageSpec{AspectRatios: AspectRatios, Resolutions: upTo4K, MaxReferences: 14}
+	NanoBanana3  = ImageSpec{AspectRatios: AspectRatios, Resolutions: upTo4K, MaxReferences: 14}
 	GrokImagine1 = ImageSpec{AspectRatios: without(AspectRatios, "4:5", "5:4"), Resolutions: UpTo2K, MaxReferences: 5}
 	MAIImage27   = ImageSpec{AspectRatios: AspectRatios, Resolutions: UpTo2K, MaxReferences: 5}
 )
