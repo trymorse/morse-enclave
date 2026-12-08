@@ -387,8 +387,18 @@ def record_certificate(record, oid=check_door.records.RECORD_OID):
 
 
 def trust_go(witnesses, k):
+    """The witness policy files of a tag cut since the policy moved to internal/door/wire, as (path, source) pairs:
+    the policy itself, and internal/door/trust.go aliasing it, which holds no number or list of its own."""
     listed = "".join(f'\t{{"{w.vkey}", "{w.operator}"}},\n' for w in witnesses)
-    return f"package door\n\nconst witnessK = {k}\n\n// All four are test tier.\nvar witnesses = []struct{{ vkey, operator string }}{{\n{listed}}}\n"
+    wire = f"package wire\n\nconst WitnessK = {k}\n\ntype Witness struct {{\n\tVKey     string\n\tOperator string\n}}\n\nvar Witnesses = []Witness{{\n{listed}}}\n"
+    alias = "package door\n\nimport \"morse/backend/internal/door/wire\"\n\nconst witnessK = wire.WitnessK\n\nvar (\n\twitnesses = wire.Witnesses\n)\n"
+    return (("internal/door/wire/trust.go", wire), ("internal/door/trust.go", alias))
+
+
+def legacy_trust_go(witnesses, k):
+    """The witness policy file of a tag cut before the policy moved, as trust_go's pairs."""
+    listed = "".join(f'\t{{"{w.vkey}", "{w.operator}"}},\n' for w in witnesses)
+    return (("internal/door/trust.go", f"package door\n\nconst witnessK = {k}\n\n// All four are test tier.\nvar witnesses = []struct{{ vkey, operator string }}{{\n{listed}}}\n"),)
 
 
 def git(directory, *args, committed=None, authored=None):
@@ -639,10 +649,12 @@ class Door:
         key = tuple(self.tags.items())
         if key not in ENCLAVES:
             built = Path(tempfile.mkdtemp(dir=TEMPLATES.name))
-            (built / "internal/door").mkdir(parents=True)
             git(built, "init", "-q", "-b", "main")
-            for n, (tag, trust) in enumerate(self.tags.items()):
-                (built / "internal/door/trust.go").write_text(trust)
+            for n, (tag, files) in enumerate(self.tags.items()):
+                shutil.rmtree(built / "internal", ignore_errors=True)
+                for path, source in files:
+                    (built / path).parent.mkdir(parents=True, exist_ok=True)
+                    (built / path).write_text(source)
                 git(built, "add", "-A")
                 git(built, "commit", "-q", "--allow-empty", "-m", tag, committed=datetime(2000, 1, 1, tzinfo=timezone.utc) + timedelta(days=n))
                 git(built, "tag", tag)

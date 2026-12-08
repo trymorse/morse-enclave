@@ -261,19 +261,30 @@ def prove(pointer, shard, accepted, cache_dir, records_dir, shards, policy):
     raise Refusal("unread", "; ".join(tried) or f"this watcher has no checkpoint of {pointer.log} and morse-records archives no such leaf")
 
 
-def parse_trust(source):
-    k = re.search(r"\bconst witnessK = (\d+)\n", source)
-    block = re.search(r"\nvar witnesses = \[\]struct\{ vkey, operator string \}\{\n(.*?)\n\}\n", source, re.S)
+# Where an image tag keeps the door's witness policy, newest first. The policy moved to internal/door/wire, where it
+# is exported, and internal/door/trust.go stayed as an alias of it; tags cut before the move keep it in
+# internal/door. A tag is read from the first of these it holds, and only from it, so an older copy beside a newer
+# file never stands in for a policy this watcher could not read.
+TRUST_FILES = (
+    ("internal/door/wire/trust.go", "WitnessK", "Witnesses", r"\[\]Witness"),
+    ("internal/door/trust.go", "witnessK", "witnesses", r"\[\]struct\{ vkey, operator string \}"),
+)
+
+
+def parse_trust(source, layout=TRUST_FILES[0]):
+    path, k_name, list_name, list_type = layout
+    k = re.search(rf"\bconst {k_name} = (\d+)\n", source)
+    block = re.search(rf"\nvar {list_name} = {list_type}\{{\n(.*?)\n\}}\n", source, re.S)
     if not k or not block:
-        raise Refused("trust.go holds no witnessK or no witnesses list this watcher can read")
+        raise Refused(f"{path} holds no {k_name} or no {list_name} list this watcher can read")
     lines = [line.strip() for line in block[1].split("\n") if line.strip() and not line.strip().startswith("//")]
     listed = [re.fullmatch(r'\{"([^"]+)", "([^"]+)"\},', line) for line in lines]
     if not all(listed):
-        raise Refused(f"trust.go's witnesses list has a line this watcher cannot read: {lines[[bool(m) for m in listed].index(False)]!r}")
+        raise Refused(f"{path}'s {list_name} list has a line this watcher cannot read: {lines[[bool(m) for m in listed].index(False)]!r}")
     try:
         return int(k[1]), [rekor.parse_witness(m[1], m[2]) for m in listed]
     except ValueError as e:
-        raise Refused(f"trust.go lists a witness this watcher cannot read: {e}") from e
+        raise Refused(f"{path} lists a witness this watcher cannot read: {e}") from e
 
 
 def read_trust(enclave_dir, history, environment):
@@ -288,8 +299,14 @@ def read_trust(enclave_dir, history, environment):
     if not tagged:
         raise Refused(f"no unrevoked {environment} image in morse-pins names a tag in the morse-enclave checkout")
     tag = max(tagged)[1]
-    k, witnesses = parse_trust(git(enclave_dir, "show", f"refs/tags/{tag}:internal/door/trust.go"))
-    return tag, k, witnesses
+    for layout in TRUST_FILES:
+        path = layout[0]
+        # ls-tree prints nothing for a path the tag lacks and fails on a broken checkout, so only a missing file
+        # moves on to the older place.
+        if git(enclave_dir, "ls-tree", "--name-only", f"refs/tags/{tag}", "--", path).strip() == path:
+            k, witnesses = parse_trust(git(enclave_dir, "show", f"refs/tags/{tag}:{path}"), layout)
+            return tag, k, witnesses
+    raise Refused(f"{tag} holds neither {' nor '.join(path for path, *_ in TRUST_FILES)}")
 
 
 CHECKS = [

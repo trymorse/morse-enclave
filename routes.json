@@ -1752,35 +1752,6 @@
           ],
           "tier": "private",
           "upstream_model": "inclusionai/ling-3.0-flash"
-        },
-        {
-          "id": "deepinfra",
-          "unnamed": true,
-          "api_key_env": "DEEPINFRA_API_KEY",
-          "base_url": "https://api.deepinfra.com",
-          "context_tokens": 131072,
-          "default_max_tokens": 32768,
-          "default_reasoning_effort": "minimal",
-          "included": {
-            "from": "free",
-            "quota": "messages",
-            "characters": true
-          },
-          "max_output_tokens": 32768,
-          "owned_by": "inclusionAI",
-          "provider": "deepinfra",
-          "provider_name": "deepinfra",
-          "quantization": "fp4",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "min_p"
-          ],
-          "tier": "private",
-          "upstream_model": "inclusionAI/Ling-3.0-flash"
         }
       ]
     },
@@ -2801,38 +2772,28 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 75000,
-          "cached_prompt_micros_per_mtok": 15000,
-          "completion_micros_per_mtok": 225000
+          "prompt_micros_per_mtok": 93750,
+          "cached_prompt_micros_per_mtok": 18750,
+          "completion_micros_per_mtok": 275000
         }
       },
       "uncensored": false,
       "endpoints": [
         {
-          "id": "deepinfra",
-          "api_key_env": "DEEPINFRA_API_KEY",
-          "base_url": "https://api.deepinfra.com",
-          "context_tokens": 131072,
+          "id": "novita",
+          "api_key_env": "NOVITA_API_KEY",
+          "base_url": "https://api.novita.ai/openai",
+          "context_tokens": 262144,
           "default_max_tokens": 32768,
           "default_reasoning_effort": "minimal",
           "max_output_tokens": 32768,
-          "openrouter_id": "inclusionai/ling-3.0-flash-vl",
-          "provider": "deepinfra",
-          "provider_name": "deepinfra",
-          "quantization": "fp16",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
+          "owned_by": "inclusionAI",
+          "provider": "novita",
+          "provider_name": "novita",
+          "quantization": "unknown",
           "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "presence_penalty",
-            "repetition_penalty",
-            "top_k"
-          ],
           "tier": "private",
-          "upstream_model": "inclusionAI/Ling-3.0-flash-VL"
+          "upstream_model": "inclusionai/ling-3.0-flash-vl"
         }
       ]
     },
@@ -10284,7 +10245,7 @@
     {
       "name": "ling-3.0-flash-vl",
       "model": "inclusionai/ling-3.0-flash-vl",
-      "endpoint": "deepinfra"
+      "endpoint": "novita"
     },
     {
       "name": "muse-glimmer-30b",

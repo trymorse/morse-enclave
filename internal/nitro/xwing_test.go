@@ -7,9 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hf/nsm/request"
-	"github.com/hf/nsm/response"
-
 	"morse/backend/internal/nitro/verify"
 	"morse/backend/internal/seal"
 )
@@ -19,13 +16,13 @@ func TestASelfAttestsUserDataV2NamingItsXWingKeyAndAPeerReadsTheHash(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess := &recordingSession{reply: response.Response{Attestation: &response.Attestation{Document: []byte("cose")}}}
+	sess := &recordingSession{reply: nsmResponse{Attestation: &nsmAttestationResponse{Document: []byte("cose")}}}
 	self := Self{Attester: NSM{open: func() (session, error) { return sess, nil }}, Identity: id, Environment: "prod", PublishXWing: true}
 	if _, err := self.Attest(context.Background(), someSPKI(), nil); err != nil {
 		t.Fatal(err)
 	}
 	want := verify.UserDataXWing("prod", id.PublicKey(), id.XWingPublicKey())
-	if got := sess.sent[0].(*request.Attestation).UserData; !bytes.Equal(got, want) {
+	if got := sess.sent[0].UserData; !bytes.Equal(got, want) {
 		t.Errorf("user_data %q, want %q", got, want)
 	}
 	doc, err := Self{Attester: Dev{}, Identity: id, Environment: "dev", PublishXWing: true}.Attest(context.Background(), someSPKI(), nil)
@@ -44,13 +41,13 @@ func TestASelfAttestsUserDataV1AndOffersNoXWingKeyUntilToldToPublishIt(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess := &recordingSession{reply: response.Response{Attestation: &response.Attestation{Document: []byte("cose")}}}
+	sess := &recordingSession{reply: nsmResponse{Attestation: &nsmAttestationResponse{Document: []byte("cose")}}}
 	self := Self{Attester: NSM{open: func() (session, error) { return sess, nil }}, Identity: id, Environment: "prod"}
 	if _, err := self.Attest(context.Background(), someSPKI(), nil); err != nil {
 		t.Fatal(err)
 	}
 	want := append([]byte("morse-proxy-hpke-v1|prod|"), id.PublicKey()...)
-	if got := sess.sent[0].(*request.Attestation).UserData; !bytes.Equal(got, want) {
+	if got := sess.sent[0].UserData; !bytes.Equal(got, want) {
 		t.Errorf("user_data %q, want %q", got, want)
 	}
 	if key := self.XWingPublicKey(); key != nil {

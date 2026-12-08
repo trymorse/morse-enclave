@@ -180,15 +180,21 @@ func (c AppCompose) namedLauncher() (launcher, error) {
 
 type deployerVariables struct {
 	listed   []string
-	reviewed map[string]string
+	reviewed map[string]any
 }
 
-var nearReviewedInterpolations = map[string]string{
+var nearReviewedInterpolations = map[string]any{
 	"services.certbot-init.command":          "certonly --dns-cloudflare --dns-cloudflare-credentials /etc/cloudflare/credentials.ini --dns-cloudflare-propagation-seconds 30 --email ${CERTBOT_EMAIL} --agree-tos --no-eff-email --non-interactive --key-type ecdsa --elliptic-curve secp256r1 --cert-name completions.near.ai -d \"*.completions.near.ai\" -d \"completions.near.ai\" -d \"$HOSTNAME.hosts.near.ai\"\n",
 	"configs.cloudflare_credentials.content": "dns_cloudflare_api_token = ${CLOUDFLARE_API_TOKEN}\n",
 }
 
-func checkDeployerVariables(raw string, reviewed map[string]string) error {
+// why: compose hands each item of a list command to the program as one argument, never split, so a deployer value there
+// cannot add an argument.
+var nearGatewayReviewedInterpolations = map[string]any{
+	"services.usage-signing-helper.command": []string{"serve", "--certificate", "/run/usage-signing/cert.pem", "--private-key", "/run/usage-signing/key.pem", "--trust-anchor-arn", "${USAGE_SIGNING_TRUST_ANCHOR_ARN:?}", "--profile-arn", "${USAGE_SIGNING_PROFILE_ARN:?}", "--role-arn", "${USAGE_SIGNING_ROLE_ARN:?}", "--region", "${USAGE_SQS_REGION:?}", "--port", "9912"},
+}
+
+func checkDeployerVariables(raw string, reviewed map[string]any) error {
 	fields, err := manifestFields(raw)
 	if err != nil {
 		return fmt.Errorf("app_compose is not JSON: %w", err)
@@ -237,6 +243,9 @@ func (d deployerVariables) check(n *yaml.Node, path []string) error {
 			}
 		}
 	case yaml.SequenceNode:
+		if d.reviewedList(path, n) {
+			return nil
+		}
 		for i, item := range n.Content {
 			item = resolve(item)
 			at := slices.Concat(path, []string{strconv.Itoa(i)})
@@ -289,9 +298,22 @@ func (d deployerVariables) check(n *yaml.Node, path []string) error {
 	return nil
 }
 
+func (d deployerVariables) reviewedList(path []string, n *yaml.Node) bool {
+	reviewed, ok := d.reviewed[strings.Join(path, ".")].([]string)
+	if !ok || len(reviewed) != len(n.Content) {
+		return false
+	}
+	for i, item := range n.Content {
+		if item = resolve(item); item.Kind != yaml.ScalarNode || item.Value != reviewed[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func (d deployerVariables) checkScalar(path []string, text string, literal int) error {
 	at := strings.Join(path, ".")
-	if reviewed, ok := d.reviewed[at]; ok && reviewed == text {
+	if reviewed, ok := d.reviewed[at].(string); ok && reviewed == text {
 		return nil
 	}
 	for _, name := range Names(text[:literal]) {

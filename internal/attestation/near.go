@@ -106,7 +106,7 @@ func (p Policy) VerifyNear(ctx context.Context, raw []byte, nonce Nonce, model s
 	if err != nil {
 		return NearReport{}, err
 	}
-	gateway, err := p.verifyNearTD(ctx, r.Gateway, address, nonce, now)
+	gateway, err := p.verifyNearTD(ctx, r.Gateway, address, nonce, now, nearGatewayReviewedInterpolations)
 	if err != nil {
 		return NearReport{}, err
 	}
@@ -133,7 +133,7 @@ func (p Policy) verifyNearModel(ctx context.Context, m nearModelAttestation, gat
 	if m.Model != model {
 		return NearModel{}, fmt.Errorf("%w: model_name %q, route %q", ErrNearModel, m.Model, model)
 	}
-	td, err := p.verifyNearTD(ctx, m.nearAttestation, key, nonce, now)
+	td, err := p.verifyNearTD(ctx, m.nearAttestation, key, nonce, now, nearReviewedInterpolations)
 	if err != nil {
 		return NearModel{}, err
 	}
@@ -174,7 +174,7 @@ func nearReportData(digest [sha256.Size]byte, nonce Nonce) [quoteReportDataLen]b
 	return want
 }
 
-func (p Policy) verifyNearTD(ctx context.Context, a nearAttestation, key []byte, nonce Nonce, now time.Time) (NearGateway, error) {
+func (p Policy) verifyNearTD(ctx context.Context, a nearAttestation, key []byte, nonce Nonce, now time.Time, reviewed map[string]any) (NearGateway, error) {
 	fingerprint, err := hex.DecodeString(a.TLSFingerprint)
 	if err != nil || len(fingerprint) != sha256.Size {
 		return NearGateway{}, fmt.Errorf("%w: %q", ErrNearTLS, a.TLSFingerprint)
@@ -189,7 +189,7 @@ func (p Policy) verifyNearTD(ctx context.Context, a nearAttestation, key []byte,
 	if err != nil {
 		return NearGateway{}, err
 	}
-	if err := checkDeployerVariables(w.AppCompose, nearReviewedInterpolations); err != nil {
+	if err := checkDeployerVariables(w.AppCompose, reviewed); err != nil {
 		return NearGateway{}, fmt.Errorf("%w: %w", ErrNearDeployerVariable, err)
 	}
 	return NearGateway{Workload: w, TLS: aci.SPKI(fingerprint)}, nil

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"expvar"
 	"image"
 	"image/color"
 	"image/draw"
@@ -16,6 +17,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	xdraw "golang.org/x/image/draw"
@@ -37,7 +40,28 @@ const (
 	maxLink      = 2048
 )
 
+// why: Cloudflare's bot wall answers a request with no User-Agent with 403 cf-mitigated: challenge, and serves an honest one.
+const UserAgent = "Mozilla/5.0 (compatible; MorseImageFetch/1.0)"
+
 var qualities = []int{82, 70, 58, 46, 34}
+
+const (
+	StepLink     = "link"
+	StepRedirect = "redirect"
+	StepConnect  = "connect"
+	StepTimeout  = "timeout"
+	StepTooBig   = "too_big"
+	StepDecode   = "decode"
+	StepPixels   = "pixels"
+	StepShrink   = "shrink"
+	StepOK       = "ok"
+)
+
+var fetches = expvar.NewMap("productimage_fetches")
+
+func statusStep(code int) string {
+	return "status_" + strconv.Itoa(code/100) + "xx"
+}
 
 type Resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
@@ -98,13 +122,40 @@ func allowedLink(u *url.URL) bool {
 	return u.Port() == "" || u.Port() == "443"
 }
 
-func (f *Fetcher) Fetch(ctx context.Context, link string) (string, bool) {
-	if link == "" || len(link) > maxLink {
-		return "", false
+func upgraded(link string) string {
+	scheme, rest, ok := strings.Cut(link, ":")
+	if !ok {
+		return link
 	}
-	u, err := url.Parse(link)
+	plain := strings.EqualFold(scheme, "http")
+	if !plain && !strings.EqualFold(scheme, "https") {
+		return link
+	}
+	out := "https://" + strings.TrimLeft(rest, "/")
+	if !plain {
+		return out
+	}
+	u, err := url.Parse(out)
+	if err != nil || u.Port() != "80" {
+		return out
+	}
+	u.Host = strings.TrimSuffix(u.Host, ":80")
+	return u.String()
+}
+
+func (f *Fetcher) Fetch(ctx context.Context, link string) (string, bool) {
+	data, step := f.fetch(ctx, link)
+	fetches.Add(step, 1)
+	return data, step == StepOK
+}
+
+func (f *Fetcher) fetch(ctx context.Context, link string) (string, string) {
+	if link == "" || len(link) > maxLink {
+		return "", StepLink
+	}
+	u, err := url.Parse(upgraded(link))
 	if err != nil || !allowedLink(u) {
-		return "", false
+		return "", StepLink
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -114,12 +165,13 @@ func (f *Fetcher) Fetch(ctx context.Context, link string) (string, bool) {
 	for hops := 0; ; hops++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if err != nil {
-			return "", false
+			return "", StepLink
 		}
 		req.Header.Set("Accept", "image/webp, image/jpeg, image/png, image/gif")
+		req.Header.Set("User-Agent", UserAgent)
 		resp, err = upstream.Do(f.client, req)
 		if err != nil {
-			return "", false
+			return "", failedStep(ctx, err)
 		}
 		next, moved := redirectTo(u, resp)
 		if !moved {
@@ -127,19 +179,32 @@ func (f *Fetcher) Fetch(ctx context.Context, link string) (string, bool) {
 		}
 		resp.Body.Close()
 		if hops == maxRedirects || !allowedLink(next) {
-			return "", false
+			return "", StepRedirect
 		}
 		u = next
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", false
+		return "", statusStep(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRead+1))
-	if err != nil || len(body) == 0 || len(body) > maxRead {
-		return "", false
+	switch {
+	case err != nil:
+		return "", failedStep(ctx, err)
+	case len(body) > maxRead:
+		return "", StepTooBig
+	case len(body) == 0:
+		return "", StepDecode
 	}
-	return Shrink(body)
+	return shrink(body)
+}
+
+func failedStep(ctx context.Context, err error) string {
+	var timedOut interface{ Timeout() bool }
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timedOut) && timedOut.Timeout()) {
+		return StepTimeout
+	}
+	return StepConnect
 }
 
 func redirectTo(from *url.URL, resp *http.Response) (*url.URL, bool) {
@@ -155,26 +220,29 @@ func redirectTo(from *url.URL, resp *http.Response) (*url.URL, bool) {
 	return next, true
 }
 
-func Shrink(data []byte) (string, bool) {
+func shrink(data []byte) (string, string) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
-		return "", false
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return "", StepDecode
+	}
+	if cfg.Width*cfg.Height > maxPixels {
+		return "", StepPixels
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return "", false
+		return "", StepDecode
 	}
 	flat := flatten(scaled(src))
 	for _, q := range qualities {
 		var out bytes.Buffer
 		if jpeg.Encode(&out, flat, &jpeg.Options{Quality: q}) != nil {
-			return "", false
+			return "", StepShrink
 		}
 		if out.Len() <= MaxBytes {
-			return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(out.Bytes()), true
+			return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(out.Bytes()), StepOK
 		}
 	}
-	return "", false
+	return "", StepShrink
 }
 
 func scaled(src image.Image) image.Image {

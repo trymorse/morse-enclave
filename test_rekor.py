@@ -211,8 +211,25 @@ class WitnessesTest(Fixture):
         self.fails("the newest pinned image's trust.go could not be read: no unrevoked prod image in morse-pins names a tag in the morse-enclave checkout")
 
     def test_a_trust_go_this_watcher_cannot_read_fails(self):
-        self.door.tags["v1"] = trust_go(WITNESSES, 3).replace('", "Operator B"},', '", "Operator B"}, // moved')
-        self.fails("trust.go's witnesses list has a line this watcher cannot read")
+        self.door.tags["v1"] = edited(trust_go(WITNESSES, 3), '", "Operator B"},', '", "Operator B"}, // moved')
+        self.fails("internal/door/wire/trust.go's Witnesses list has a line this watcher cannot read")
+
+    # A fixed bug: the door's policy moved to internal/door/wire, and check 8 failed on every tag cut since while the
+    # watcher read only internal/door/trust.go. Tags cut before the move must still read.
+    def test_a_tag_cut_before_the_policy_moved_is_read_from_internal_door(self):
+        self.door.tags["v1"] = legacy_trust_go(WITNESSES, 3)
+        self.passes()
+        self.door.tags["v1"] = legacy_trust_go(WITNESSES, 2)
+        self.fails("trust.go in v1 needs 2 cosignatures, fewer than this watcher's 3")
+
+    def test_a_tag_holding_the_wire_policy_is_not_read_from_an_older_copy_beside_it(self):
+        broken = edited(trust_go(WITNESSES, 3), '", "Operator B"},', '", "Operator B"}, // moved')
+        self.door.tags["v1"] = broken[:1] + legacy_trust_go(WITNESSES, 3)
+        self.fails("internal/door/wire/trust.go's Witnesses list has a line this watcher cannot read")
+        self.door.tags["v1"] = edited(trust_go(WITNESSES, 3), "const WitnessK", "const witnessCount")[:1] + legacy_trust_go(WITNESSES, 3)
+        self.fails("internal/door/wire/trust.go holds no WitnessK or no Witnesses list this watcher can read")
+        self.door.tags["v1"] = trust_go(WITNESSES, 2)[:1] + legacy_trust_go(WITNESSES, 3)
+        self.fails("trust.go in v1 needs 2 cosignatures, fewer than this watcher's 3")
 
     def test_a_witness_missing_for_24_hours_fails(self):
         self.door.log.witnesses = WITNESSES[:3]
@@ -287,6 +304,13 @@ class WitnessesTest(Fixture):
         with unittest.mock.patch.object(check_door, "WITNESSES", self.real_witnesses()):
             rekor.make_policy(check_door.WITNESS_K, check_door.WITNESSES)
 
+    # A fixed bug: the door moved its witness policy to another file, and the watcher kept reading the old one.
+    def test_the_door_s_own_trust_go_reads_as_the_watcher_s_policy(self):
+        module = self.real_module()
+        k, listed = module.parse_trust((SOURCE / "internal/door/wire/trust.go").read_text())
+        self.assertEqual(k, module.WITNESS_K)
+        self.assertEqual(listed, [rekor.parse_witness(vkey, operator) for vkey, operator in module.WITNESSES])
+
     def test_the_watchers_trust_is_the_doors(self):
         if WATCHER_TRUST is None:
             self.skipTest("the export holds no internal/door/testdata")
@@ -307,6 +331,10 @@ class WitnessesTest(Fixture):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
+
+
+def edited(files, old, new):
+    return tuple((path, source.replace(old, new)) for path, source in files)
 
 
 class RekorTest(unittest.TestCase):

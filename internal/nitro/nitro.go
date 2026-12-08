@@ -9,10 +9,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/hf/nsm"
-	"github.com/hf/nsm/request"
-	"github.com/hf/nsm/response"
-
 	"morse/backend/internal/nitro/verify"
 	"morse/backend/internal/seal"
 )
@@ -33,11 +29,9 @@ func Open() Attester {
 }
 
 type session interface {
-	Send(request.Request) (response.Response, error)
+	Send(nsmAttestationRequest) (nsmResponse, error)
 	Close() error
 }
-
-func openDefault() (session, error) { return nsm.OpenDefaultSession() }
 
 type NSM struct {
 	open func() (session, error)
@@ -53,7 +47,7 @@ func (n NSM) Attest(_ context.Context, environment string, publicKey, xwingPubli
 	if xwingPublicKey != nil {
 		userData = verify.UserDataXWing(environment, publicKey, xwingPublicKey)
 	}
-	res, err := sess.Send(&request.Attestation{UserData: userData, PublicKey: tls, Nonce: nonce})
+	res, err := sess.Send(nsmAttestationRequest{UserData: userData, PublicKey: tls, Nonce: nonce})
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("nitro: %w", err)

@@ -11,23 +11,24 @@ import (
 	"morse/backend/internal/seal"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
-	"github.com/hf/nsm/request"
-	"github.com/hf/nsm/response"
+	"github.com/fxamacker/cbor/v2"
 
 	"morse/backend/internal/nitro/verify"
 )
 
 type recordingSession struct {
-	sent   []request.Request
-	reply  response.Response
+	sent   []nsmAttestationRequest
+	reply  nsmResponse
 	err    error
 	closed bool
 }
 
-func (s *recordingSession) Send(r request.Request) (response.Response, error) {
+func (s *recordingSession) Send(r nsmAttestationRequest) (nsmResponse, error) {
 	s.sent = append(s.sent, r)
 	return s.reply, s.err
 }
@@ -57,7 +58,7 @@ func someSPKI() []byte {
 
 func TestTheDocumentRequestCarriesTheEnvironmentTheHPKEKeyAndTheEnclavesOwnTLSSPKIAndNoCallerBytes(t *testing.T) {
 	key, spki := somePublicKey(), someSPKI()
-	sess := &recordingSession{reply: response.Response{Attestation: &response.Attestation{Document: []byte("cose")}}}
+	sess := &recordingSession{reply: nsmResponse{Attestation: &nsmAttestationResponse{Document: []byte("cose")}}}
 	doc, err := NSM{open: func() (session, error) { return sess, nil }}.Attest(context.Background(), "prod", key, nil, spki, nil)
 	if err != nil || string(doc) != "cose" {
 		t.Fatalf("document %q, %v", doc, err)
@@ -65,10 +66,7 @@ func TestTheDocumentRequestCarriesTheEnvironmentTheHPKEKeyAndTheEnclavesOwnTLSSP
 	if len(sess.sent) != 1 || !sess.closed {
 		t.Fatalf("%d requests sent, closed %t", len(sess.sent), sess.closed)
 	}
-	req, ok := sess.sent[0].(*request.Attestation)
-	if !ok {
-		t.Fatalf("sent %T", sess.sent[0])
-	}
+	req := sess.sent[0]
 	want := append([]byte("morse-proxy-hpke-v1|prod|"), key...)
 	if !bytes.Equal(req.UserData, want) {
 		t.Errorf("user_data %q, want %q", req.UserData, want)
@@ -83,9 +81,9 @@ func TestTheDocumentRequestCarriesTheEnvironmentTheHPKEKeyAndTheEnclavesOwnTLSSP
 
 func TestAModuleErrorOrAnEmptyReplyIsAnError(t *testing.T) {
 	for name, sess := range map[string]*recordingSession{
-		"module error": {reply: response.Response{Error: response.ErrorCode("InvalidArgument")}},
-		"no document":  {reply: response.Response{Attestation: &response.Attestation{}}},
-		"no field":     {reply: response.Response{}},
+		"module error": {reply: nsmResponse{Error: "InvalidArgument"}},
+		"no document":  {reply: nsmResponse{Attestation: &nsmAttestationResponse{}}},
+		"no field":     {reply: nsmResponse{}},
 		"send failed":  {err: errors.New("ioctl")},
 	} {
 		_, err := NSM{open: func() (session, error) { return sess, nil }}.Attest(context.Background(), "dev", somePublicKey(), nil, someSPKI(), nil)
@@ -156,4 +154,151 @@ func TestTheDevKeyFixesTheKeyOffAnEnclaveAndIsRefusedOnOne(t *testing.T) {
 	if _, _, err := Key(Dev{}, "abc"); err == nil {
 		t.Error("a short dev key was taken")
 	}
+}
+
+func TestNSMDeviceEncodesAttestationOverTheLinuxIoctlAndDecodesTheDocument(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFD := f.Fd()
+	key, spki := somePublicKey(), someSPKI()
+	wantUserData := verify.UserData("prod", key)
+	wantNonce := []byte("origin-nonce-bytes")
+	wantDoc := []byte("real-cose-sign1-document")
+
+	var gotReq uintptr
+	var gotFD uintptr
+	var wire map[string]map[string]any
+	dev := &nsmDevice{
+		file: f,
+		ioctl: func(fd, req uintptr, msg *ioctlMessage) syscall.Errno {
+			gotFD = fd
+			gotReq = req
+			rawReq := unsafe.Slice(msg.request.Base, msg.request.Len)
+			if err := cbor.Unmarshal(rawReq, &wire); err != nil {
+				t.Errorf("unmarshal request CBOR: %v", err)
+				return syscall.EINVAL
+			}
+			reply, err := cbor.Marshal(map[string]any{
+				"Attestation": map[string]any{"document": wantDoc},
+			})
+			if err != nil {
+				t.Errorf("marshal reply CBOR: %v", err)
+				return syscall.EIO
+			}
+			out := unsafe.Slice(msg.response.Base, msg.response.Len)
+			n := copy(out, reply)
+			msg.response.SetLen(n)
+			return 0
+		},
+	}
+
+	doc, err := NSM{open: func() (session, error) { return dev, nil }}.Attest(context.Background(), "prod", key, nil, spki, wantNonce)
+	if err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	if !bytes.Equal(doc, wantDoc) {
+		t.Errorf("document %q, want %q", doc, wantDoc)
+	}
+	if gotFD != wantFD {
+		t.Errorf("ioctl fd %d, want %d", gotFD, wantFD)
+	}
+	if unsafe.Sizeof(ioctlMessage{}) == 32 && gotReq != 0xC0200A00 {
+		t.Errorf("ioctl request %#x, want 0xc0200a00 (_IOWR(0x0A, 0, 32))", gotReq)
+	}
+	att, ok := wire["Attestation"]
+	if !ok {
+		t.Fatalf("wire request %#v missing Attestation key", wire)
+	}
+	if got, _ := att["user_data"].([]byte); !bytes.Equal(got, wantUserData) {
+		t.Errorf("wire user_data %x, want %x", got, wantUserData)
+	}
+	if got, _ := att["public_key"].([]byte); !bytes.Equal(got, spki) {
+		t.Errorf("wire public_key %x, want %x", got, spki)
+	}
+	if got, _ := att["nonce"].([]byte); !bytes.Equal(got, wantNonce) {
+		t.Errorf("wire nonce %x, want %x", got, wantNonce)
+	}
+	if dev.file != nil {
+		t.Error("device file was not closed after Attest")
+	}
+}
+
+func TestNSMDeviceRejectsIoctlAndFramingErrors(t *testing.T) {
+	openDev := func(t *testing.T, fn func(fd, req uintptr, msg *ioctlMessage) syscall.Errno) *nsmDevice {
+		t.Helper()
+		f, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return &nsmDevice{file: f, ioctl: fn}
+	}
+
+	t.Run("ioctl errno", func(t *testing.T) {
+		dev := openDev(t, func(_, _ uintptr, _ *ioctlMessage) syscall.Errno { return syscall.EINVAL })
+		_, err := dev.Send(nsmAttestationRequest{UserData: []byte("u")})
+		if !errors.Is(err, syscall.EINVAL) {
+			t.Errorf("err %v, want EINVAL", err)
+		}
+	})
+
+	t.Run("cbor module error", func(t *testing.T) {
+		dev := openDev(t, func(_, _ uintptr, msg *ioctlMessage) syscall.Errno {
+			reply, _ := cbor.Marshal(map[string]any{"Error": "InvalidArgument"})
+			out := unsafe.Slice(msg.response.Base, msg.response.Len)
+			msg.response.SetLen(copy(out, reply))
+			return 0
+		})
+		res, err := dev.Send(nsmAttestationRequest{UserData: []byte("u")})
+		if err != nil || res.Error != "InvalidArgument" {
+			t.Errorf("res %+v, err %v; want Error=InvalidArgument", res, err)
+		}
+	})
+
+	t.Run("response length exceeds buffer", func(t *testing.T) {
+		dev := openDev(t, func(_, _ uintptr, msg *ioctlMessage) syscall.Errno {
+			msg.response.SetLen(nsmMaxResponseSize + 1)
+			return 0
+		})
+		if _, err := dev.Send(nsmAttestationRequest{UserData: []byte("u")}); err == nil {
+			t.Error("oversized response length succeeded")
+		}
+	})
+
+	t.Run("malformed cbor response", func(t *testing.T) {
+		dev := openDev(t, func(_, _ uintptr, msg *ioctlMessage) syscall.Errno {
+			out := unsafe.Slice(msg.response.Base, msg.response.Len)
+			msg.response.SetLen(copy(out, []byte{0xff}))
+			return 0
+		})
+		if _, err := dev.Send(nsmAttestationRequest{UserData: []byte("u")}); err == nil {
+			t.Error("malformed CBOR response succeeded")
+		}
+	})
+
+	t.Run("oversized request", func(t *testing.T) {
+		called := false
+		dev := openDev(t, func(_, _ uintptr, _ *ioctlMessage) syscall.Errno {
+			called = true
+			return 0
+		})
+		if _, err := dev.Send(nsmAttestationRequest{UserData: make([]byte, nsmMaxRequestSize+1)}); err == nil {
+			t.Error("oversized request succeeded")
+		}
+		if called {
+			t.Error("ioctl was called for an oversized request")
+		}
+	})
+
+	t.Run("closed session", func(t *testing.T) {
+		dev := openDev(t, func(_, _ uintptr, _ *ioctlMessage) syscall.Errno { return 0 })
+		if err := dev.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dev.Send(nsmAttestationRequest{UserData: []byte("u")}); err == nil {
+			t.Error("Send on closed session succeeded")
+		}
+	})
 }
