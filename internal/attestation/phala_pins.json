@@ -97,6 +97,11 @@
       "source": "https://github.com/Dstack-TEE/private-ai-gateway.git@9bbd127fae1de738e591ee78b6cf2b68e7bd5845",
       "compose_hash": "e9d893dc8e30a91fab7bda1563419301fe625b85309f34c1ee4363c100c99ace",
       "launcher_image": "ghcr.io/redpill-ai/private-ai-launcher@sha256:f1036f4008ade50ce894e1daa43c0cf997b534a004d014798c2cb9b782d1b236"
+    },
+    {
+      "source": "https://github.com/Dstack-TEE/private-ai-gateway.git@be2eb4164b775d6e52e8a9badb02a1a9232442bf",
+      "compose_hash": "86024c7ab23ad594a0dd03dbb89868e028b048f6819f6863c03c7f15acefacc1",
+      "launcher_image": "ghcr.io/redpill-ai/private-ai-launcher@sha256:f1036f4008ade50ce894e1daa43c0cf997b534a004d014798c2cb9b782d1b236"
     }
   ],
   "images": [
