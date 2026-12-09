@@ -1,6 +1,7 @@
 package enum
 
 import (
+	"database/sql/driver"
 	"fmt"
 	"slices"
 	"strings"
@@ -38,6 +39,21 @@ func (n Names[T]) UnmarshalText(v *T, text []byte) error {
 	}
 	*v = parsed
 	return nil
+}
+
+func (n Names[T]) Value(v T) (driver.Value, error) {
+	text, err := n.MarshalText(v)
+	return string(text), err
+}
+
+func (n Names[T]) Scan(v *T, src any) error {
+	switch src := src.(type) {
+	case string:
+		return n.UnmarshalText(v, []byte(src))
+	case []byte:
+		return n.UnmarshalText(v, src)
+	}
+	return fmt.Errorf("%T holds no name of %s", src, n.List())
 }
 
 func (n Names[T]) Values() []T {

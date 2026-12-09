@@ -1,6 +1,7 @@
 package plankind
 
 import (
+	"database/sql/driver"
 	"strings"
 
 	"morse/backend/internal/enum"
@@ -33,6 +34,10 @@ func (k Kind) String() string { return names.String(k) }
 func (k Kind) MarshalText() ([]byte, error) { return names.MarshalText(k) }
 
 func (k *Kind) UnmarshalText(text []byte) error { return names.UnmarshalText(k, text) }
+
+func (k Kind) Value() (driver.Value, error) { return names.Value(k) }
+
+func (k *Kind) Scan(src any) error { return names.Scan(k, src) }
 
 func (k Kind) AtLeast(floor Kind) bool { return k >= floor }
 
