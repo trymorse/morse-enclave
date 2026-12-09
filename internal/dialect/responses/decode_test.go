@@ -171,7 +171,9 @@ func TestWhatMorseCannotServeIsRefusedNamingIt(t *testing.T) {
 		{`[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]`, "input[0].content[0].image_url", "linked by URL"},
 		{`[{"role":"user","content":[{"type":"input_image","file_id":"file_1"}]}]`, "input[0].content[0].file_id", "file_id"},
 		{`[{"role":"user","content":[{"type":"input_file","file_data":"x"}]}]`, "input[0].content[0]", "input_file"},
-		{`[{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","image_url":"data:x"}]}]`, "input[0].output[0]", "input_image"},
+		{`[{"type":"function_call_output","call_id":"c","output":[{"type":"input_file","file_data":"x"}]}]`, "input[0].output[0]", "input_file"},
+		{`[{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]`, "input[0].output[0].image_url", "linked by URL"},
+		{`[{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","file_id":"file_1"}]}]`, "input[0].output[0].file_id", "file_id"},
 	} {
 		_, err := Decode([]byte(`{"model":"glm-5.3","input":`+c.input+`}`), knows("glm-5.3"))
 		var refusal apierr.Error
@@ -193,9 +195,48 @@ func TestAReasoningItemsTextReachesTheChatAsTheReasoningOfTheMessageOrCallAfterI
 			`{"content":"ok","role":"assistant"}`},
 	} {
 		out := decoded(t, `{"model":"glm-5.3","input":`+c.input+`}`)
-		msgs := out["messages"].([]any)
+		msgs, ok := out["messages"].([]any)
+		if !ok || len(msgs) == 0 {
+			t.Fatalf("messages missing or empty: %v", out["messages"])
+		}
 		if got := asJSON(msgs[len(msgs)-1]); got != c.want {
 			t.Errorf("%s: the assistant message is %s, want %s", name, got, c.want)
 		}
+	}
+}
+
+func TestFunctionCallOutputWithInputImageAttachesFollowUpUserMessage(t *testing.T) {
+	body := `{"model":"glm-5.3","input":[` +
+		`{"type":"function_call","call_id":"c1","name":"screenshot","arguments":"{}"},` +
+		`{"type":"function_call","call_id":"c2","name":"pwd","arguments":"{}"},` +
+		`{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"captured"},{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"low"}]},` +
+		`{"type":"function_call_output","call_id":"c2","output":"ok"}` +
+		`]}`
+	out := decoded(t, body)
+	want := `[{"content":null,"role":"assistant","tool_calls":[{"function":{"arguments":"{}","name":"screenshot"},"id":"c1","type":"function"},{"function":{"arguments":"{}","name":"pwd"},"id":"c2","type":"function"}]},` +
+		`{"content":"captured\n\n[This tool returned image output. It is attached in the next message.]","role":"tool","tool_call_id":"c1"},` +
+		`{"content":"ok","role":"tool","tool_call_id":"c2"},` +
+		`{"content":[{"text":"The image output of tool call c1:","type":"text"},{"image_url":{"detail":"low","url":"data:image/png;base64,AAAA"},"type":"image_url"}],"role":"user"}]`
+	if got := asJSON(out["messages"]); got != want {
+		t.Errorf("messages =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestInterleavedReasoningItemsAreNotDropped(t *testing.T) {
+	body := `{"model":"glm-5.3","input":[` +
+		`{"role":"user","content":"hi"},` +
+		`{"type":"reasoning","summary":[{"type":"summary_text","text":"first "}]},` +
+		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"checking"}]},` +
+		`{"type":"reasoning","summary":[{"type":"summary_text","text":"second"}]},` +
+		`{"type":"function_call","call_id":"c1","name":"f","arguments":"{}"}` +
+		`]}`
+	out := decoded(t, body)
+	msgs, ok := out["messages"].([]any)
+	if !ok || len(msgs) == 0 {
+		t.Fatalf("messages missing or empty: %v", out["messages"])
+	}
+	want := `{"content":"checking","reasoning_content":"first second","role":"assistant","tool_calls":[{"function":{"arguments":"{}","name":"f"},"id":"c1","type":"function"}]}`
+	if got := asJSON(msgs[len(msgs)-1]); got != want {
+		t.Errorf("assistant message =\n%s\nwant\n%s", got, want)
 	}
 }

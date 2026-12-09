@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/dialect"
 )
@@ -186,5 +187,124 @@ func TestContentTheClientDoesNotSeeYetIsFilledWithInProgress(t *testing.T) {
 		if output := asJSON(filler["output"]); output != want {
 			t.Errorf("%s: the filler's output is %s, want %s", c.name, output, want)
 		}
+	}
+}
+
+func TestZeroArgFunctionCallEmitsEmptyJSONObjectArguments(t *testing.T) {
+	got := streamed(t, newEncoder(echo{model: "glm-5.3"}), []string{
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_zero","type":"function","function":{"name":"get_time","arguments":""}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+	}, chat.Usage{PromptTokens: 4, CompletionTokens: 2})
+	assertZeroArgStreamEvents(t, got)
+
+	wholeBody := newEncoder(echo{model: "glm-5.3"}).Whole(chunk(`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_zero","type":"function","function":{"name":"get_time","arguments":""}}]},"finish_reason":"tool_calls"}]}`), chat.Usage{})
+	var whole struct {
+		Output []struct {
+			Arguments string `json:"arguments"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(wholeBody, &whole); err != nil {
+		t.Fatal(err)
+	}
+	if len(whole.Output) != 1 || whole.Output[0].Arguments != "{}" {
+		t.Errorf("Whole output = %+v, want single item with arguments \"{}\"", whole.Output)
+	}
+}
+
+func assertZeroArgStreamEvents(t *testing.T, events []map[string]any) {
+	t.Helper()
+	var deltas strings.Builder
+	sawDone := false
+	sawItemDone := false
+	for _, ev := range events {
+		switch ev["type"] {
+		case "response.function_call_arguments.delta":
+			part, _ := ev["delta"].(string)
+			deltas.WriteString(part)
+		case "response.function_call_arguments.done":
+			sawDone = true
+			if ev["arguments"] != "{}" {
+				t.Errorf("function_call_arguments.done arguments = %q, want \"{}\"", ev["arguments"])
+			}
+		case "response.output_item.done":
+			sawItemDone = true
+			item, _ := ev["item"].(map[string]any)
+			if item["arguments"] != "{}" {
+				t.Errorf("output_item.done arguments = %q, want \"{}\"", item["arguments"])
+			}
+		case "response.completed":
+			assertFirstOutputArg(t, ev, "{}")
+		}
+	}
+	if deltas.String() != "{}" {
+		t.Errorf("streamed function_call_arguments.delta = %q, want \"{}\"", deltas.String())
+	}
+	if !sawDone || !sawItemDone {
+		t.Fatalf("missing done events: sawDone=%v sawItemDone=%v", sawDone, sawItemDone)
+	}
+}
+
+func assertFirstOutputArg(t *testing.T, ev map[string]any, want string) {
+	t.Helper()
+	resp, _ := ev["response"].(map[string]any)
+	out, _ := resp["output"].([]any)
+	if len(out) == 0 {
+		t.Fatalf("%v response has empty output: %v", ev["type"], ev)
+	}
+	item, _ := out[0].(map[string]any)
+	if item["arguments"] != want {
+		t.Errorf("%v output[0].arguments = %q, want %q", ev["type"], item["arguments"], want)
+	}
+}
+
+func TestIncompleteOrFailedZeroArgFunctionCallKeepsEmptyArguments(t *testing.T) {
+	opener := `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_cut","type":"function","function":{"name":"get_time","arguments":""}}]}}]}`
+	truncated := streamed(t, newEncoder(echo{model: "glm-5.3"}), []string{
+		opener,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`,
+	}, chat.Usage{PromptTokens: 4, CompletionTokens: 2})
+	assertEmptyArgEvents(t, truncated, "response.incomplete")
+
+	wholeBody := newEncoder(echo{model: "glm-5.3"}).Whole(chunk(`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_cut","type":"function","function":{"name":"get_time","arguments":""}}]},"finish_reason":"length"}]}`), chat.Usage{})
+	var whole struct {
+		Output []struct {
+			Arguments string `json:"arguments"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(wholeBody, &whole); err != nil {
+		t.Fatal(err)
+	}
+	if len(whole.Output) != 1 || whole.Output[0].Arguments != "" {
+		t.Errorf("incomplete Whole output = %+v, want single item with empty arguments", whole.Output)
+	}
+
+	e := newEncoder(echo{model: "glm-5.3"})
+	failed := events(t, append(e.Chunk(chunk(opener)), e.Failed(apierr.ErrUpstream)...))
+	assertEmptyArgEvents(t, failed, "response.failed")
+}
+
+func assertEmptyArgEvents(t *testing.T, events []map[string]any, endEvent string) {
+	t.Helper()
+	sawEnd := false
+	for _, ev := range events {
+		switch ev["type"] {
+		case "response.function_call_arguments.delta":
+			t.Errorf("unexpected arguments delta on %s stream: %v", endEvent, ev)
+		case "response.function_call_arguments.done":
+			if ev["arguments"] != "" {
+				t.Errorf("function_call_arguments.done arguments = %q, want empty", ev["arguments"])
+			}
+		case "response.output_item.done":
+			item, _ := ev["item"].(map[string]any)
+			if item["arguments"] != "" {
+				t.Errorf("output_item.done arguments = %q, want empty", item["arguments"])
+			}
+		case endEvent:
+			sawEnd = true
+			assertFirstOutputArg(t, ev, "")
+		}
+	}
+	if !sawEnd {
+		t.Fatalf("missing %s event", endEvent)
 	}
 }

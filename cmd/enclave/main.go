@@ -39,7 +39,7 @@ type secret struct {
 	Value string `json:"value"`
 }
 
-var hostCredentials = []string{"COINGECKO_API_KEY", "OPENALEX_API_KEY", "TINFOIL_PRIVACY_FILTER_API_KEY"}
+var hostCredentials = []string{"COINGECKO_API_KEY", "MAP_STORE_ACCESS_KEY_ID", "MAP_STORE_REGION", "MAP_STORE_SECRET_ACCESS_KEY", "MAP_STORE_URL", "OPENALEX_API_KEY", "TINFOIL_PRIVACY_FILTER_API_KEY"}
 
 func main() {
 	log.SetFlags(0)

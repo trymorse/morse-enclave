@@ -238,6 +238,7 @@ type LookupAdmission struct {
 	admitted
 	Limit  limits.SharedLimit
 	Cached bool
+	Map    bool `json:",omitempty"`
 }
 
 func (LookupAdmission) kind() admissionKind { return admitsLookup }

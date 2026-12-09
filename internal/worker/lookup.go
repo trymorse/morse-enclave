@@ -16,17 +16,23 @@ type openedLookup struct {
 	service, path, query string
 }
 
+var errMapSealedOnly = apierr.Invalid(http.StatusForbidden, "sealed_required", "The map is read only through POST /v1/sealed.")
+
 func (w *InProcess) openLookup(o Opening, pathValue func(string) string) (Admission, error) {
 	if w.lookup == nil {
 		return nil, errNoSuchRoute
 	}
 	service, path := pathValue("service"), pathValue("path")
+	// why: a map square's path names where the person is looking, so it is read only inside a seal the host cannot open.
+	if service == lookup.MapService && o.cek == nil {
+		return nil, errMapSealedOnly
+	}
 	l, err := w.lookup.Look(service, path, o.Query)
 	if err != nil {
 		return nil, err
 	}
 	ol := &openedLookup{cuts: newCuts(), service: service, path: path, query: o.Query}
-	return LookupAdmission{admitted: admitted{w.keep(o, ol)}, Limit: l.Limit, Cached: l.Cached}, nil
+	return LookupAdmission{admitted: admitted{w.keep(o, ol)}, Limit: l.Limit, Cached: l.Cached, Map: service == lookup.MapService}, nil
 }
 
 func (o *openedLookup) cut(reason measure.Cut) { o.cuts.cut(reason, true) }
@@ -40,7 +46,7 @@ func (o *openedLookup) run(_ context.Context, w *InProcess, _ Handle, g Grant, r
 	var busy lookup.Busy
 	switch {
 	case err == nil:
-		writeErr := writeJSONBody(rw, func(w io.Writer) error {
+		writeErr := writeBody(rw, w.lookup.ContentType(o.service, o.path), func(w io.Writer) error {
 			_, err := w.Write(body)
 			return err
 		})

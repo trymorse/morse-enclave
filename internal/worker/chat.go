@@ -482,7 +482,7 @@ func requestOfWithRaw(body io.Reader, rawBody []byte, p protocol) (*chat.Request
 	return chat.SealedBodyRequest(raw, sealed.SealedModel(), sealed.OutputLimit()), nil
 }
 
-var vendorFaults = map[health.Outcome]bool{health.UpstreamBusy: true, health.UpstreamUnavailable: true, health.UpstreamRefused: true, health.UpstreamError: true}
+var vendorFaults = map[health.Outcome]bool{health.UpstreamBusy: true, health.UpstreamUnavailable: true, health.UpstreamQuota: true, health.UpstreamRefused: true, health.UpstreamError: true}
 
 type attempt struct {
 	route       chatRoute
@@ -674,6 +674,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	if isRefusal && m.Health.Outcome == health.ContextOverflow {
 		m.Health.Window = refused.Window
 	}
+	m.Health.QuotaRefused = isRefusal && m.Health.Outcome == health.UpstreamUnavailable && refused.QuotaRefused()
 	if chunk, ok := errors.AsType[chat.ErrorChunk](got.callErr); ok {
 		w.reports.UpstreamErrorChunk(a.call.Model, chunk.Code)
 	}

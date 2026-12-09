@@ -189,6 +189,95 @@ func TestThinkingIsShownOnlyToAClientThatAskedForIt(t *testing.T) {
 	}
 }
 
+func TestInterleavedParallelToolCallsDoNotSpawnBlankToolUseBlocks(t *testing.T) {
+	chunks := []string{
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_0","type":"function","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_1","type":"function","function":{"name":"get_time","arguments":"{\"tz\":"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"NYC\"}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\"UTC\"}"}}]},"finish_reason":"tool_calls"}]}`,
+	}
+	events := streamed(newEncoder("m", false), chunks, chat.Usage{PromptTokens: 10, CompletionTokens: 8})
+	starts, partials, stops := collectToolBlocks(t, events)
+	if len(starts) != 2 {
+		t.Fatalf("got %d content_block_start events, want 2: %v", len(starts), starts)
+	}
+	if partials[0] != `{"city":"NYC"}` || partials[1] != `{"tz":"UTC"}` {
+		t.Errorf("assembled partial_json = %v, want index 0={\"city\":\"NYC\"} and index 1={\"tz\":\"UTC\"}", partials)
+	}
+	if stops[0] != 1 || stops[1] != 1 {
+		t.Errorf("content_block_stop counts = %v, want 1 each for indices 0 and 1", stops)
+	}
+}
+
+func collectToolBlocks(t *testing.T, events []map[string]any) (map[int]map[string]any, map[int]string, map[int]int) {
+	t.Helper()
+	starts := map[int]map[string]any{}
+	partials := map[int]string{}
+	stops := map[int]int{}
+	open := -1
+	for _, ev := range events {
+		idx, _ := ev["index"].(float64)
+		i := int(idx)
+		switch ev["type"] {
+		case "content_block_start":
+			starts[i] = readStartedToolBlock(t, ev, i, open)
+			open = i
+		case "content_block_delta":
+			partials[i] += readToolDelta(t, ev, i, open)
+		case "content_block_stop":
+			if open != i {
+				t.Errorf("content_block_stop for index %d arrived while open block was %d", i, open)
+			}
+			stops[i]++
+			open = -1
+		}
+	}
+	if open != -1 {
+		t.Errorf("block %d was never closed", open)
+	}
+	return starts, partials, stops
+}
+
+func readStartedToolBlock(t *testing.T, ev map[string]any, idx, open int) map[string]any {
+	t.Helper()
+	if open != -1 {
+		t.Errorf("content_block_start for index %d arrived while block %d was open", idx, open)
+	}
+	block, ok := ev["content_block"].(map[string]any)
+	if !ok {
+		t.Fatalf("content_block_start missing content_block object: %v", ev)
+	}
+	if block["name"] == "" {
+		t.Errorf("spurious empty-name tool_use block at index %d: %v", idx, block)
+	}
+	return block
+}
+
+func readToolDelta(t *testing.T, ev map[string]any, idx, open int) string {
+	t.Helper()
+	if open != idx {
+		t.Errorf("content_block_delta for index %d arrived while open block was %d", idx, open)
+	}
+	delta, ok := ev["delta"].(map[string]any)
+	if !ok {
+		t.Fatalf("content_block_delta missing delta object: %v", ev)
+	}
+	part, _ := delta["partial_json"].(string)
+	return part
+}
+
+func TestBufferedParallelToolCallsKeepSilentStreamAliveWithPings(t *testing.T) {
+	at := time.Unix(1_800_000_000, 0)
+	e := newEncoder("m", false)
+	e.now = func() time.Time { return at }
+	e.Chunk(chunk(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_0","type":"function","function":{"name":"first","arguments":"{}"}}]}}]}`))
+	at = at.Add(pingAfter)
+	got := e.Chunk(chunk(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_1","type":"function","function":{"name":"second","arguments":"{\"a\":1}"}}]}}]}`))
+	if len(got) != 1 || got[0].Name != "ping" {
+		t.Fatalf("buffered secondary tool call after %v sent %v, want one ping", pingAfter, got)
+	}
+}
+
 func TestReasoningTheClientDoesNotSeeIsFilledWithPings(t *testing.T) {
 	at := time.Unix(1_800_000_000, 0)
 	e := newEncoder("m", false)

@@ -3730,6 +3730,7 @@
             "top_k"
           ],
           "tier": "private",
+          "tool_calls_finish_stop": true,
           "upstream_model": "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
         }
       ]

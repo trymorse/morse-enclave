@@ -121,6 +121,10 @@ func (r Refused) Error() string   { return r.Err.Error() }
 func (r Refused) Unwrap() error   { return r.Err }
 func (r Refused) Transient() bool { return transient(r.Status) }
 
+func (r Refused) QuotaRefused() bool {
+	return r.Status == http.StatusPaymentRequired || r.PlainCode == "insufficient_quota" || r.PlainCode == "credit_balance_exhausted"
+}
+
 func transient(status int) bool { return status == http.StatusTooManyRequests || status >= 500 }
 
 type Unusable bool

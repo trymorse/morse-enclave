@@ -148,7 +148,7 @@ func TestClassifyRanksWhatTheProviderDidAboveWhoHungUp(t *testing.T) {
 }
 
 func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAnUnattestedVendorAndAPromptTooLongForTheHostFailOver(t *testing.T) {
-	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, Unattested: true, ContextOverflow: true}
+	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, Unattested: true, ContextOverflow: true}
 	for _, o := range Outcomes() {
 		if o.FailsOver() != want[o] {
 			t.Errorf("%s fails over: %t, want %t", o, o.FailsOver(), want[o])
@@ -157,7 +157,7 @@ func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAnUnatte
 }
 
 func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAMidstreamBreakAnUnattestedVendorAndAMalformedReplyTripTheBreaker(t *testing.T) {
-	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, MidstreamBreak: true, Unattested: true, Malformed: true}
+	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, MidstreamBreak: true, Unattested: true, Malformed: true}
 	for _, o := range Outcomes() {
 		if o.TripsBreaker() != want[o] {
 			t.Errorf("%s trips the breaker: %t, want %t", o, o.TripsBreaker(), want[o])
@@ -166,7 +166,7 @@ func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAMidstre
 }
 
 func TestAMalformedReplyTripsTheBreakerOnlyWhenItEndedOKOrItsOutcomeTripsItAlready(t *testing.T) {
-	want := map[Outcome]bool{OK: true, UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, MidstreamBreak: true, Unattested: true, Malformed: true}
+	want := map[Outcome]bool{OK: true, UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, MidstreamBreak: true, Unattested: true, Malformed: true}
 	for _, o := range Outcomes() {
 		seen := Observation{Outcome: o, Malformed: true}
 		if seen.TripsBreaker() != want[o] || seen.Healthy() {
@@ -175,6 +175,23 @@ func TestAMalformedReplyTripsTheBreakerOnlyWhenItEndedOKOrItsOutcomeTripsItAlrea
 	}
 	if ok := (Observation{Outcome: OK}); !ok.Healthy() || ok.TripsBreaker() {
 		t.Errorf("a well-formed ok is healthy %t and trips the breaker %t, want true and false", ok.Healthy(), ok.TripsBreaker())
+	}
+}
+
+func TestAQuotaRefusedObservationRecordsAsUpstreamQuotaOnlyOnUpstreamUnavailable(t *testing.T) {
+	for _, o := range Outcomes() {
+		seen := Observation{Outcome: o, QuotaRefused: true}
+		want := o
+		if o == UpstreamUnavailable {
+			want = UpstreamQuota
+		}
+		if seen.Recorded() != want {
+			t.Errorf("quota-refused %s recorded as %s, want %s", o, seen.Recorded(), want)
+		}
+	}
+	quota := Observation{Outcome: UpstreamUnavailable, QuotaRefused: true}
+	if quota.Healthy() || !quota.TripsBreaker() {
+		t.Errorf("quota-refused observation is healthy %t and trips breaker %t, want false and true", quota.Healthy(), quota.TripsBreaker())
 	}
 }
 

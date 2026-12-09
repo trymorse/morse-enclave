@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"strconv"
+
+	"morse/backend/internal/jsonx"
 )
 
 // toolCallFields and functionFields are the order a tool call's fields and its function's fields are written in.
@@ -56,16 +58,19 @@ func uniformToolCalls(raw json.RawMessage, message bool, replyID string, choice 
 			continue
 		}
 		key := [2]int{choice, index}
-		opens := message || !isNull(c["id"])
-		if !opens && !opened[key] {
-			said, err := uniformFunction(c["function"], false)
-			if err != nil {
-				return nil, err
+		opens := message
+		if !message && !opened[key] {
+			opens = !isNull(c["id"]) && string(c["id"]) != `""`
+			if !opens {
+				said, err := uniformFunction(c["function"], false)
+				if err != nil {
+					return nil, err
+				}
+				opens = said != nil
 			}
-			opens = said != nil
-		}
-		if opens && !message {
-			opened[key] = true
+			if opens {
+				opened[key] = true
+			}
 		}
 		fn, err := uniformFunction(c["function"], opens)
 		if err != nil {
@@ -138,4 +143,4 @@ func uniformFunction(raw json.RawMessage, opens bool) (json.RawMessage, error) {
 	return out.Bytes(), nil
 }
 
-func jsonString(s string) json.RawMessage { return json.RawMessage(strconv.Quote(s)) }
+func jsonString(s string) json.RawMessage { return json.RawMessage(jsonx.Encode(s)) }

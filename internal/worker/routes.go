@@ -31,7 +31,7 @@ const (
 	SpeechPattern         = "POST /v1/audio/speech"
 )
 
-var VeilPatterns = []string{ChatPattern, CompactPattern, MessagesPattern, ResponsesPattern}
+var VeilPatterns = []string{ChatPattern, CompactPattern, MessagesPattern, TokenCountPattern, ResponsesPattern}
 
 // Dialects are the chat routes whose clients speak a wire format other than Chat Completions, by route pattern. The
 // relay and the door write their refusals on such a route in its dialect's envelope.

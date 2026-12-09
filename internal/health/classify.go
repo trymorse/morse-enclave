@@ -47,15 +47,15 @@ var byCode = map[string]Outcome{
 	apierr.ErrPromptCheckDown.Code: ClientError,
 }
 
-var breaksMidstream = map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, UpstreamUnavailable: true}
+var breaksMidstream = map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, UpstreamUnavailable: true, UpstreamQuota: true}
 
-var failsOver = map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, Unattested: true, ContextOverflow: true}
+var failsOver = map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, Unattested: true, ContextOverflow: true}
 
 // tripsBreaker holds MidstreamBreak although it never fails over: the reply that broke stays with its client, but a host
 // that breaks every stream after its first chunk is as broken as one that fails before it, and only an open circuit
 // keeps the next turns, its home's among them, off it.
 // It holds Malformed for the same reason: the client kept the reply, and a host that sends unusable calls is broken.
-var tripsBreaker = map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, MidstreamBreak: true, Unattested: true, Malformed: true}
+var tripsBreaker = map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, MidstreamBreak: true, Unattested: true, Malformed: true}
 
 func (o Outcome) FailsOver() bool { return failsOver[o] }
 

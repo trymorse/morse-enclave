@@ -300,7 +300,7 @@ func (p *Pool) recordOutcome(a attemptSlot, outcome health.Outcome) {
 		st.record(recorded{at: now, failed: true})
 		st.streak++
 		if st.phase == breakerClosed {
-			if outcome == health.UpstreamUnavailable || st.streak >= faultStreakThreshold || st.faultsWithin(now) >= faultWindowThreshold {
+			if outcome == health.UpstreamUnavailable || outcome == health.UpstreamQuota || st.streak >= faultStreakThreshold || st.faultsWithin(now) >= faultWindowThreshold {
 				st.wait = initialBackoff(outcome)
 				st.opens++
 				st.phase = breakerOpen
@@ -334,28 +334,32 @@ func (st *slotState) faultsWithin(now time.Time) int {
 	return n
 }
 
-func tripsKeyBreaker(o health.Outcome) bool {
-	switch o {
-	case health.UpstreamUnavailable, health.UpstreamBusy, health.UpstreamError,
-		health.Unreachable, health.Stalled, health.MidstreamBreak, health.Malformed:
-		return true
-	default:
-		return false
-	}
+var keyBreakerOutcomes = map[health.Outcome]bool{
+	health.UpstreamUnavailable: true,
+	health.UpstreamQuota:       true,
+	health.UpstreamBusy:        true,
+	health.UpstreamError:       true,
+	health.Unreachable:         true,
+	health.Stalled:             true,
+	health.MidstreamBreak:      true,
+	health.Malformed:           true,
 }
 
-func failsOverKey(o health.Outcome) bool {
-	switch o {
-	case health.UpstreamBusy, health.UpstreamUnavailable, health.UpstreamError,
-		health.Unreachable, health.Stalled:
-		return true
-	default:
-		return false
-	}
+var keyFailoverOutcomes = map[health.Outcome]bool{
+	health.UpstreamBusy:        true,
+	health.UpstreamUnavailable: true,
+	health.UpstreamQuota:       true,
+	health.UpstreamError:       true,
+	health.Unreachable:         true,
+	health.Stalled:             true,
 }
+
+func tripsKeyBreaker(o health.Outcome) bool { return keyBreakerOutcomes[o] }
+
+func failsOverKey(o health.Outcome) bool { return keyFailoverOutcomes[o] }
 
 func initialBackoff(o health.Outcome) time.Duration {
-	if o == health.UpstreamUnavailable {
+	if o == health.UpstreamUnavailable || o == health.UpstreamQuota {
 		return unavailableInitialBackoff
 	}
 	return faultInitialBackoff

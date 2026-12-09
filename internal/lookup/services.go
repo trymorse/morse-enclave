@@ -1,6 +1,7 @@
 package lookup
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"time"
@@ -17,15 +18,25 @@ type Service struct {
 	Limit      limits.SharedLimit
 	AuthHeader http.Header
 	AuthQuery  url.Values
+	Source     Source
+}
+
+const MapService = "map"
+
+type Source interface {
+	Allows(path string) bool
+	ContentType(path string) string
+	Get(ctx context.Context, path string) ([]byte, error)
 }
 
 type Keys struct {
 	CoinGecko string
 	OpenAlex  string
+	Map       Source
 }
 
 func Services(k Keys) map[string]Service {
-	return map[string]Service{
+	services := map[string]Service{
 		"wikipedia": {
 			Base:  "https://en.wikipedia.org",
 			Paths: []string{"/w/api.php"},
@@ -54,6 +65,12 @@ func Services(k Keys) map[string]Service {
 		"coingecko": coinGecko(k.CoinGecko),
 		"openalex":  openAlex(k.OpenAlex),
 	}
+	if k.Map != nil {
+		// why: one map view asks for a few dozen squares at once and the store sets no rate of its own; the squares are
+		// fixed for as long as the archive is, so a day's copy is as good as a fresh one.
+		services[MapService] = Service{Source: k.Map, TTL: fixed(24 * time.Hour), Limit: shared("map", 30_000)}
+	}
+	return services
 }
 
 var coinGeckoPaths = []string{"/api/v3/search", "/api/v3/simple/price", "/api/v3/coins/markets"}

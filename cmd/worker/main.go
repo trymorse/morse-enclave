@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -8,6 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"morse/backend/internal/basemap"
+	"morse/backend/internal/baseurl"
+	"morse/backend/internal/objectstore"
 	"net/http"
 	"os"
 	"os/signal"
@@ -201,7 +205,11 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	if err != nil {
 		return built{}, err
 	}
-	services := lookup.Services(lookup.Keys{CoinGecko: getenv("COINGECKO_API_KEY"), OpenAlex: getenv("OPENALEX_API_KEY")})
+	mapStore, err := mapStoreFrom(getenv, client)
+	if err != nil {
+		return built{}, err
+	}
+	services := lookup.Services(lookup.Keys{CoinGecko: getenv("COINGECKO_API_KEY"), OpenAlex: getenv("OPENALEX_API_KEY"), Map: mapStore})
 	pluginRelay, err := pluginsIn(attester, getenv, environment)
 	if err != nil {
 		return built{}, err
@@ -452,4 +460,19 @@ func logVeilFailures(ctx context.Context, veil *worker.PrivacyVeil, log *logger)
 			return
 		}
 	}
+}
+
+func mapStoreFrom(getenv func(string) string, client *http.Client) (lookup.Source, error) {
+	raw, access, secret := getenv("MAP_STORE_URL"), getenv("MAP_STORE_ACCESS_KEY_ID"), getenv("MAP_STORE_SECRET_ACCESS_KEY")
+	if raw == "" && access == "" && secret == "" {
+		return nil, nil
+	}
+	if raw == "" || access == "" || secret == "" {
+		return nil, errors.New("MAP_STORE_URL, MAP_STORE_ACCESS_KEY_ID and MAP_STORE_SECRET_ACCESS_KEY are set together or not at all")
+	}
+	u, err := baseurl.Parse("MAP_STORE_URL", "https://<account>.r2.cloudflarestorage.com/<bucket>", raw)
+	if err != nil {
+		return nil, err
+	}
+	return basemap.FromBucket(&objectstore.Bucket{Endpoint: u, Region: cmp.Or(getenv("MAP_STORE_REGION"), "auto"), AccessKey: access, SecretKey: secret, Client: client}, time.Now), nil
 }

@@ -91,6 +91,8 @@ func (it *outItem) object(status string) map[string]any {
 			call["input"] = ""
 		case it.custom:
 			call["input"] = customInput(text)
+		case status == "completed":
+			call["arguments"] = functionArguments(text)
 		default:
 			call["arguments"] = text
 		}
@@ -117,6 +119,13 @@ func outputText(text string) map[string]any {
 
 func summaryText(text string) map[string]any {
 	return map[string]any{"type": "summary_text", "text": text}
+}
+
+func functionArguments(text string) string {
+	if text == "" {
+		return "{}"
+	}
+	return text
 }
 
 func customInput(arguments string) string {
@@ -322,6 +331,11 @@ func (e *encoder) done(it *outItem, status string) []dialect.Event {
 		events = append(events,
 			e.event("response.custom_tool_call_input.delta", with(map[string]any{"delta": input})),
 			e.event("response.custom_tool_call_input.done", with(map[string]any{"input": input})))
+	case status == "completed" && text == "":
+		args := functionArguments(text)
+		events = append(events,
+			e.event("response.function_call_arguments.delta", with(map[string]any{"delta": args})),
+			e.event("response.function_call_arguments.done", with(map[string]any{"name": it.name, "arguments": args})))
 	default:
 		events = append(events, e.event("response.function_call_arguments.done", with(map[string]any{"name": it.name, "arguments": text})))
 	}

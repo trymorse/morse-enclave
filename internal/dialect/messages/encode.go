@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"morse/backend/internal/apierr"
@@ -47,6 +48,11 @@ const (
 	toolBlock
 )
 
+type pendingTool struct {
+	id, name string
+	args     strings.Builder
+}
+
 type encoder struct {
 	id, model    string
 	showThinking bool
@@ -54,6 +60,8 @@ type encoder struct {
 	open         blockKind
 	opened       int
 	openTool     int
+	pendingTools map[int]*pendingTool
+	pendingOrder []int
 	finish       chat.Finish
 	now          func() time.Time
 	lastSent     time.Time
@@ -64,7 +72,7 @@ type encoder struct {
 const pingAfter = 15 * time.Second
 
 func newEncoder(model string, showThinking bool) *encoder {
-	return &encoder{id: "msg_" + rand.Text(), model: model, showThinking: showThinking, now: time.Now}
+	return &encoder{id: "msg_" + rand.Text(), model: model, showThinking: showThinking, pendingTools: map[int]*pendingTool{}, now: time.Now}
 }
 
 func event(name string, data any) dialect.Event {
@@ -88,8 +96,66 @@ func (e *encoder) close() []dialect.Event {
 	if e.open == noBlock {
 		return nil
 	}
+	wasTool := e.open == toolBlock
 	e.open = noBlock
-	return []dialect.Event{event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.opened - 1})}
+	events := []dialect.Event{event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.opened - 1})}
+	if !wasTool || len(e.pendingOrder) == 0 {
+		return events
+	}
+	return append(events, e.flushPendingTools()...)
+}
+
+func (e *encoder) flushPendingTools() []dialect.Event {
+	events := make([]dialect.Event, 0, len(e.pendingOrder)*3)
+	for _, callIdx := range e.pendingOrder {
+		p := e.pendingTools[callIdx]
+		idx := e.opened
+		e.opened++
+		block := map[string]any{"type": "tool_use", "id": toolUseID(p.id), "name": p.name, "input": map[string]any{}}
+		events = append(events, event("content_block_start", map[string]any{"type": "content_block_start", "index": idx, "content_block": block}))
+		if p.args.Len() > 0 {
+			events = append(events, event("content_block_delta", map[string]any{"type": "content_block_delta", "index": idx, "delta": map[string]any{"type": "input_json_delta", "partial_json": p.args.String()}}))
+		}
+		events = append(events, event("content_block_stop", map[string]any{"type": "content_block_stop", "index": idx}))
+	}
+	clear(e.pendingTools)
+	e.pendingOrder = e.pendingOrder[:0]
+	return events
+}
+
+// why: Anthropic streams one content block at a time (start, deltas, stop). The first tool call streams live; any
+// concurrent tool call buffers until close so blocks never overlap and interleaved deltas never spawn blank blocks.
+func (e *encoder) toolCall(call dialect.ToolCall) ([]dialect.Event, bool) {
+	if e.open != toolBlock {
+		events := e.begin(toolBlock, map[string]any{"type": "tool_use", "id": toolUseID(call.ID), "name": call.Function.Name, "input": map[string]any{}})
+		e.openTool = call.Index
+		if call.Function.Arguments != "" {
+			events = append(events, e.delta(map[string]any{"type": "input_json_delta", "partial_json": call.Function.Arguments}))
+		}
+		return events, false
+	}
+	if call.Index == e.openTool {
+		if call.Function.Arguments == "" {
+			return nil, false
+		}
+		return []dialect.Event{e.delta(map[string]any{"type": "input_json_delta", "partial_json": call.Function.Arguments})}, false
+	}
+	p, ok := e.pendingTools[call.Index]
+	if !ok {
+		p = &pendingTool{id: call.ID, name: call.Function.Name}
+		e.pendingTools[call.Index] = p
+		e.pendingOrder = append(e.pendingOrder, call.Index)
+		p.args.WriteString(call.Function.Arguments)
+		return nil, true
+	}
+	if p.id == "" {
+		p.id = call.ID
+	}
+	if p.name == "" {
+		p.name = call.Function.Name
+	}
+	p.args.WriteString(call.Function.Arguments)
+	return nil, true
 }
 
 func (e *encoder) begin(kind blockKind, block map[string]any) []dialect.Event {
@@ -138,13 +204,9 @@ func (e *encoder) chunk(c chat.Chunk) []dialect.Event {
 			events = append(events, e.delta(map[string]any{"type": "text_delta", "text": text}))
 		}
 		for _, call := range d.ToolCalls {
-			if e.open != toolBlock || call.Index != e.openTool {
-				events = append(events, e.begin(toolBlock, map[string]any{"type": "tool_use", "id": toolUseID(call.ID), "name": call.Function.Name, "input": map[string]any{}})...)
-				e.openTool = call.Index
-			}
-			if call.Function.Arguments != "" {
-				events = append(events, e.delta(map[string]any{"type": "input_json_delta", "partial_json": call.Function.Arguments}))
-			}
+			ev, held := e.toolCall(call)
+			events = append(events, ev...)
+			hidden = hidden || held
 		}
 	}
 	if len(events) == 0 && hidden && e.now().Sub(e.lastSent) >= pingAfter {

@@ -23,6 +23,14 @@ const (
 	LeaseLowFunds
 	LeaseNoCalls
 	LeaseNoSlot
+	LeaseWarming
+	LeaseCheckoutStanding
+	LeaseCheckoutIneligible
+	LeaseCheckoutCapacity
+	LeaseCheckoutPaced
+	LeaseCheckoutReplan
+	LeaseCheckoutRefused
+	LeaseCheckoutError
 	leaseCount
 )
 
@@ -30,6 +38,9 @@ var leaseNames = enum.Names[Lease]{
 	LeaseHit: "hit", LeaseOff: "off", LeaseNoListener: "no_listener", LeaseNotKey: "not_key", LeaseNotCredit: "not_credit",
 	LeaseNotInference: "not_inference", LeaseSealedNonce: "sealed_nonce", LeaseNone: "none", LeaseExpired: "expired",
 	LeasePlanChanged: "plan_changed", LeaseLowFunds: "low_funds", LeaseNoCalls: "no_calls", LeaseNoSlot: "no_slot",
+	LeaseWarming: "warming", LeaseCheckoutStanding: "checkout_standing", LeaseCheckoutIneligible: "checkout_ineligible",
+	LeaseCheckoutCapacity: "checkout_at_capacity", LeaseCheckoutPaced: "checkout_paced", LeaseCheckoutReplan: "checkout_replan",
+	LeaseCheckoutRefused: "checkout_refused", LeaseCheckoutError: "checkout_error",
 }
 
 func (l Lease) String() string { return leaseNames.String(l) }

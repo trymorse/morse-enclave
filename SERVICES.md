@@ -40,6 +40,7 @@ Lookup tools:
 - Frankfurter, `api.frankfurter.dev`
 - CoinGecko, `api.coingecko.com` and `pro-api.coingecko.com`
 - OpenAlex, `api.openalex.org`
+- Morse's own map storage, a Cloudflare R2 bucket at `<account>.r2.cloudflarestorage.com`, for the OpenStreetMap squares and fonts of the map a places reply draws, and the place file and place-name index built from open Overture Maps data with OpenStreetMap opening hours. The app reads only squares and the first characters of a place name from it, sealed, and searches them on the device, so no search words reach the bucket or any vendor
 
 Attestation checks for the NEAR AI, Phala and Tinfoil enclaves:
 

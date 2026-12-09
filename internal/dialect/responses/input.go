@@ -35,6 +35,7 @@ type conversation struct {
 	out     []map[string]any
 	calling map[string]any
 	thought string
+	shown   []any
 }
 
 func conversationOf(instructions, input json.RawMessage) ([]map[string]any, error) {
@@ -63,17 +64,40 @@ func conversationOf(instructions, input json.RawMessage) ([]map[string]any, erro
 			return nil, err
 		}
 	}
+	c.flushToolImages()
 	return c.out, nil
 }
 
+func (c *conversation) flushToolImages() {
+	if len(c.shown) == 0 {
+		return
+	}
+	c.out = append(c.out, map[string]any{"role": "user", "content": c.shown})
+	c.shown = nil
+	c.calling = nil
+}
+
+func (c *conversation) attachThought() {
+	if c.calling == nil || c.thought == "" {
+		return
+	}
+	if prev, ok := c.calling["reasoning_content"].(string); ok && prev != "" {
+		c.calling["reasoning_content"] = prev + c.thought
+	} else {
+		c.calling["reasoning_content"] = c.thought
+	}
+	c.thought = ""
+}
+
 func (c *conversation) add(m map[string]any) {
+	if m["role"] != "tool" {
+		c.flushToolImages()
+	}
 	c.out = append(c.out, m)
 	c.calling = nil
 	if m["role"] == "assistant" {
 		c.calling = m
-		if c.thought != "" {
-			m["reasoning_content"] = c.thought
-		}
+		c.attachThought()
 	}
 	c.thought = ""
 }
@@ -124,6 +148,8 @@ func (c *conversation) call(it item, at, arguments string) error {
 	}
 	if c.calling == nil {
 		c.add(map[string]any{"role": "assistant", "content": nil})
+	} else {
+		c.attachThought()
 	}
 	calls, _ := c.calling["tool_calls"].([]any)
 	name := it.Name
@@ -134,26 +160,47 @@ func (c *conversation) call(it item, at, arguments string) error {
 	return nil
 }
 
+const (
+	imagesOfCall = "The image output of tool call %s:"
+	imagesFollow = "[This tool returned image output. It is attached in the next message.]"
+)
+
 func (c *conversation) output(it item, at string) error {
 	if it.CallID == "" {
 		return invalid(at+".call_id", "Missing required parameter: 'call_id'.")
 	}
 	var text string
+	var images []any
 	if json.Unmarshal(it.Output, &text) != nil {
 		parts, err := partsOf(it.Output, at+".output")
 		if err != nil {
 			return err
 		}
-		texts := make([]string, 0, len(parts))
+		texts := make([]string, 0, len(parts)+1)
 		for i, p := range parts {
-			if p.Type != "input_text" && p.Type != "output_text" || p.Text == nil {
-				return unsupported(fmt.Sprintf("%s.output[%d]", at, i), fmt.Sprintf("A tool output part of type %s is not supported: Morse takes text in a tool output. Send an image in a user message.", p.Type))
+			where := fmt.Sprintf("%s.output[%d]", at, i)
+			switch {
+			case (p.Type == "input_text" || p.Type == "output_text") && p.Text != nil:
+				texts = append(texts, *p.Text)
+			case p.Type == "input_image":
+				image, err := imageOf(p, where)
+				if err != nil {
+					return err
+				}
+				images = append(images, image)
+			default:
+				return unsupported(where, fmt.Sprintf("A tool output part of type %s is not supported: Morse takes input_text, output_text, and input_image (as a base64 data URL) in a tool output.", p.Type))
 			}
-			texts = append(texts, *p.Text)
+		}
+		if len(images) > 0 {
+			texts = append(texts, imagesFollow)
 		}
 		text = strings.Join(texts, "\n\n")
 	}
 	c.add(map[string]any{"role": "tool", "tool_call_id": it.CallID, "content": text})
+	if len(images) > 0 {
+		c.shown = append(append(c.shown, map[string]any{"type": "text", "text": fmt.Sprintf(imagesOfCall, it.CallID)}), images...)
+	}
 	return nil
 }
 
@@ -222,6 +269,7 @@ func (c *conversation) message(it item, at string) error {
 func (c *conversation) text(role, text string) {
 	if role == "assistant" && c.calling != nil && c.calling["content"] == nil {
 		c.calling["content"] = text
+		c.attachThought()
 		return
 	}
 	c.add(map[string]any{"role": role, "content": text})

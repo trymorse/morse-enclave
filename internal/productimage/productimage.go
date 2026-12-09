@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +40,7 @@ const (
 	timeout      = 5 * time.Second
 	maxRedirects = 3
 	maxLink      = 2048
+	smallerWidth = "1024"
 )
 
 // why: Cloudflare's bot wall answers a request with no User-Agent with 403 cf-mitigated: challenge, and serves an honest one.
@@ -85,6 +88,8 @@ func NewWith(resolver Resolver, dialer Dialer, trust *http.Transport) *Fetcher {
 		transport = &http.Transport{}
 	}
 	transport.Proxy = nil
+	// why: a custom DialContext turns HTTP/2 off unless asked for, and L.L.Bean's Akamai answers HTTP/1.1 with 403 Access Denied.
+	transport.ForceAttemptHTTP2 = true
 	transport.DisableKeepAlives = true
 	transport.ResponseHeaderTimeout = timeout
 	transport.DialContext = guardedDial(resolver, dialer)
@@ -153,10 +158,24 @@ func (f *Fetcher) fetch(ctx context.Context, link string) (string, string) {
 	if link == "" || len(link) > maxLink {
 		return "", StepLink
 	}
-	u, err := url.Parse(upgraded(link))
+	// why: BigCommerce's feed links can still hold the {:size} placeholder its storefront fills, and its CDN answers 404 to it.
+	u, err := url.Parse(upgraded(strings.ReplaceAll(link, "{:size}", "original")))
 	if err != nil || !allowedLink(u) {
 		return "", StepLink
 	}
+	data, step := f.get(ctx, u)
+	if step != StepPixels {
+		return data, step
+	}
+	// why: a photo past the pixel cap is stored large, and the shop's image service sends a smaller copy when asked for one.
+	smaller, ok := smallerLink(u)
+	if !ok {
+		return "", StepPixels
+	}
+	return f.get(ctx, smaller)
+}
+
+func (f *Fetcher) get(ctx context.Context, u *url.URL) (string, string) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// why: upstream.Do never follows a redirect, so each hop is read here and held to the same link rule as the first;
@@ -197,6 +216,26 @@ func (f *Fetcher) fetch(ctx context.Context, link string) (string, string) {
 		return "", StepDecode
 	}
 	return shrink(body)
+}
+
+// why: Shopify serves the size a file name names (photo_4000x.jpg, photo_1024x768.jpg) whatever width the query asks for.
+var shopifySize = regexp.MustCompile(`_(\d+x\d*|x\d+)(\.[A-Za-z0-9]+)$`)
+
+// why: Shopify, Fastly's Image Optimizer and imgix all read a width query and scale the stored photo to it.
+func smallerLink(u *url.URL) (*url.URL, bool) {
+	out := *u
+	if strings.HasPrefix(u.Path, "/cdn/shop/") || u.Hostname() == "cdn.shopify.com" {
+		dir, file := path.Split(u.Path)
+		out.Path = dir + shopifySize.ReplaceAllString(file, "$2")
+		out.RawPath = ""
+	}
+	q := out.Query()
+	if q.Get("width") == smallerWidth && out.Path == u.Path {
+		return nil, false
+	}
+	q.Set("width", smallerWidth)
+	out.RawQuery = q.Encode()
+	return &out, true
 }
 
 func failedStep(ctx context.Context, err error) string {

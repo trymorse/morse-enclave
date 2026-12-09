@@ -98,7 +98,7 @@ type target struct {
 
 func (r *Relay) resolve(name, path, rawQuery string) (target, error) {
 	s, ok := r.services[name]
-	if !ok || !slices.Contains(s.Paths, "/"+path) {
+	if !ok || s.Source == nil && !slices.Contains(s.Paths, "/"+path) || s.Source != nil && !s.Source.Allows("/"+path) {
 		return target{}, ErrNotFound
 	}
 	if len(rawQuery) > maxQueryBytes {
@@ -111,7 +111,12 @@ func (r *Relay) resolve(name, path, rawQuery string) (target, error) {
 	for k := range s.AuthQuery {
 		query.Del(k)
 	}
-	return target{service: s, key: name + "/" + path + "?" + query.Encode(), query: query, path: path}, nil
+	key := name + "/" + path + "?" + query.Encode()
+	// why: a Source answers by path alone, so a query string on it must neither miss nor crowd the shared cache.
+	if s.Source != nil {
+		key = name + "/" + path
+	}
+	return target{service: s, key: key, query: query, path: path}, nil
 }
 
 func (r *Relay) Look(service, path, rawQuery string) (Lookup, error) {
@@ -123,6 +128,13 @@ func (r *Relay) Look(service, path, rawQuery string) (Lookup, error) {
 	return Lookup{Limit: t.service.Limit, Cached: hit}, nil
 }
 
+func (r *Relay) ContentType(service, path string) string {
+	if s, ok := r.services[service]; ok && s.Source != nil {
+		return s.Source.ContentType("/" + path)
+	}
+	return "application/json"
+}
+
 func (r *Relay) Get(ctx context.Context, service, path, rawQuery string) ([]byte, error) {
 	t, err := r.resolve(service, path, rawQuery)
 	if err != nil {
@@ -132,6 +144,14 @@ func (r *Relay) Get(ctx context.Context, service, path, rawQuery string) ([]byte
 		return body, nil
 	}
 	return r.flight.Do(ctx, t.key, callTimeout, func(ctx context.Context) ([]byte, error) {
+		if t.service.Source != nil {
+			body, err := t.service.Source.Get(ctx, "/"+t.path)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+			}
+			r.cache.put(t.key, body, r.now().Add(t.service.TTL(nil, r.now())))
+			return body, nil
+		}
 		body, ttl, err := r.call(ctx, t.service, "/"+t.path+"?"+withAuth(t.query, t.service.AuthQuery))
 		if err == nil && ttl > 0 {
 			r.cache.put(t.key, body, r.now().Add(ttl))

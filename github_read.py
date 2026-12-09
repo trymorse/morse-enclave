@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 
-# .github/scripts/gh-retry.sh holds the same delays and failures for gh calls; ci_public_scripts_test.go keeps them equal.
+# .github/scripts/server/gh-retry.sh holds the same delays and failures for gh calls; ci_public_scripts_test.go keeps them equal.
 GITHUB_RETRY_DELAYS = (2, 5)
 
 

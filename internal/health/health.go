@@ -69,6 +69,7 @@ const (
 	// records an Observation that ended OK with Malformed set under it (Recorded), so provider_health counts the
 	// malformed-reply rate that routing gate 3 demotes on.
 	Malformed
+	UpstreamQuota
 	outcomeCount
 )
 
@@ -78,7 +79,7 @@ var outcomeNames = enum.Names[Outcome]{
 	Unattested: "unattested", Retention: "retention", Deadline: "deadline", ClientCancel: "client_cancel",
 	Throttled: "throttled", Shutdown: "shutdown", ContentFilter: "content_filter", UpstreamRefused: "upstream_refused",
 	Stalled: "stalled", ContextOverflow: "context_overflow",
-	Malformed: "malformed",
+	Malformed: "malformed", UpstreamQuota: "upstream_quota",
 }
 
 func (o Outcome) String() string { return outcomeNames.String(o) }
@@ -111,6 +112,8 @@ type Observation struct {
 	// that set no stop string, since some hosts cut a call's arguments at the client's stop string.
 	// It travels as this flag, not as an outcome, so a relay that names no Malformed outcome still reads the trailer.
 	Malformed bool `json:",omitempty"`
+	// why: travels as a flag beside UpstreamUnavailable so an older relay reading the trailer still records the refusal.
+	QuotaRefused bool `json:",omitempty"`
 	// Window is the context window the host stated when it refused the prompt as too long (ContextOverflow), or 0
 	// when it stated none.
 	Window        int           `json:",omitempty"`
@@ -132,8 +135,11 @@ type Observation struct {
 
 // Recorded is the outcome the observation counts under: its own, or Malformed for an ok reply with an unusable call.
 func (o Observation) Recorded() Outcome {
-	if o.Outcome == OK && o.Malformed {
+	switch {
+	case o.Outcome == OK && o.Malformed:
 		return Malformed
+	case o.Outcome == UpstreamUnavailable && o.QuotaRefused:
+		return UpstreamQuota
 	}
 	return o.Outcome
 }

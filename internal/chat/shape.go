@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,8 @@ type jsonScanner struct {
 	values      int
 	depth       int
 	hasNonASCII bool
+	schemaKey   string
+	exactKeys   bool
 	keys        []keySpan
 	summary     messageSummary
 
@@ -175,7 +178,15 @@ func (s *jsonScanner) scanRootObject() (map[string]json.RawMessage, error) {
 				return nil, err
 			}
 		} else {
-			if err := s.scanValue(); err != nil {
+			switch keyStr {
+			case "tools":
+				s.schemaKey = "parameters"
+			case "response_format":
+				s.schemaKey = "schema"
+			}
+			err := s.scanValue()
+			s.schemaKey = ""
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -267,7 +278,8 @@ func (s *jsonScanner) scanObject() error {
 		if err != nil {
 			return err
 		}
-		if _, err := s.recordObjectKey(keyBase, &keySet, &complexKeys, kStart, kEnd, hasEsc, nonASCII, false); err != nil {
+		keyStr, err := s.recordObjectKey(keyBase, &keySet, &complexKeys, kStart, kEnd, hasEsc, nonASCII, s.schemaKey != "" && !s.exactKeys)
+		if err != nil {
 			return err
 		}
 		s.skipWS()
@@ -276,7 +288,13 @@ func (s *jsonScanner) scanObject() error {
 		}
 		s.pos++
 		s.skipWS()
-		if err := s.scanValue(); err != nil {
+		prevExact := s.exactKeys
+		if s.schemaKey != "" && keyStr == s.schemaKey {
+			s.exactKeys = true
+		}
+		err = s.scanValue()
+		s.exactKeys = prevExact
+		if err != nil {
 			return err
 		}
 		s.skipWS()
@@ -342,7 +360,7 @@ func (s *jsonScanner) recordObjectKey(keyBase int, keySet *map[string]struct{}, 
 		existing := s.keys[keyBase:]
 		if *keySet == nil && len(existing) < 16 {
 			for _, prev := range existing {
-				if asciiEqualFold(s.raw[prev.start:prev.end], inner) {
+				if s.sameKey(s.raw[prev.start:prev.end], inner) {
 					return "", strictjson.ErrDuplicateKey
 				}
 			}
@@ -357,7 +375,7 @@ func (s *jsonScanner) recordObjectKey(keyBase int, keySet *map[string]struct{}, 
 	if *keySet == nil {
 		*keySet = make(map[string]struct{}, len(s.keys)-keyBase+8)
 		for _, prev := range s.keys[keyBase:] {
-			(*keySet)[foldASCIIOrUnicode(string(s.raw[prev.start:prev.end]))] = struct{}{}
+			(*keySet)[s.normalizeKey(string(s.raw[prev.start:prev.end]))] = struct{}{}
 		}
 		s.keys = s.keys[:keyBase]
 	}
@@ -372,12 +390,26 @@ func (s *jsonScanner) recordObjectKey(keyBase int, keySet *map[string]struct{}, 
 	} else {
 		key = string(inner)
 	}
-	folded := strings.Map(foldRune, key)
-	if _, seen := (*keySet)[folded]; seen {
+	norm := s.normalizeKey(key)
+	if _, seen := (*keySet)[norm]; seen {
 		return "", strictjson.ErrDuplicateKey
 	}
-	(*keySet)[folded] = struct{}{}
+	(*keySet)[norm] = struct{}{}
 	return key, nil
+}
+
+func (s *jsonScanner) sameKey(a, b []byte) bool {
+	if s.exactKeys {
+		return bytes.Equal(a, b)
+	}
+	return asciiEqualFold(a, b)
+}
+
+func (s *jsonScanner) normalizeKey(key string) string {
+	if s.exactKeys {
+		return key
+	}
+	return foldASCIIOrUnicode(key)
 }
 
 func (s *jsonScanner) scanStringBounds() (start, end int, hasEsc, nonASCII bool, err error) {
