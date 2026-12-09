@@ -11,6 +11,7 @@ import (
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/chat"
+	"morse/backend/internal/dialect"
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/health"
 	"morse/backend/internal/strictjson"
@@ -29,27 +30,48 @@ var (
 var ErrVideoExpired = apierr.Invalid(http.StatusGone, "video_expired", "The video was deleted: videos are kept for an hour after they finish at most, and go sooner once the app that made one has saved it, or an API key has downloaded it whole.")
 
 func refuse(ctx context.Context, w http.ResponseWriter, err error) {
+	refusal, wait, send := mappedRefusal(ctx, err)
+	if !send {
+		return
+	}
+	if wait > 0 {
+		apierr.SetRetryAfter(w, wait)
+	}
+	apierr.WriteError(w, refusal)
+}
+
+func refuseAfterKeepalive(ctx context.Context, rw *replyWriter, encoder dialect.Encoder, err error) {
+	refusal, _, send := mappedRefusal(ctx, err)
+	if !send {
+		return
+	}
+	es := &eventStream{w: rw, rc: http.NewResponseController(rw)}
+	_ = es.events(encoder.Failed(refusal))
+}
+
+func mappedRefusal(ctx context.Context, err error) (apierr.Error, time.Duration, bool) {
 	end, cut := cutOf(ctx, nil)
 	cutByShutdown := cut && end == cutByProxy
 	clientHungUpOrTimedOut := cut && !cutByShutdown
 	var refusal apierr.Error
 	switch {
 	case cutByShutdown:
-		apierr.WriteError(w, apierr.ErrShuttingDown)
+		return apierr.ErrShuttingDown, 0, true
 	case errors.As(err, &refusal):
+		var wait time.Duration
 		if waits, ok := errors.AsType[interface {
 			error
 			Wait() time.Duration
 		}](err); ok {
-			apierr.SetRetryAfter(w, waits.Wait())
+			wait = waits.Wait()
 		}
-		apierr.WriteError(w, refusal)
+		return refusal, wait, true
 	case errors.Is(err, e2ee.ErrNotApplied), errors.Is(err, chat.ErrUnsealedReply):
-		apierr.WriteError(w, ErrE2EENotApplied)
+		return ErrE2EENotApplied, 0, true
 	case clientHungUpOrTimedOut:
-		return
+		return apierr.Error{}, 0, false
 	default:
-		apierr.WriteError(w, apierr.ErrUpstream)
+		return apierr.ErrUpstream, 0, true
 	}
 }
 

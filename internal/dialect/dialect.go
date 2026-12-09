@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/billing/money"
 	"morse/backend/internal/chat"
 )
 
@@ -44,22 +45,26 @@ type Event struct {
 // completes or Failed once it fails after it began. A reply that does not stream is written whole by Whole.
 type Encoder interface {
 	Chunk(c chat.Chunk) []Event
-	End(usage chat.Usage) []Event
+	End(usage chat.Usage, cost *money.Micros) []Event
 	Failed(e apierr.Error) []Event
-	Whole(c chat.Chunk, usage chat.Usage) []byte
+	Whole(c chat.Chunk, usage chat.Usage, cost *money.Micros) []byte
 }
 
 type ChatCompletions struct{}
 
 func (ChatCompletions) Chunk(c chat.Chunk) []Event { return []Event{{Data: chunkBytes(c)}} }
 
-func (ChatCompletions) End(chat.Usage) []Event { return []Event{{Data: []byte("[DONE]")}} }
+func (ChatCompletions) End(chat.Usage, *money.Micros) []Event {
+	return []Event{{Data: []byte("[DONE]")}}
+}
 
 func (ChatCompletions) Failed(e apierr.Error) []Event {
 	return []Event{{Data: e.Envelope(), Unpadded: true}}
 }
 
-func (ChatCompletions) Whole(c chat.Chunk, _ chat.Usage) []byte { return chunkBytes(c) }
+func (ChatCompletions) Whole(c chat.Chunk, _ chat.Usage, _ *money.Micros) []byte {
+	return chunkBytes(c)
+}
 
 func chunkBytes(c chat.Chunk) []byte {
 	var b bytes.Buffer
@@ -73,11 +78,13 @@ func ParseEnvelope(status int, body []byte) (apierr.Error, bool) {
 	var envelope struct {
 		Type  string `json:"type"`
 		Error *struct {
-			Message string  `json:"message"`
-			Type    string  `json:"type"`
-			Param   *string `json:"param"`
-			Code    string  `json:"code"`
-			Reason  string  `json:"reason"`
+			Message         string  `json:"message"`
+			Type            string  `json:"type"`
+			Param           *string `json:"param"`
+			Code            string  `json:"code"`
+			Reason          string  `json:"reason"`
+			RequiredMicros  *int64  `json:"required_micros"`
+			AvailableMicros *int64  `json:"available_micros"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &envelope) != nil || envelope.Error == nil || envelope.Type != "" {
@@ -87,6 +94,12 @@ func ParseEnvelope(status int, body []byte) (apierr.Error, bool) {
 	refusal := apierr.Error{Status: status, Type: e.Type, Code: e.Code, Message: e.Message, Reason: e.Reason}
 	if e.Param != nil {
 		refusal.Param = *e.Param
+	}
+	if e.RequiredMicros != nil {
+		refusal.Shortfall = &apierr.BalanceShortfall{
+			RequiredMicros:  *e.RequiredMicros,
+			AvailableMicros: e.AvailableMicros,
+		}
 	}
 	return refusal, true
 }

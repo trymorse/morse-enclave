@@ -13,9 +13,10 @@ type Role uint8
 const (
 	RoleMain Role = iota
 	RoleBackup
+	RoleUltra
 )
 
-var roleNames = enum.Names[Role]{RoleMain: "main", RoleBackup: "backup"}
+var roleNames = enum.Names[Role]{RoleMain: "main", RoleBackup: "backup", RoleUltra: "ultra"}
 
 func ParseRole(name string) (Role, error) {
 	r, ok := roleNames.Parse(name)

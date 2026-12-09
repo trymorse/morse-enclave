@@ -45,7 +45,7 @@ func streamed(t *testing.T, e dialect.Encoder, chunks []string, u chat.Usage) []
 	for _, c := range chunks {
 		evs = append(evs, e.Chunk(chunk(c))...)
 	}
-	return events(t, append(evs, e.End(u)...))
+	return events(t, append(evs, e.End(u, nil)...))
 }
 
 func types(events []map[string]any) string {
@@ -197,7 +197,7 @@ func TestZeroArgFunctionCallEmitsEmptyJSONObjectArguments(t *testing.T) {
 	}, chat.Usage{PromptTokens: 4, CompletionTokens: 2})
 	assertZeroArgStreamEvents(t, got)
 
-	wholeBody := newEncoder(echo{model: "glm-5.3"}).Whole(chunk(`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_zero","type":"function","function":{"name":"get_time","arguments":""}}]},"finish_reason":"tool_calls"}]}`), chat.Usage{})
+	wholeBody := newEncoder(echo{model: "glm-5.3"}).Whole(chunk(`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_zero","type":"function","function":{"name":"get_time","arguments":""}}]},"finish_reason":"tool_calls"}]}`), chat.Usage{}, nil)
 	var whole struct {
 		Output []struct {
 			Arguments string `json:"arguments"`
@@ -265,7 +265,7 @@ func TestIncompleteOrFailedZeroArgFunctionCallKeepsEmptyArguments(t *testing.T) 
 	}, chat.Usage{PromptTokens: 4, CompletionTokens: 2})
 	assertEmptyArgEvents(t, truncated, "response.incomplete")
 
-	wholeBody := newEncoder(echo{model: "glm-5.3"}).Whole(chunk(`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_cut","type":"function","function":{"name":"get_time","arguments":""}}]},"finish_reason":"length"}]}`), chat.Usage{})
+	wholeBody := newEncoder(echo{model: "glm-5.3"}).Whole(chunk(`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_cut","type":"function","function":{"name":"get_time","arguments":""}}]},"finish_reason":"length"}]}`), chat.Usage{}, nil)
 	var whole struct {
 		Output []struct {
 			Arguments string `json:"arguments"`

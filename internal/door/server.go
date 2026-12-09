@@ -25,6 +25,7 @@ import (
 	"morse/backend/internal/enum"
 	"morse/backend/internal/seal"
 	"morse/backend/internal/upstream"
+	"morse/backend/internal/uuid"
 	"morse/backend/internal/worker"
 )
 
@@ -139,39 +140,43 @@ func sealedLimit(pattern string) int64 {
 var sealedMethod, sealedPath, _ = strings.Cut(seal.Endpoint, " ")
 
 type limits struct {
-	proxyHeader time.Duration
-	holdSeconds int
-	header      time.Duration
-	bodyGrace   time.Duration
-	bodyRamp    time.Duration
-	bodyRate    int64
-	idle        time.Duration
-	bodyBytes   int64
-	clientBytes int64
-	smallBody   int64
-	smallBytes  int64
-	smallClient int64
-	conns       int
-	line        int
-	clientConns int
-	replyStall  time.Duration
-	relayIdle   time.Duration
-	relayAnswer time.Duration
+	proxyHeader    time.Duration
+	holdSeconds    int
+	header         time.Duration
+	bodyGrace      time.Duration
+	bodyRamp       time.Duration
+	bodyRate       int64
+	idle           time.Duration
+	bodyBytes      int64
+	clientBytes    int64
+	smallBody      int64
+	smallBytes     int64
+	smallClient    int64
+	conns          int
+	line           int
+	clientConns    int
+	requests       int
+	clientRequests int
+	replyStall     time.Duration
+	relayIdle      time.Duration
+	relayAnswer    time.Duration
 }
 
 const (
-	maxBodyBytesInFlight = 8 * seal.MaxBody
+	maxBodyBytesInFlight = 4 * seal.MaxBody
 	maxClientBodyBytes   = maxBodyBytesInFlight / 4
 	maxSmallBody         = 1 << 20
 	maxSmallBytes        = 64 * maxSmallBody
 	maxClientSmallBytes  = 2 * maxSmallBody
-	minBodyRate          = 16 << 10
-	maxConnections       = 512
+	minBodyRate          = 18 << 10
+	maxConnections       = 2560
 	maxUnnamed           = 1024
-	maxClientConnections = 16
+	maxClientConnections = 80
+	maxRequests          = 2048
+	maxClientRequests    = 64
 )
 
-var defaultLimits = limits{proxyHeader: 5 * time.Second, holdSeconds: 1, header: 10 * time.Second, bodyGrace: 5 * time.Second, bodyRamp: 3 * time.Second, bodyRate: minBodyRate, idle: 15 * time.Second, bodyBytes: maxBodyBytesInFlight, clientBytes: maxClientBodyBytes, smallBody: maxSmallBody, smallBytes: maxSmallBytes, smallClient: maxClientSmallBytes, conns: maxConnections, line: maxUnnamed, clientConns: maxClientConnections, replyStall: 10 * time.Second, relayIdle: 30 * time.Second, relayAnswer: 31 * time.Minute}
+var defaultLimits = limits{proxyHeader: 5 * time.Second, holdSeconds: 1, header: 10 * time.Second, bodyGrace: 5 * time.Second, bodyRamp: 3 * time.Second, bodyRate: minBodyRate, idle: 15 * time.Second, bodyBytes: maxBodyBytesInFlight, clientBytes: maxClientBodyBytes, smallBody: maxSmallBody, smallBytes: maxSmallBytes, smallClient: maxClientSmallBytes, conns: maxConnections, line: maxUnnamed, clientConns: maxClientConnections, requests: maxRequests, clientRequests: maxClientRequests, replyStall: 10 * time.Second, relayIdle: 30 * time.Second, relayAnswer: 31 * time.Minute}
 
 const (
 	maxHeaderBytes = 16 << 10
@@ -268,17 +273,53 @@ func (f *flight) release() {
 }
 
 var (
-	errNoBearer         = apierr.Invalid(http.StatusUnauthorized, "invalid_api_key", "This request carries no API key in a form Morse reads. Send the key in the Authorization header as Bearer <key>, or in the x-api-key header.")
-	errBodiesInFlight   = apierr.Error{Status: http.StatusServiceUnavailable, Type: "server_error", Code: "server_busy", Message: "The door is reading as many request bodies as it can hold, from this address or from all. Retry after the time in the Retry-After header."}
-	errClientUnknown    = apierr.Error{Status: http.StatusInternalServerError, Type: "server_error", Code: "door_client_unknown", Message: "The door could not tell which address the request came from."}
-	errBodyUnread       = apierr.Invalid(http.StatusBadRequest, "invalid_request_body", "The request body could not be read.")
-	errPlainBody        = apierr.Invalid(http.StatusBadRequest, "invalid_request_body", "The door forwards a GET only without a body.")
-	errBodyTimeout      = apierr.Invalid(http.StatusRequestTimeout, "request_timeout", "The request body arrived slower than the door's floor rate.")
-	errRelayUnreachable = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "upstream_unreachable", Message: "The relay behind the door could not be reached."}
-	errReplyUnsealed    = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "sealed_reply_missing", Message: "The relay answered without sealing its reply."}
-	errHeadTooLarge     = apierr.Invalid(http.StatusRequestURITooLong, "request_head_too_large", "The request's path, content headers and privacy_veil are too long to seal.")
-	errReplyInvalid     = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "sealed_reply_invalid", Message: "The relay's sealed reply does not open."}
+	errNoBearer           = apierr.Invalid(http.StatusUnauthorized, "invalid_api_key", "This request carries no API key in a form Morse reads. Send the key in the Authorization header as Bearer <key>, or in the x-api-key header.")
+	errIPConcurrencyLimit = apierr.Error{Status: http.StatusTooManyRequests, Type: "rate_limit_error", Code: "ip_concurrency_limit_exceeded", Message: "Too many concurrent requests from this address. Retry after the time in the Retry-After header."}
+	errDoorRequestsFull   = apierr.Error{Status: http.StatusServiceUnavailable, Type: "server_error", Code: "server_busy", Message: "The door is serving as many concurrent requests as it can hold. Retry after the time in the Retry-After header."}
+	errBodiesInFlight     = apierr.Error{Status: http.StatusServiceUnavailable, Type: "server_error", Code: "server_busy", Message: "The door is reading as many request bodies as it can hold, from this address or from all. Retry after the time in the Retry-After header."}
+	errClientUnknown      = apierr.Error{Status: http.StatusInternalServerError, Type: "server_error", Code: "door_client_unknown", Message: "The door could not tell which address the request came from."}
+	errBodyUnread         = apierr.Invalid(http.StatusBadRequest, "invalid_request_body", "The request body could not be read.")
+	errPlainBody          = apierr.Invalid(http.StatusBadRequest, "invalid_request_body", "The door forwards a GET only without a body.")
+	errBodyTimeout        = apierr.Invalid(http.StatusRequestTimeout, "request_timeout", "The request body arrived slower than the door's floor rate.")
+	errRelayUnreachable   = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "upstream_unreachable", Message: "The relay behind the door could not be reached."}
+	errReplyUnsealed      = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "sealed_reply_missing", Message: "The relay answered without sealing its reply."}
+	errHeadTooLarge       = apierr.Invalid(http.StatusRequestURITooLong, "request_head_too_large", "The request's path, content headers and privacy_veil are too long to seal.")
+	errReplyInvalid       = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "sealed_reply_invalid", Message: "The relay's sealed reply does not open."}
 )
+
+type requestGate struct {
+	mu      sync.Mutex
+	held    int
+	total   int
+	share   int
+	clients map[netip.Prefix]int
+}
+
+func (g *requestGate) take(client netip.Prefix) (ConnectionRefusal, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.clients[client] >= g.share {
+		return ClientRequestsFull, false
+	}
+	if g.held >= g.total {
+		return DoorRequestsFull, false
+	}
+	if g.clients == nil {
+		g.clients = map[netip.Prefix]int{}
+	}
+	g.held++
+	g.clients[client]++
+	return 0, true
+}
+
+func (g *requestGate) give(client netip.Prefix) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.held--
+	if g.clients[client]--; g.clients[client] == 0 {
+		delete(g.clients, client)
+	}
+}
 
 type Server struct {
 	door     *Door
@@ -292,6 +333,7 @@ type Server struct {
 	limits   limits
 	now      func() time.Time
 	budget   budget
+	requests requestGate
 	entrance *entrance
 	closed   chan struct{}
 	once     sync.Once
@@ -335,10 +377,26 @@ func NewServer(c Config) (*Server, error) {
 		mux.HandleFunc(clip.UploadPattern, s.receiveClip(c.Clips))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		refuseOwn(w, apierr.Invalid(http.StatusNotFound, "not_found", s.notServed(r)))
+		s.refuseOwn(w, r, apierr.Invalid(http.StatusNotFound, "not_found", s.notServed(r)))
 	})
-	s.server = &http.Server{Handler: mux, TLSConfig: &tls.Config{GetCertificate: c.Door.certificate, MinVersion: tls.VersionTLS12}, MaxHeaderBytes: maxHeaderBytes, Protocols: new(http.Protocols)}
+	s.server = &http.Server{
+		Handler:        mux,
+		TLSConfig:      &tls.Config{GetCertificate: c.Door.certificate, MinVersion: tls.VersionTLS12},
+		MaxHeaderBytes: maxHeaderBytes,
+		Protocols:      new(http.Protocols),
+		HTTP2: &http.HTTP2Config{
+			MaxConcurrentStreams:          100,
+			MaxReadFrameSize:              64 << 10,
+			MaxDecoderHeaderTableSize:     16 << 10,
+			MaxReceiveBufferPerStream:     256 << 10,
+			MaxReceiveBufferPerConnection: 2 << 20,
+			SendPingTimeout:               30 * time.Second,
+			PingTimeout:                   15 * time.Second,
+			WriteByteTimeout:              s.limits.replyStall,
+		},
+	}
 	s.server.Protocols.SetHTTP1(true)
+	s.server.Protocols.SetHTTP2(true)
 	return s, nil
 }
 
@@ -382,6 +440,10 @@ func (s *Server) serve(ln net.Listener) error {
 	e.most, e.line, e.share = s.limits.conns, s.limits.line, s.limits.clientConns
 	s.server.ConnState, s.server.ConnContext = s.entrance.track, withConn
 	s.server.ReadHeaderTimeout, s.server.ReadTimeout, s.server.IdleTimeout = s.limits.header, s.limits.header, s.limits.idle
+	if s.server.HTTP2 != nil {
+		s.server.HTTP2.WriteByteTimeout = s.limits.replyStall
+	}
+	s.requests.total, s.requests.share = s.limits.requests, s.limits.clientRequests
 	relay := s.client.Transport.(*http.Transport)
 	relay.IdleConnTimeout, relay.ResponseHeaderTimeout = s.limits.relayIdle, s.limits.relayAnswer
 	s.budget.small.most, s.budget.small.total, s.budget.small.share = s.limits.smallBody, s.limits.smallBytes, s.limits.smallClient
@@ -406,29 +468,48 @@ func (s *Server) pass(pattern string, rt route) http.HandlerFunc {
 		apiKeyAsBearer(r.Header)
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil {
-			refuseOwn(w, errClientUnknown)
+			s.refuseOwn(w, r, errClientUnknown)
 			return
 		}
+		client := clientOf(peer.Addr())
+		if why, ok := s.requests.take(client); !ok {
+			s.reports.ConnectionRefused(why)
+			apierr.SetRetryAfter(w, time.Second)
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			if why == DoorRequestsFull {
+				s.refuseOwn(w, r, errDoorRequestsFull)
+			} else {
+				s.refuseOwn(w, r, errIPConcurrencyLimit)
+			}
+			return
+		}
+		defer s.requests.give(client)
 		var body seal.Inner
-		f := &flight{budget: &s.budget, client: clientOf(peer.Addr())}
+		f := &flight{budget: &s.budget, client: client}
 		defer f.release()
 		if rt.passage == plainPassage && r.ContentLength != 0 {
-			refuseOwn(w, errPlainBody)
+			s.refuseOwn(w, r, errPlainBody)
 			return
 		}
 		if rt.passage == sealedPassage || rt.passage == carriedPassage {
 			if !bearerShaped(r.Header) {
-				refuseOwn(w, errNoBearer)
+				s.refuseOwn(w, r, errNoBearer)
 				return
 			}
 			if body, err = s.readBody(w, r, rt.limit, f); err != nil {
-				refuseOwn(w, bodyRefusal(w, err))
+				s.refuseOwn(w, r, bodyRefusal(w, err))
 				return
 			}
 		}
 		if rt.passage == sealedPassage {
 			if err := e2ee.CheckRequest(r.Header.Values); err != nil {
-				refuseOwn(w, apierr.Invalid(http.StatusBadRequest, err.(*e2ee.Error).Type, err.(*e2ee.Error).Message))
+				if e2eeErr, ok := errors.AsType[*e2ee.Error](err); ok {
+					s.refuseOwn(w, r, apierr.Invalid(http.StatusBadRequest, e2eeErr.Type, e2eeErr.Message))
+					return
+				}
+				s.refuseOwn(w, r, apierr.ErrInvalidRequest)
 				return
 			}
 		}
@@ -446,13 +527,13 @@ func (s *Server) pass(pattern string, rt route) http.HandlerFunc {
 				panic(http.ErrAbortHandler)
 			}
 			if errors.Is(err, seal.ErrHeadTooLarge) {
-				refuseOwn(w, errHeadTooLarge)
+				s.refuseOwn(w, r, errHeadTooLarge)
 				return
 			}
 			if errors.Is(err, upstream.ErrUnreachable) {
 				s.reports.RelayFailed(pattern, RelayUnreachable)
 			}
-			refuseOwn(w, errRelayUnreachable)
+			s.refuseOwn(w, r, errRelayUnreachable)
 			return
 		}
 		defer resp.Body.Close()
@@ -501,10 +582,60 @@ func apiKeyAsBearer(h http.Header) {
 	}
 }
 
+const (
+	headerRequestID          = "X-Request-Id"
+	headerAnthropicRequestID = "Request-Id"
+)
+
+func isMessagesRequest(r *http.Request, pattern string) bool {
+	if pattern == worker.MessagesPattern || pattern == worker.TokenCountPattern {
+		return true
+	}
+	return r != nil && r.Method == http.MethodPost && (r.URL.Path == "/v1/messages" || r.URL.Path == "/v1/messages/count_tokens")
+}
+
+func (s *Server) ensureRequestID(h http.Header, r *http.Request, pattern string) {
+	id := h.Get(headerRequestID)
+	if id == "" {
+		id = uuid.Format(uuid.NewV7(s.now()))
+		h.Set(headerRequestID, id)
+	}
+	if isMessagesRequest(r, pattern) {
+		h.Set(headerAnthropicRequestID, id)
+	}
+}
+
+func isAnthropicMessagesPath(r *http.Request, pattern string) bool {
+	if pattern == "POST /v1/messages" {
+		return true
+	}
+	return r != nil && r.Method == http.MethodPost && r.URL.Path == "/v1/messages"
+}
+
+func (s *Server) mirrorAnthropicRateLimit(h http.Header, r *http.Request, pattern string) {
+	if !isAnthropicMessagesPath(r, pattern) || h.Get("anthropic-ratelimit-requests-limit") != "" {
+		return
+	}
+	limit := h.Get("X-Ratelimit-Limit-Requests")
+	if limit == "" {
+		return
+	}
+	h.Set("anthropic-ratelimit-requests-limit", limit)
+	if remaining := h.Get("X-Ratelimit-Remaining-Requests"); remaining != "" {
+		h.Set("anthropic-ratelimit-requests-remaining", remaining)
+	}
+	if reset := h.Get("X-Ratelimit-Reset-Requests"); reset != "" {
+		if d, err := time.ParseDuration(reset); err == nil {
+			h.Set("anthropic-ratelimit-requests-reset", s.now().Add(max(d, 0)).UTC().Format(time.RFC3339))
+		}
+	}
+}
+
 // why: the server sets these on every reply it makes, and a reply the door makes itself never reaches the server.
-func refuseOwn(w http.ResponseWriter, e apierr.Error) {
+func (s *Server) refuseOwn(w http.ResponseWriter, r *http.Request, e apierr.Error) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+	s.ensureRequestID(w.Header(), r, "")
 	apierr.WriteError(w, e)
 }
 
@@ -694,13 +825,13 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, resp *http.Respo
 	switch {
 	case cek != nil && !sealed && status < http.StatusBadRequest:
 		s.reports.RelayFailed(pattern, ReplyUnsealed)
-		refuseOwn(w, errReplyUnsealed)
+		s.refuseOwn(w, r, errReplyUnsealed)
 		return
 	case cek != nil && sealed:
 		reply, err := seal.OpenReply(resp.Body, *cek)
 		if err != nil {
 			s.reports.RelayFailed(pattern, ReplyInvalid)
-			refuseOwn(w, errReplyInvalid)
+			s.refuseOwn(w, r, errReplyInvalid)
 			return
 		}
 		status, body, inner, skip = reply.Head.Status, reply, reply.Head.Headers, append([]string{"Content-Type"}, hopByHop...)
@@ -713,6 +844,8 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, resp *http.Respo
 	for name, values := range inner {
 		w.Header()[http.CanonicalHeaderKey(name)] = values
 	}
+	s.ensureRequestID(w.Header(), r, pattern)
+	s.mirrorAnthropicRateLimit(w.Header(), r, pattern)
 	w.WriteHeader(status)
 	if err := stream(w, body, s.limits.replyStall); err != nil {
 		if r.Context().Err() == nil {
@@ -734,6 +867,7 @@ func stream(w http.ResponseWriter, r io.Reader, stall time.Duration) error {
 				return nil
 			}
 			rc.Flush()
+			_ = rc.SetWriteDeadline(time.Time{})
 		}
 		switch {
 		case errors.Is(err, io.EOF):
@@ -746,7 +880,7 @@ func stream(w http.ResponseWriter, r io.Reader, stall time.Duration) error {
 
 // why: a client whose base URL leaves out /v1 calls an API path at the root; the hint names the address it meant, at
 // this door's own name alone, never a Host header it does not serve.
-var unversioned = []string{"/chat/completions", "/completions", "/embeddings", "/responses", "/models", "/messages"}
+var unversioned = []string{"/chat/completions", "/responses", "/models", "/messages", "/speeds", "/key", "/version", "/attestation"}
 
 func (s *Server) notServed(r *http.Request) string {
 	said := fmt.Sprintf("Morse does not serve %s %s at this address.", r.Method, r.URL.Path)
@@ -754,13 +888,27 @@ func (s *Server) notServed(r *http.Request) string {
 	if host == "" {
 		return said
 	}
+	path := r.URL.Path
+	if path == "/embeddings" || path == "/v1/embeddings" {
+		return said + " Morse does not offer an embeddings endpoint."
+	}
+	if path == "/completions" || path == "/v1/completions" {
+		return said + " Morse does not offer the legacy completions endpoint; use POST https://" + host + "/v1/chat/completions instead."
+	}
+	if strings.HasPrefix(path, "/v1/v1/") {
+		fixed := strings.TrimPrefix(path, "/v1")
+		if fixed == "/v1/messages" || strings.HasPrefix(fixed, "/v1/messages/") {
+			return said + " Did you mean https://" + host + fixed + "? Set the Anthropic SDK's base URL to https://" + host + ", with no /v1."
+		}
+		return said + " Did you mean https://" + host + fixed + "? Remove the duplicate /v1 from your base URL or request path."
+	}
 	for _, p := range unversioned {
-		if r.URL.Path == p || strings.HasPrefix(r.URL.Path, p+"/") {
+		if path == p || strings.HasPrefix(path, p+"/") {
 			base := "https://" + host + "/v1"
 			if p == "/messages" {
-				return said + " Did you mean " + base + r.URL.Path + "? Set the Anthropic SDK's base URL to https://" + host + ", with no /v1."
+				return said + " Did you mean " + base + path + "? Set the Anthropic SDK's base URL to https://" + host + ", with no /v1."
 			}
-			return said + " Did you mean " + base + r.URL.Path + "? Set your client's base URL to " + base + "."
+			return said + " Did you mean " + base + path + "? Set your client's base URL to " + base + "."
 		}
 	}
 	return said

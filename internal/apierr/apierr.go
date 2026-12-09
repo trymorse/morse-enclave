@@ -8,18 +8,59 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
 const MaxErrorBody = 64 << 10
 
+type BalanceShortfall struct {
+	RequiredMicros  int64
+	AvailableMicros *int64
+}
+
+func (s BalanceShortfall) RequiredUSD() string { return formatMicrosUSD(s.RequiredMicros) }
+
+func (s BalanceShortfall) AvailableUSD() (string, bool) {
+	if s.AvailableMicros == nil {
+		return "", false
+	}
+	return formatMicrosUSD(*s.AvailableMicros), true
+}
+
+func FormatMicrosDollarText(m int64) string {
+	sign := ""
+	if m < 0 {
+		sign, m = "-", -m
+	}
+	whole, fraction := m/1_000_000, m%1_000_000
+	trimmed := strings.TrimRight(fmt.Sprintf("%06d", fraction), "0")
+	for len(trimmed) < 2 {
+		trimmed += "0"
+	}
+	return fmt.Sprintf("%s$%d.%s", sign, whole, trimmed)
+}
+
+func formatMicrosUSD(m int64) string {
+	sign := ""
+	if m < 0 {
+		sign, m = "-", -m
+	}
+	whole, fraction := m/1_000_000, m%1_000_000
+	if fraction == 0 {
+		return fmt.Sprintf("%s%d", sign, whole)
+	}
+	return fmt.Sprintf("%s%d.%s", sign, whole, strings.TrimRight(fmt.Sprintf("%06d", fraction), "0"))
+}
+
 type Error struct {
-	Status  int
-	Type    string
-	Code    string
-	Message string
-	Reason  string
-	Param   string
+	Status    int
+	Type      string
+	Code      string
+	Message   string
+	Reason    string
+	Param     string
+	Shortfall *BalanceShortfall
 }
 
 func (e Error) Error() string { return fmt.Sprintf("%d %s", e.Status, e.Code) }
@@ -29,11 +70,15 @@ type errorEnvelope struct {
 }
 
 type errorBody struct {
-	Message string  `json:"message"`
-	Type    string  `json:"type"`
-	Param   *string `json:"param"`
-	Code    string  `json:"code"`
-	Reason  string  `json:"reason,omitempty"`
+	Message         string          `json:"message"`
+	Type            string          `json:"type"`
+	Param           *string         `json:"param"`
+	Code            string          `json:"code"`
+	Reason          string          `json:"reason,omitempty"`
+	RequiredMicros  *int64          `json:"required_micros,omitempty"`
+	RequiredUSD     json.RawMessage `json:"required_usd,omitempty"`
+	AvailableMicros *int64          `json:"available_micros,omitempty"`
+	AvailableUSD    json.RawMessage `json:"available_usd,omitempty"`
 }
 
 func (e Error) Envelope() []byte {
@@ -41,7 +86,18 @@ func (e Error) Envelope() []byte {
 	if e.Param != "" {
 		param = &e.Param
 	}
-	body, _ := json.Marshal(errorEnvelope{errorBody{Message: e.Message, Type: e.Type, Param: param, Code: e.Code, Reason: e.Reason}})
+	errBody := errorBody{Message: e.Message, Type: e.Type, Param: param, Code: e.Code, Reason: e.Reason}
+	if s := e.Shortfall; s != nil {
+		req := s.RequiredMicros
+		errBody.RequiredMicros = &req
+		errBody.RequiredUSD = json.RawMessage(s.RequiredUSD())
+		if usd, has := s.AvailableUSD(); has {
+			avail := *s.AvailableMicros
+			errBody.AvailableMicros = &avail
+			errBody.AvailableUSD = json.RawMessage(usd)
+		}
+	}
+	body, _ := json.Marshal(errorEnvelope{errBody})
 	return body
 }
 
@@ -182,19 +238,19 @@ var vendorCodes = map[string]Error{
 	"credit_balance_exhausted":       ErrUpstreamUnavailable,
 	"model_forbidden":                ErrUpstreamUnavailable,
 	"model_zdr_not_supported":        ErrUpstreamUnavailable,
-	"invalid_image":                  ErrInvalidRequest,
-	"invalid_image_format":           ErrInvalidRequest,
-	"invalid_base64_image":           ErrInvalidRequest,
-	"invalid_image_url":              ErrInvalidRequest,
-	"image_too_large":                ErrInvalidRequest,
-	"image_too_small":                ErrInvalidRequest,
-	"image_parse_error":              ErrInvalidRequest,
-	"invalid_image_mode":             ErrInvalidRequest,
-	"image_file_too_large":           ErrInvalidRequest,
-	"unsupported_image_media_type":   ErrInvalidRequest,
-	"empty_image_file":               ErrInvalidRequest,
-	"failed_to_download_image":       ErrInvalidRequest,
-	"image_file_not_found":           ErrInvalidRequest,
+	"invalid_image":                  Invalid(400, "invalid_image", "An image in messages could not be read. Check the image data and format.").Naming("messages"),
+	"invalid_image_format":           Invalid(400, "invalid_image_format", "An image in messages uses an unsupported format. Send PNG, JPEG, GIF, or WebP.").Naming("messages"),
+	"invalid_base64_image":           Invalid(400, "invalid_base64_image", "An image in messages contains invalid base64 data.").Naming("messages"),
+	"invalid_image_url":              Invalid(400, "invalid_image_url", "An image in messages has an invalid URL or data URI.").Naming("messages"),
+	"image_too_large":                Invalid(400, "image_too_large", "An image in messages exceeds the model's size or dimension limit.").Naming("messages"),
+	"image_too_small":                Invalid(400, "image_too_small", "An image in messages is smaller than the model's minimum dimensions.").Naming("messages"),
+	"image_parse_error":              Invalid(400, "image_parse_error", "An image in messages could not be decoded.").Naming("messages"),
+	"invalid_image_mode":             Invalid(400, "invalid_image_mode", "An image in messages uses an unsupported color mode.").Naming("messages"),
+	"image_file_too_large":           Invalid(400, "image_file_too_large", "An image file in messages exceeds the maximum allowed file size.").Naming("messages"),
+	"unsupported_image_media_type":   Invalid(400, "unsupported_image_media_type", "An image in messages has an unsupported media type. Send PNG, JPEG, GIF, or WebP.").Naming("messages"),
+	"empty_image_file":               Invalid(400, "empty_image_file", "An image in messages is empty.").Naming("messages"),
+	"failed_to_download_image":       Invalid(400, "failed_to_download_image", "An image in messages could not be fetched. Attach the image as inline data instead.").Naming("messages"),
+	"image_file_not_found":           Invalid(400, "image_file_not_found", "An image referenced in messages could not be found.").Naming("messages"),
 }
 
 func VendorCode(code string) (Error, bool) {
@@ -221,6 +277,7 @@ var deniedModel = regexp.MustCompile(`^model: \S+ access denied$`)
 type vendorReply struct {
 	codes   []string
 	message string
+	param   string
 	denial  string
 	topCode string
 }
@@ -241,10 +298,15 @@ func readVendorReply(body []byte) (vendorReply, bool) {
 		return vendorReply{message: message, topCode: text(top.Code)}, true
 	}
 	var nested struct {
-		Code, Type, Message json.RawMessage
+		Code, Type, Message, Param json.RawMessage
 	}
 	json.Unmarshal(top.Error, &nested)
-	r := vendorReply{codes: []string{text(nested.Code), text(nested.Type)}, message: text(nested.Message), topCode: text(top.Code)}
+	r := vendorReply{
+		codes:   []string{text(nested.Code), text(nested.Type)},
+		message: text(nested.Message),
+		param:   text(nested.Param),
+		topCode: text(top.Code),
+	}
 	if text(top.Reason) == "ACCESS_DENY" {
 		// why: another host's metadata is a string or a list; decoding it as an object failed the whole body.
 		var metadata struct {
@@ -326,6 +388,11 @@ func SanitizedUpstreamError(status int, vendorBody []byte) Error {
 		}
 		if status == 403 && deniedModel.MatchString(reply.denial) {
 			return ErrUpstreamUnavailable
+		}
+		if status == 400 || status == 422 {
+			if e, ok := classifyUpstream400(reply); ok {
+				return e
+			}
 		}
 	}
 	switch {

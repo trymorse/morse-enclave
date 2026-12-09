@@ -830,6 +830,33 @@
       "uncensored": false,
       "endpoints": [
         {
+          "id": "b300",
+          "unnamed": true,
+          "provider": "morse-hosted",
+          "provider_name": "morse-hosted",
+          "api_key_env": "MORSE_INFERENCE_UPSTREAM_KEY",
+          "base_url": "https://4flct8hux516wj-30000.proxy.runpod.net",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "free",
+            "quota": "messages"
+          },
+          "max_output_tokens": 128000,
+          "quantization": "nvfp4",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "tier": "private",
+          "retention": "zdr",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "deepseek-v4.1-flash",
+          "owned_by": "morse",
+          "ehbp_key": "f6e88222775d4ca06e71b94ff7287f127441351125662a62923596cfc086d1fcb9680c8536cc6d0fb69be2258565fb505003782ff98cf4728f49495e04606bca7a65ec27236fbbaffa0727b78272a5f3889e25bb33035d47a9b125f6c23c5b29c8aaa8e4ebabfb823288f47778d369f4b33297e90ec92848175547ec5c5803a2023b6b01a4d7aa0c6ac53e1272a08913e02624d3c67a43705bca1b8eb213936fdcb30bb954264c8c6dd81b49a556d760429cec3c5ff04d714b53b3d566fd388c52e7394e818f60f65232a080445a18d8001952bcc595d827d3a870c9998b4a274725c2a666647550d94b85623415545834a77f7e61606b060d86a5a49b9721b8147b95d548441b560369b1f9b3c64b9c721ed9af1a698936d06078e32d21cb3a9053c9c7b63bf9fb62e13757a93243430bb818ab026068171bc87a77ec9e417b0664e45b5ff4665fb49694303055179a408b98b5785c1cd962ac834706389bc6826606a610a6921cae2a6a6a6a5ec1722d7ad726c1b31f929bc8c8005ae8e9c87e5746d0ab5eac767f4bbbafa1cb7ec061664c374a57e8784e989fb960a4088c7a57cb0f82694c87ec0ae784621d099fc5f55e30d587e624af76f4407df0c4b0d1c6d89c3c4c22a57fcb93c3143bf1429752232b42529fe0f4b0abd0056a0a602a2a7e0de964229b4af514c0429aa296c068677193936b3426602a345772c9137013205503a98315c0bcc07c2fc04c2a18f5817a01a2ff98644f97cdebe2cedf646348d3377ec20d68b7bb3bacc2b0428aca490627908a76e752d0298a01e30cf704bf3160635c18b6e5b7bfea449d7f23547e84af48311f8f31052ad5a51f794ff00153f70babd9913b5d53142ab2c084d9c9a68aa65423620b445e35c1c764f55f2a224ac9b3194fc88f499991ed1a6747ccba11d39cfa4517e9f618c4fc4c438639495b50daf955c7808a7785c3b32527c0b68130d746ac601002d44ffd2196b3524e710738ded22fc469537b9766ae190502295ef5abb5ee5a3c833047d27518ee9c529b75b699d35d31189552a30a9222b7c9a71b323262abe615f80c95fc48aaab34aa52f47637919bc3c569ff7a5c18b0090c347066a729bdb0a8b3e15d3489b1a162a19b338a3f057b8200ce8e27205c144be37853b52b799154bd19f2b801bca20a3980ae1108d1ca3a18ca91df47520154897b00609ec3b851087c1b1834d2a9a487302bb9408d2a2a37c8c11ce936c8cb971e0589a14d4483d3d58a9ca62aa3731a81f30537f0461823b0c566b9d1477c6e63c39186246275128f2658adfb1e1db2959f352d45aba5e29bcf1074b846292d9572756b73cbc11b87ed6c708101a6869181219c1ee319181e3066507592b524485e3025e491a0e77b4ca770b959199ac0816bae1736c87a4fb596008a48cb6cd5335341b7df7cb71cdbb1105ba18ac10c0c632d78f9426b03bfeaec180d01a7baac7ecc37503655abee832d3c1a41835206c90cb579da128aa8811677cf7b491978e9bec22491c9e105788aaf71b6a58515729e3042a2d7963752ce5a1636fc6716c3f686837466c9d981fda3428130a848e9553a999bfd884357469f31e305daf885a29aa861689338724327d6da46a3c44ae6cb5790279e03f8353eef5ea5ad77f027dda9fb989e763609e51db578a686c0391e822262638e5e95c9d4c6ceb15a59a48049e80c29"
+        },
+        {
           "id": "novita",
           "unnamed": true,
           "api_key_env": "NOVITA_API_KEY",
@@ -1490,6 +1517,42 @@
       "uncensored": true,
       "endpoints": [
         {
+          "id": "b300",
+          "unnamed": true,
+          "provider": "morse-hosted",
+          "provider_name": "morse-hosted",
+          "api_key_env": "MORSE_INFERENCE_UPSTREAM_KEY",
+          "base_url": "https://4flct8hux516wj-30000.proxy.runpod.net",
+          "context_tokens": 1048576,
+          "default_max_tokens": 65536,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "max_output_tokens": 65536,
+          "quantization": "nvfp4",
+          "reasoning_efforts": [
+            "none",
+            "low",
+            "high",
+            "max"
+          ],
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "tier": "private",
+          "retention": "zdr",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "deepseek-v4.1-flash:unc",
+          "owned_by": "morse",
+          "ehbp_key": "f6e88222775d4ca06e71b94ff7287f127441351125662a62923596cfc086d1fcb9680c8536cc6d0fb69be2258565fb505003782ff98cf4728f49495e04606bca7a65ec27236fbbaffa0727b78272a5f3889e25bb33035d47a9b125f6c23c5b29c8aaa8e4ebabfb823288f47778d369f4b33297e90ec92848175547ec5c5803a2023b6b01a4d7aa0c6ac53e1272a08913e02624d3c67a43705bca1b8eb213936fdcb30bb954264c8c6dd81b49a556d760429cec3c5ff04d714b53b3d566fd388c52e7394e818f60f65232a080445a18d8001952bcc595d827d3a870c9998b4a274725c2a666647550d94b85623415545834a77f7e61606b060d86a5a49b9721b8147b95d548441b560369b1f9b3c64b9c721ed9af1a698936d06078e32d21cb3a9053c9c7b63bf9fb62e13757a93243430bb818ab026068171bc87a77ec9e417b0664e45b5ff4665fb49694303055179a408b98b5785c1cd962ac834706389bc6826606a610a6921cae2a6a6a6a5ec1722d7ad726c1b31f929bc8c8005ae8e9c87e5746d0ab5eac767f4bbbafa1cb7ec061664c374a57e8784e989fb960a4088c7a57cb0f82694c87ec0ae784621d099fc5f55e30d587e624af76f4407df0c4b0d1c6d89c3c4c22a57fcb93c3143bf1429752232b42529fe0f4b0abd0056a0a602a2a7e0de964229b4af514c0429aa296c068677193936b3426602a345772c9137013205503a98315c0bcc07c2fc04c2a18f5817a01a2ff98644f97cdebe2cedf646348d3377ec20d68b7bb3bacc2b0428aca490627908a76e752d0298a01e30cf704bf3160635c18b6e5b7bfea449d7f23547e84af48311f8f31052ad5a51f794ff00153f70babd9913b5d53142ab2c084d9c9a68aa65423620b445e35c1c764f55f2a224ac9b3194fc88f499991ed1a6747ccba11d39cfa4517e9f618c4fc4c438639495b50daf955c7808a7785c3b32527c0b68130d746ac601002d44ffd2196b3524e710738ded22fc469537b9766ae190502295ef5abb5ee5a3c833047d27518ee9c529b75b699d35d31189552a30a9222b7c9a71b323262abe615f80c95fc48aaab34aa52f47637919bc3c569ff7a5c18b0090c347066a729bdb0a8b3e15d3489b1a162a19b338a3f057b8200ce8e27205c144be37853b52b799154bd19f2b801bca20a3980ae1108d1ca3a18ca91df47520154897b00609ec3b851087c1b1834d2a9a487302bb9408d2a2a37c8c11ce936c8cb971e0589a14d4483d3d58a9ca62aa3731a81f30537f0461823b0c566b9d1477c6e63c39186246275128f2658adfb1e1db2959f352d45aba5e29bcf1074b846292d9572756b73cbc11b87ed6c708101a6869181219c1ee319181e3066507592b524485e3025e491a0e77b4ca770b959199ac0816bae1736c87a4fb596008a48cb6cd5335341b7df7cb71cdbb1105ba18ac10c0c632d78f9426b03bfeaec180d01a7baac7ecc37503655abee832d3c1a41835206c90cb579da128aa8811677cf7b491978e9bec22491c9e105788aaf71b6a58515729e3042a2d7963752ce5a1636fc6716c3f686837466c9d981fda3428130a848e9553a999bfd884357469f31e305daf885a29aa861689338724327d6da46a3c44ae6cb5790279e03f8353eef5ea5ad77f027dda9fb989e763609e51db578a686c0391e822262638e5e95c9d4c6ceb15a59a48049e80c29"
+        },
+        {
           "id": "lyber",
           "unnamed": true,
           "api_key_env": "LYBER_API_KEY",
@@ -1796,7 +1859,9 @@
           "context_tokens": 1048576,
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
+          "fixed_temperature": 1,
           "max_output_tokens": 1048576,
+          "no_top_p": true,
           "openrouter_id": "moonshotai/kimi-k3.1-pro",
           "provider": "novita",
           "provider_name": "novita",
@@ -1822,7 +1887,9 @@
           "context_tokens": 1048576,
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
+          "fixed_temperature": 1,
           "max_output_tokens": 131072,
+          "no_top_p": true,
           "openrouter_id": "moonshotai/kimi-k3.1-pro",
           "provider": "wafer",
           "provider_name": "wafer",
@@ -1850,7 +1917,9 @@
           "context_tokens": 1048576,
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
+          "fixed_temperature": 1,
           "max_output_tokens": 943718,
+          "no_top_p": true,
           "openrouter_id": "moonshotai/kimi-k3.1-pro",
           "provider": "deepinfra",
           "provider_name": "deepinfra",
@@ -1876,7 +1945,9 @@
           "context_tokens": 1048576,
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
+          "fixed_temperature": 1,
           "max_output_tokens": 1048576,
+          "no_top_p": true,
           "openrouter_id": "moonshotai/kimi-k3.1-pro",
           "provider_name": "phala",
           "quantization": "unknown",

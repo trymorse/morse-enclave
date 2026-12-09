@@ -18,12 +18,13 @@ import (
 const floorField = "min_privacy"
 
 type providerAsk struct {
-	floor         catalog.Tier
-	zdr           bool
-	oneTier       bool
-	maxPrice      money.PriceCap
-	quantizations catalog.Quantizations
-	crossesTiers  bool
+	floor                 catalog.Tier
+	zdr                   bool
+	oneTier               bool
+	maxPrice              money.PriceCap
+	quantizations         catalog.Quantizations
+	crossesTiers          bool
+	dropUnsupportedParams bool
 }
 
 var (
@@ -32,20 +33,21 @@ var (
 )
 
 var providerKeys = map[string]func(*providerAsk, string, json.RawMessage) error{
-	floorField:                 (*providerAsk).takeFloor,
-	"zdr":                      (*providerAsk).takeZDR,
-	"data_collection":          (*providerAsk).takeDataCollection,
-	"allow_fallbacks":          (*providerAsk).takeFallbacks,
-	"max_price":                (*providerAsk).takeMaxPrice,
-	"order":                    ignored("an array of strings", isStrings),
-	"sort":                     ignored("a string, or an object with by and partition strings", isSort),
-	"preferred_min_throughput": ignored("a number, or an object of percentile numbers", isNumberOrObject),
-	"preferred_max_latency":    ignored("a number, or an object of percentile numbers", isNumberOrObject),
-	"require_parameters":       ignored("true or false", isBool),
-	"only":                     refusedChoice,
-	"ignore":                   refusedChoice,
-	"quantizations":            (*providerAsk).takeQuantizations,
-	"enforce_distillable_text": refusedChoice,
+	floorField:                    (*providerAsk).takeFloor,
+	"zdr":                         (*providerAsk).takeZDR,
+	"data_collection":             (*providerAsk).takeDataCollection,
+	"allow_fallbacks":             (*providerAsk).takeFallbacks,
+	"max_price":                   (*providerAsk).takeMaxPrice,
+	"order":                       ignored("an array of strings", isStrings),
+	"sort":                        ignored("a string, or an object with by and partition strings", isSort),
+	"preferred_min_throughput":    ignored("a number, or an object of percentile numbers", isNumberOrObject),
+	"preferred_max_latency":       ignored("a number, or an object of percentile numbers", isNumberOrObject),
+	"require_parameters":          ignored("true or false", isBool),
+	"only":                        refusedChoice,
+	"ignore":                      refusedChoice,
+	"quantizations":               (*providerAsk).takeQuantizations,
+	"enforce_distillable_text":    refusedChoice,
+	"drop_unsupported_parameters": (*providerAsk).takeDropUnsupportedParameters,
 }
 
 func floorOf(req *chat.Request) (providerAsk, error) {
@@ -115,6 +117,15 @@ func (a *providerAsk) takeFallbacks(key string, raw json.RawMessage) error {
 		return mustBe(key, "true or false")
 	}
 	a.oneTier = a.oneTier || !allowed
+	return nil
+}
+
+func (a *providerAsk) takeDropUnsupportedParameters(key string, raw json.RawMessage) error {
+	var on bool
+	if json.Unmarshal(raw, &on) != nil {
+		return mustBe(key, "true or false")
+	}
+	a.dropUnsupportedParams = a.dropUnsupportedParams || on
 	return nil
 }
 

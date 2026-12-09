@@ -144,7 +144,7 @@ func streamed(e dialect.Encoder, chunks []string, u chat.Usage) []map[string]any
 	for _, c := range chunks {
 		events = append(events, e.Chunk(chunk(c))...)
 	}
-	events = append(events, e.End(u)...)
+	events = append(events, e.End(u, nil)...)
 	var out []map[string]any
 	for _, ev := range events {
 		var data map[string]any

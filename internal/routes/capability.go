@@ -55,16 +55,19 @@ var (
 )
 
 var capabilities = map[Provider]capability{
+	// why: Morse operates cmd/modelhost on capacity billing (no vendor balance runs dry), and hostedRefusal maps 401/402
+	// through apierr.SanitizedUpstreamError to upstream_unavailable so credential refusals open the circuit and fail over.
 	ProviderMorseHosted: {
-		kinds:          servedAt{catalog.KindChat: anonAndPrivate},
-		zdrAt:          privateOnly,
-		zdrWhy:         "because Morse operates the inference service and its API terms commit to retaining no prompt or response content",
-		zdrLink:        "https://morseinference.com/terms",
-		zdrLinkChecked: "2026-11-29",
-		zdrHeld:        HeldPublishedTerms,
-		needsKey:       true,
-		openAIHost:     true,
-		slowsTogether:  true,
+		kinds:             servedAt{catalog.KindChat: anonAndPrivate},
+		zdrAt:             privateOnly,
+		zdrWhy:            "because Morse operates the inference service and its API terms commit to retaining no prompt or response content",
+		zdrLink:           "https://morseinference.com/terms",
+		zdrLinkChecked:    "2026-11-29",
+		zdrHeld:           HeldPublishedTerms,
+		needsKey:          true,
+		refusesDryAccount: true,
+		openAIHost:        true,
+		slowsTogether:     true,
 	},
 	ProviderOpenAI: {kinds: servedAt{catalog.KindChat: anonAndPrivate, catalog.KindTranscription: anonAndPrivate}, makes: map[string]string{"api.openai.com": "OpenAI"}},
 	// Meta's muse routes share this provider, and their dry-account reply is undocumented, so a dry account is no
@@ -401,13 +404,24 @@ func (c capability) check(up Upstream, rt Route) error {
 }
 
 func (c capability) checkSampling(up Upstream, rt Route, chat Chat) error {
+	var field string
 	switch {
-	case chat.Sampling == 0:
+	case chat.Sampling != 0:
+		field = "sampling"
+	case chat.FixedTemperature != nil:
+		field = "fixed_temperature"
+	case chat.NoTopP:
+		field = "no_top_p"
+	case chat.NoStop:
+		field = "no_stop"
+	default:
 		return nil
+	}
+	switch {
 	case rt.Tier.Sealed():
-		return fmt.Errorf("sets sampling at tier %s, whose body is forwarded verbatim, so the proxy neither reads nor sends its sampling settings", rt.Tier)
+		return fmt.Errorf("sets %s at tier %s, whose body is forwarded verbatim, so the proxy neither reads nor sends its sampling settings", field, rt.Tier)
 	case !c.openAIHost && !c.sendsSettings:
-		return fmt.Errorf("sets sampling, but %s does not send a key's settings to its host", up)
+		return fmt.Errorf("sets %s, but %s does not send a key's settings to its host", field, up)
 	}
 	return nil
 }

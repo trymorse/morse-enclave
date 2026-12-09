@@ -16,6 +16,7 @@ import (
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/enum"
+	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/privacyveil"
 )
 
@@ -483,11 +484,18 @@ func (o *openedChat) keepReply(w *InProcess, rv *replyVeil) {
 
 // egressRefused ends a run whose sender's final body still held a detail, so nothing was sent. The Veil failed on
 // Morse's side, and the vendor's health is not judged by it.
-func (o *openedChat) egressRefused(w *InProcess, rw http.ResponseWriter, ran Measured) Measured {
+func (o *openedChat) egressRefused(w *InProcess, rw *replyWriter, ran Measured) Measured {
 	w.privacyVeil.failed(VeilSelfCheck)
-	rw.Header().Del(HeaderTier)
-	rw.Header().Del(HeaderPrivacyVeil)
-	apierr.WriteError(rw, errVeilUnavailable)
+	if rw.phase() == keptAlive {
+		es := &eventStream{w: rw, rc: http.NewResponseController(rw)}
+		_ = es.events(o.reply().Failed(errVeilUnavailable))
+	} else {
+		rw.Header().Del(HeaderTier)
+		rw.Header().Del(HeaderDroppedParameters)
+		rw.Header().Del(HeaderPrivacyVeil)
+		rw.Header().Del(morsereceipt.HeaderReceiptID)
+		apierr.WriteError(rw, errVeilUnavailable)
+	}
 	m := VeilMeasure{Failed: VeilSelfCheck}
 	if o.veilMeasure != nil {
 		m = *o.veilMeasure

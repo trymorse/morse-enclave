@@ -2,10 +2,12 @@ package openaicompat
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/catalog"
@@ -92,7 +94,28 @@ func SettingsOf(req *chat.Request, forward bool, console string) ([]string, erro
 // SettingsRefusal answers a chat whose Settings no host of its model takes.
 func SettingsRefusal(name string) error {
 	return apierr.Invalid(http.StatusBadRequest, "unsupported_parameter",
-		name+" is refused: no host that serves this model takes it through Morse. Send the request without "+name+".").Naming(name)
+		name+" is refused: no host that serves this model takes it through Morse. Send the request without "+name+", or set provider.drop_unsupported_parameters to true.").Naming(name)
+}
+
+func FixedTemperatureRefusal(model string, fixed float64) error {
+	v := strconv.FormatFloat(fixed, 'f', -1, 64)
+	return apierr.Invalid(http.StatusBadRequest, "unsupported_parameter",
+		fmt.Sprintf("temperature is refused: %s fixes temperature at %s. Send temperature %s, omit temperature, or set provider.drop_unsupported_parameters to true.", model, v, v)).Naming("temperature")
+}
+
+func IncompatibleParametersRefusal(params []string) error {
+	joined := strings.Join(params, ", ")
+	last := params[len(params)-1]
+	return apierr.Invalid(http.StatusBadRequest, "incompatible_parameters",
+		fmt.Sprintf("The requested parameters (%s) cannot be combined on a single host for this model and tier. Check provider_parameters in GET /v1/models, drop one of the conflicting parameters, or set provider.drop_unsupported_parameters to true.", joined)).Naming(last)
+}
+
+func IsDroppableSampling(name string) bool {
+	if name == "temperature" || name == "top_p" || name == "stop" || name == "seed" {
+		return true
+	}
+	_, ok := catalog.ParseSamplingSetting(name)
+	return ok
 }
 
 func ResponseFormatOf(req *chat.Request) (catalog.ResponseFormat, bool) {

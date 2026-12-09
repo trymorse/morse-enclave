@@ -21,7 +21,6 @@ import (
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/compaction"
-	"morse/backend/internal/consoles"
 	"morse/backend/internal/dialect"
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/e2ee/ehbp"
@@ -115,20 +114,21 @@ type openedChat struct {
 	afterCut *afterCut
 	record   *cutRecord
 	// veil is set on a chat that asked for the Privacy Veil, from /open until its run ends, and veilMeasure once it ran.
-	veil         *openedVeil
-	veilMeasure  *VeilMeasure
-	veilEntities int
-	runStart     time.Time
-	veilTook     time.Duration
-	dialect      dialect.Dialect
-	reply        func() dialect.Encoder
-	relayNamed   bool
-	ownCacheKey  func(catalog.EndpointID) string
-	keySeed      [32]byte
-	hasKeySeed   bool
-	successor    string
-	reqMethod    string
-	reqPath      string
+	veil              *openedVeil
+	veilMeasure       *VeilMeasure
+	veilEntities      int
+	runStart          time.Time
+	veilTook          time.Duration
+	dialect           dialect.Dialect
+	reply             func() dialect.Encoder
+	relayNamed        bool
+	ownCacheKey       func(catalog.EndpointID) string
+	keySeed           [32]byte
+	hasKeySeed        bool
+	successor         string
+	droppedParameters []string
+	reqMethod         string
+	reqPath           string
 	// why: hashed only when a receipt is signed, so the open never waits on it. The door's fallback seals these bytes
 	// in place after the open, but only once it has cut this chat, which then signs no receipt.
 	reqBody      []byte
@@ -220,6 +220,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		return nil, err
 	}
 	var settings []string
+	var dropped []string
 	switch {
 	case p.scheme != nil:
 		if err = sealedQuantizations(req, p); err != nil {
@@ -228,7 +229,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	case wantErr != nil:
 		return nil, wantErr
 	default:
-		if routes, err = narrowed(routes, plaintextNarrowings(name, req, want, o, compaction, &settings)); err != nil {
+		if routes, err = narrowed(routes, plaintextNarrowings(name, req, want, o, compaction, &settings, &dropped)); err != nil {
 			return nil, err
 		}
 	}
@@ -249,7 +250,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	keySeed, hasKeySeed := keyAffinityOf(o, name.model, req)
 	reqTransport, reqNonce := receiptRequestMeta(o)
 	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
-		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), keySeed: keySeed, hasKeySeed: hasKeySeed, successor: w.retired[req.Model],
+		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), keySeed: keySeed, hasKeySeed: hasKeySeed, successor: w.retired[req.Model], droppedParameters: dropped,
 		reqMethod: cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBody: sent, reqNonce: reqNonce, reqTransport: reqTransport}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):
@@ -326,7 +327,7 @@ func keeping(applies bool, keep func(chatRoute) bool, refuse func([]chatRoute) e
 // plaintextNarrowings are the narrowings of a plaintext chat, in the order they refuse. The last three apply to a key's
 // chat alone, and the first of them reads the call's settings into settings. A sealed chat is forwarded verbatim, so
 // none applies to it.
-func plaintextNarrowings(name chatName, req *chat.Request, want providerAsk, o Opening, compaction bool, settings *[]string) []narrowing {
+func plaintextNarrowings(name chatName, req *chat.Request, want providerAsk, o Opening, compaction bool, settings *[]string, dropped *[]string) []narrowing {
 	steps := []narrowing{
 		func(routes []chatRoute) ([]chatRoute, error) {
 			return name.atFloor(routes, want.floor, o.KeyCaller)
@@ -336,24 +337,10 @@ func plaintextNarrowings(name chatName, req *chat.Request, want providerAsk, o O
 	}
 	if o.KeyCaller && !compaction {
 		steps = append(steps, func(routes []chatRoute) ([]chatRoute, error) {
-			var err error
-			if *settings, err = openaicompat.SettingsOf(req, o.KeySettings, consoles.Of(o.CallerHost)); err != nil {
-				return nil, err
-			}
-			return narrowed(routes, append([]narrowing{forwardingSettings(*settings), honouringResponseFormat(req)}, takingSampling(*settings)...))
+			return narrowSamplingAndSettings(routes, req, want, o, settings, dropped)
 		}, takingTools(req), takingAForcedTool(req), readingImages(req))
 	}
 	return steps
-}
-
-// forwardingSettings keeps the routes whose provider sends a call's settings to its host, or every route when the call
-// has none, and refuses the call when no route sends them.
-func forwardingSettings(settings []string) narrowing {
-	return keeping(len(settings) > 0, func(r chatRoute) bool {
-		plain, ok := r.Upstream.(Plain)
-		_, forwards := plain.Provider.(openaicompat.SettingsForwarder)
-		return ok && forwards
-	}, func([]chatRoute) error { return openaicompat.SettingsRefusal(settings[0]) })
 }
 
 var anyJSONObject = json.RawMessage(`{"type":"json_schema","json_schema":{"name":"json_object","schema":{"type":"object"}}}`)
@@ -369,21 +356,6 @@ func asRetiredNameWasServed(name chatName, req *chat.Request) *chat.Request {
 		return req
 	}
 	return req.With("response_format", anyJSONObject)
-}
-
-func takingSampling(settings []string) []narrowing {
-	var steps []narrowing
-	for _, name := range settings {
-		if setting, ok := catalog.ParseSamplingSetting(name); ok {
-			steps = append(steps, keeping(true, func(r chatRoute) bool { return r.Sampling.Takes(setting) }, func([]chatRoute) error { return openaicompat.SettingsRefusal(name) }))
-		}
-	}
-	return steps
-}
-
-func honouringResponseFormat(req *chat.Request) narrowing {
-	format, asked := openaicompat.ResponseFormatOf(req)
-	return keeping(asked, func(r chatRoute) bool { return r.ResponseFormats.Honours(format) }, func([]chatRoute) error { return openaicompat.ResponseFormatRefusal(format) })
 }
 
 // takingTools keeps the routes that send a key's chat its tools when the chat lets the model call one, and refuses the
@@ -611,20 +583,27 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	end := o.walk(ctx, w, granted, cg, rw, receiptID)
 	a, got, e, m := end.a, end.got, end.e, end.m
 	unsent := rw.unsent(got.callErr)
-	if unsent && errors.Is(got.callErr, upstream.ErrEgressRefused) {
+	keptAliveFailed := rw.keptAliveOn(got.callErr)
+	unservedReply := unsent || keptAliveFailed
+	if unservedReply && errors.Is(got.callErr, upstream.ErrEgressRefused) {
 		return o.egressRefused(w, rw, m)
 	}
-	if !unsent && e.Outcome == measure.Completed {
+	if !unservedReply && e.Outcome == measure.Completed {
 		o.keepReply(w, a.veil)
 	}
-	m.Unserved = unsent && m.Cut == measure.NotCut && m.Health.Outcome.FailsOver() && m.Health.Outcome != health.Unattested && m.Health.Outcome != health.ContextOverflow
+	m.Unserved = unservedReply && m.Cut == measure.NotCut && m.Health.Outcome.FailsOver() && m.Health.Outcome != health.Unattested && m.Health.Outcome != health.ContextOverflow
 	if unsent {
 		rw.Header().Del(HeaderPrivacyVeil)
+		rw.Header().Del(HeaderTier)
+		rw.Header().Del(HeaderDroppedParameters)
+		rw.Header().Del(morsereceipt.HeaderReceiptID)
 		refuse(ctx, rw, got.callErr)
+	} else if keptAliveFailed {
+		refuseAfterKeepalive(ctx, rw, o.reply(), got.callErr)
 	}
 	m.PrivacyVeil = o.veilMeasure
-	if receiptID != "" && !unsent && got.callErr == nil && end.rw != nil && end.rw.statusCode() >= http.StatusOK && end.rw.statusCode() < http.StatusMultipleChoices {
-		if signed, err := o.signReceipt(w, receiptID, end); err == nil {
+	if receiptID != "" && !unservedReply && got.callErr == nil && rw.statusCode() >= http.StatusOK && rw.statusCode() < http.StatusMultipleChoices {
+		if signed, err := o.signReceipt(w, receiptID, end, rw); err == nil {
 			m.MorseReceipt = &chat.ProvenReceipt{ID: receiptID, Raw: signed}
 		} else {
 			w.reports.Failed("morse-receipt", err)
@@ -911,11 +890,10 @@ func (t *thinkingClock) thought() thought {
 }
 
 func stream(ctx context.Context, w *replyWriter, rc *http.ResponseController, prov chat.BusyRetry, c chat.Call, transcript *chat.Transcript, clock *thinkingClock, keepalive time.Duration, rv *replyVeil, cut *limitCut, encoder dialect.Encoder, price *keyBill) served {
-	sw := &sseWriter{eventStream: eventStream{w: w, rc: rc}, encoder: encoder, transcript: transcript, clock: clock, veil: rv, excludesReasoning: c.ExcludesReasoning(), price: price}
-	stop := func() {}
-	if clock != nil {
-		stop = sw.keepAlive(ctx, keepalive)
-	}
+	_, native := encoder.(dialect.ChatCompletions)
+	sw := &sseWriter{eventStream: eventStream{w: w, rc: rc}, encoder: encoder, transcript: transcript, clock: clock, veil: rv, excludesReasoning: c.ExcludesReasoning(), price: price, holdUsage: native}
+	stop := sw.keepAlive(ctx, keepalive)
+	defer stop()
 	reported, attempts, err := prov.Stream(ctx, c, cut.wrap(dropAfterFinish(sw.emitHoldingUsage)))
 	err = sw.releaseUsage(reported, err)
 	stop()
@@ -943,8 +921,9 @@ func complete(ctx context.Context, w http.ResponseWriter, prov chat.BusyRetry, c
 	w.Header().Set("Content-Type", "application/json")
 	d := body.Delta()
 	billed, _ := clock.billed(d)
-	body = costed(body, price, tokens, unanswered(d.Finish, billed.Delivered()))
-	if unanswered(d.Finish, billed.Delivered()) {
+	isUnanswered := unanswered(d.Finish, billed.Delivered())
+	body, cost := applyWholeCost(w, body, price, tokens, isUnanswered)
+	if isUnanswered {
 		body = body.MarkUnanswered()
 	}
 	var calls chat.ToolCalls
@@ -956,7 +935,7 @@ func complete(ctx context.Context, w http.ResponseWriter, prov chat.BusyRetry, c
 	if c.ExcludesReasoning() {
 		body = body.WithoutReasoning()
 	}
-	n, writeErr := w.Write(encoder.Whole(body, tokens))
+	n, writeErr := w.Write(encoder.Whole(body, tokens, cost))
 	written := int64(n)
 	if written > 0 {
 		transcript.Add(billed)

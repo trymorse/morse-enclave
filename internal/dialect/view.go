@@ -14,6 +14,14 @@ type View struct {
 		Message *Part  `json:"message"`
 		Finish  string `json:"finish_reason"`
 	} `json:"choices"`
+	PrivacyVeil json.RawMessage `json:"privacy_veil"`
+}
+
+func (v View) VeilReport() json.RawMessage {
+	if len(v.PrivacyVeil) == 0 || string(v.PrivacyVeil) == "null" {
+		return nil
+	}
+	return v.PrivacyVeil
 }
 
 type Part struct {

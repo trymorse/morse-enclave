@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -74,6 +75,22 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	next, retries, hedges := 0, 0, 0
 	retriedAlone := false
 	races := func(i int) bool { return i < len(granted) && granted[i].hedge(o.call).Races() }
+	oneTier := singleTier(granted)
+	if oneTier {
+		rw.Header().Set(HeaderTier, granted[0].tier.String())
+	}
+	if len(o.droppedParameters) > 0 {
+		rw.Header().Set(HeaderDroppedParameters, strings.Join(o.droppedParameters, ", "))
+	}
+	if receiptID != "" {
+		rw.Header().Set(morsereceipt.HeaderReceiptID, receiptID)
+		rw.enableBodyHash()
+	}
+	stopPrefill := func() {}
+	if oneTier && o.call.Stream && o.protocol.scheme == nil && w.keepaliveEvery > 0 {
+		stopPrefill = startPrefillKeepAlive(ctx, rw, &claim, w.keepaliveEvery)
+	}
+	defer stopPrefill()
 	var legs []*leg
 	start := func(role LegRole) {
 		i := next
@@ -90,8 +107,6 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 		}
 		l.rw.Header().Set(HeaderTier, l.a.route.tier.String())
 		if receiptID != "" {
-			l.rw.Header().Set(morsereceipt.HeaderReceiptID, receiptID)
-			l.rw.enableBodyHash()
 			tryCtx = upstream.WithPeerSPKI(tryCtx, func(spki string) {
 				l.tlsSPKI.Store(&spki)
 			})
@@ -192,6 +207,46 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 
 func (e legEnd) failedOver() bool {
 	return e.m.Health.Outcome.FailsOver() && !brokeSeal(e.got.callErr) && !errors.Is(e.got.callErr, chat.ErrSentOnce)
+}
+
+func singleTier(granted []chatRoute) bool {
+	if len(granted) == 0 {
+		return false
+	}
+	tier := granted[0].tier
+	for _, r := range granted[1:] {
+		if r.tier != tier {
+			return false
+		}
+	}
+	return true
+}
+
+func startPrefillKeepAlive(ctx context.Context, rw *replyWriter, claim *atomic.Pointer[leg], every time.Duration) func() {
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		timer := time.NewTimer(every)
+		defer timer.Stop()
+		for {
+			select {
+			case <-timer.C:
+				if claim.Load() != nil || !rw.keepAlivePing() {
+					return
+				}
+				timer.Reset(every)
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
 }
 
 // lingering waits out the n tries an answered walk left running, yields each that failed over as it ends, and closes once

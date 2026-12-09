@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/billing/money"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/dialect"
 )
@@ -149,6 +150,7 @@ type encoder struct {
 	reasoning *outItem
 	calls     map[int]*outItem
 	finish    chat.Finish
+	veil      json.RawMessage
 	now       func() time.Time
 	lastSent  time.Time
 }
@@ -169,15 +171,19 @@ func (e *encoder) event(name string, fields map[string]any) dialect.Event {
 	return dialect.Event{Name: name, Data: body}
 }
 
-func usageOf(u chat.Usage) map[string]any {
+func usageOf(u chat.Usage, cost *money.Micros) map[string]any {
 	u = u.Normalized()
-	return map[string]any{
+	out := map[string]any{
 		"input_tokens":          u.PromptTokens,
 		"input_tokens_details":  map[string]int{"cached_tokens": u.CachedPromptTokens},
 		"output_tokens":         u.CompletionTokens,
 		"output_tokens_details": map[string]int{"reasoning_tokens": u.ReasoningTokens},
 		"total_tokens":          u.PromptTokens + u.CompletionTokens,
 	}
+	if cost != nil {
+		out["cost"] = json.RawMessage(cost.DollarFigure())
+	}
+	return out
 }
 
 func (e *encoder) response(status string, output []any, usage any, incomplete, failure any) map[string]any {
@@ -242,7 +248,11 @@ func (e *encoder) Chunk(c chat.Chunk) []dialect.Event {
 func (e *encoder) chunk(c chat.Chunk) []dialect.Event {
 	events := e.start()
 	held := false
-	for _, choice := range dialect.ViewOf(c).Choices {
+	view := dialect.ViewOf(c)
+	if report := view.VeilReport(); report != nil {
+		e.veil = report
+	}
+	for _, choice := range view.Choices {
 		if finish, ok := chat.ParseFinish(choice.Finish); ok {
 			e.finish = finish
 		}
@@ -360,13 +370,17 @@ func ending(f chat.Finish) (string, any) {
 	return "completed", nil
 }
 
-func (e *encoder) End(u chat.Usage) []dialect.Event {
+func (e *encoder) End(u chat.Usage, cost *money.Micros) []dialect.Event {
 	events := e.start()
 	status, incomplete := ending(e.finish)
 	for _, it := range e.items {
 		events = append(events, e.done(it, status)...)
 	}
-	return append(events, e.event("response."+status, map[string]any{"response": e.response(status, e.output(status), usageOf(u), incomplete, nil)}))
+	response := e.response(status, e.output(status), usageOf(u, cost), incomplete, nil)
+	if e.veil != nil {
+		response["privacy_veil"] = e.veil
+	}
+	return append(events, e.event("response."+status, map[string]any{"response": response}))
 }
 
 // Failed nests the error in the Response: the OpenAI SDKs raise on an event with a top-level error before the client
@@ -377,9 +391,10 @@ func (e *encoder) Failed(refusal apierr.Error) []dialect.Event {
 	return append(events, e.event("response.failed", map[string]any{"response": e.response("failed", e.output("incomplete"), nil, nil, failure)}))
 }
 
-func (e *encoder) Whole(c chat.Chunk, u chat.Usage) []byte {
+func (e *encoder) Whole(c chat.Chunk, u chat.Usage, cost *money.Micros) []byte {
 	finish := chat.FinishNone
-	for _, choice := range dialect.ViewOf(c).Choices {
+	view := dialect.ViewOf(c)
+	for _, choice := range view.Choices {
 		if f, ok := chat.ParseFinish(choice.Finish); ok {
 			finish = f
 		}
@@ -404,6 +419,10 @@ func (e *encoder) Whole(c chat.Chunk, u chat.Usage) []byte {
 		}
 	}
 	status, incomplete := ending(finish)
-	body, _ := json.Marshal(e.response(status, e.output(status), usageOf(u), incomplete, nil))
+	response := e.response(status, e.output(status), usageOf(u, cost), incomplete, nil)
+	if report := view.VeilReport(); report != nil {
+		response["privacy_veil"] = report
+	}
+	body, _ := json.Marshal(response)
 	return body
 }

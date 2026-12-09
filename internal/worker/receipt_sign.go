@@ -24,7 +24,7 @@ func receiptRequestMeta(o Opening) (transport, nonce string) {
 	return transport, nonce
 }
 
-func (o *openedChat) signReceipt(w *InProcess, receiptID string, end legEnd) (json.RawMessage, error) {
+func (o *openedChat) signReceipt(w *InProcess, receiptID string, end legEnd, rw *replyWriter) (json.RawMessage, error) {
 	a, got := end.a, end.got
 	routesSHA := w.routesDigest
 	if routesSHA == "" && w.routesData != nil {
@@ -91,9 +91,9 @@ func (o *openedChat) signReceipt(w *InProcess, receiptID string, end legEnd) (js
 			VendorReceiptID: vendorReceiptID,
 		},
 		Response: morsereceipt.ResponseInfo{
-			Status:       end.rw.statusCode(),
+			Status:       rw.statusCode(),
 			Stream:       o.call.Stream,
-			BodySHA256:   end.rw.bodySHA256(),
+			BodySHA256:   rw.bodySHA256(),
 			FinishReason: receiptFinishReason(got.finish),
 			Usage:        usage,
 		},

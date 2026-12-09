@@ -12,9 +12,10 @@ const (
 	Free Kind = iota
 	Pro
 	Max
+	Ultra
 )
 
-var names = enum.Names[Kind]{Free: "free", Pro: "pro", Max: "max"}
+var names = enum.Names[Kind]{Free: "free", Pro: "pro", Max: "max", Ultra: "ultra"}
 
 func Parse(name string) (Kind, bool) { return names.Parse(name) }
 

@@ -2,11 +2,14 @@ package worker
 
 import (
 	"cmp"
+	"net/http"
 
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/billing/money"
 	"morse/backend/internal/chat"
 )
+
+const HeaderCost = "X-Morse-Cost"
 
 type keyBill struct {
 	price money.Price
@@ -16,7 +19,7 @@ type keyBill struct {
 // why: the Veil's scan has run by the time an attempt starts, and the ledger charges it inside the chat's cost, so usage.cost
 // carries it too.
 func (o *openedChat) usageCost(g ChatGrant) *keyBill {
-	if !o.dialect.Native() || o.protocol.scheme != nil || g.KeyPrice == nil {
+	if o.protocol.scheme != nil || g.KeyPrice == nil {
 		return nil
 	}
 	bill := &keyBill{price: *g.KeyPrice}
@@ -26,16 +29,33 @@ func (o *openedChat) usageCost(g ChatGrant) *keyBill {
 	return bill
 }
 
+func (b *keyBill) amount(reported chat.Usage, unanswered bool) *money.Micros {
+	if b == nil {
+		return nil
+	}
+	cost := b.price.Bill(measure.Measurement{Tokens: reported.Normalized(), Unanswered: unanswered}).Cost + b.veil
+	return &cost
+}
+
 func costed(c chat.Chunk, bill *keyBill, reported chat.Usage, unanswered bool) chat.Chunk {
-	if bill == nil {
+	cost := bill.amount(reported, unanswered)
+	if cost == nil {
 		return c
 	}
-	cost := bill.price.Bill(measure.Measurement{Tokens: reported.Normalized(), Unanswered: unanswered}).Cost + bill.veil
 	return c.AddToUsage("cost", []byte(cost.DollarFigure()))
 }
 
+func applyWholeCost(w http.ResponseWriter, body chat.Chunk, price *keyBill, tokens chat.Usage, isUnanswered bool) (chat.Chunk, *money.Micros) {
+	cost := price.amount(tokens, isUnanswered)
+	if cost != nil {
+		w.Header().Set(HeaderCost, cost.DollarFigure())
+		body = body.AddToUsage("cost", []byte(cost.DollarFigure()))
+	}
+	return body, cost
+}
+
 func (s *sseWriter) emitHoldingUsage(c chat.Chunk) error {
-	if s.price != nil && c.CarriesUsage() {
+	if s.holdUsage && s.price != nil && c.CarriesUsage() {
 		s.heldUsage = &c
 		return nil
 	}

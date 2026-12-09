@@ -19,10 +19,11 @@ import (
 )
 
 type eventStream struct {
-	w   *replyWriter
-	rc  *http.ResponseController
-	mu  sync.Mutex
-	err error
+	w     *replyWriter
+	rc    *http.ResponseController
+	mu    sync.Mutex
+	err   error
+	reset chan struct{}
 }
 
 func (s *eventStream) start() {
@@ -76,29 +77,46 @@ func (s *eventStream) writeLocked(to func(io.Writer) error) error {
 	}
 	s.start()
 	s.err = to(s.w)
-	return s.flush()
+	err := s.flush()
+	if err == nil && s.reset != nil {
+		select {
+		case s.reset <- struct{}{}:
+		default:
+		}
+	}
+	return err
 }
 
 // Cloudflare cuts a response that sends nothing for 100 seconds.
-const keepalive = 25 * time.Second
+const keepalive = 15 * time.Second
 
 const eventStreamType = "text/event-stream"
 
 func (s *eventStream) keepAlive(ctx context.Context, every time.Duration) (stop func()) {
+	if every <= 0 {
+		return func() {}
+	}
 	done := make(chan struct{})
 	stopped := make(chan struct{})
+	reset := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.reset = reset
+	s.mu.Unlock()
 	go func() {
 		defer close(stopped)
-		tick := time.NewTicker(every)
-		defer tick.Stop()
+		timer := time.NewTimer(every)
+		defer timer.Stop()
 		for {
 			select {
-			case <-tick.C:
+			case <-reset:
+				timer.Reset(every)
+			case <-timer.C:
 				s.mu.Lock()
-				if s.w.phase() != unclaimed {
-					s.writeLocked(commentOf("keepalive"))
+				if s.w.phase().holdsTheReply() {
+					s.writeKeepaliveLocked()
 				}
 				s.mu.Unlock()
+				timer.Reset(every)
 			case <-done:
 				return
 			case <-ctx.Done():
@@ -106,10 +124,24 @@ func (s *eventStream) keepAlive(ctx context.Context, every time.Duration) (stop 
 			}
 		}
 	}()
+	var once sync.Once
 	return func() {
-		close(done)
-		<-stopped
+		once.Do(func() {
+			close(done)
+			<-stopped
+			s.mu.Lock()
+			s.reset = nil
+			s.mu.Unlock()
+		})
 	}
+}
+
+func (s *eventStream) writeKeepaliveLocked() {
+	if s.err != nil {
+		return
+	}
+	s.err = commentOf("keepalive")(s.w)
+	_ = s.flush()
 }
 
 func (s *eventStream) flush() error {
@@ -151,6 +183,7 @@ type sseWriter struct {
 	veil        *replyVeil
 	firstAnswer time.Time
 	price       *keyBill
+	holdUsage   bool
 	heldUsage   *chat.Chunk
 
 	excludesReasoning bool
@@ -259,7 +292,7 @@ func (s *sseWriter) closeVeil() {
 }
 
 func (s *sseWriter) done(usage chat.Usage) {
-	s.events(s.encoder.End(usage))
+	_ = s.events(s.encoder.End(usage, s.price.amount(usage, unanswered(s.finish, s.sent))))
 }
 
 func (s *sseWriter) errorEvent() {

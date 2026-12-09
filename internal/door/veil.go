@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"morse/backend/internal/affinity"
+	"morse/backend/internal/dialect"
 	"morse/backend/internal/seal"
 )
 
@@ -31,11 +32,20 @@ func (s *Server) veil(head *seal.Head, r *http.Request, body []byte) {
 		}
 	}
 	// why: the Veil caches where it found details only under a partition, which the relay names for a key's chats it
-	// reads and never for a login's.
-	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if token = strings.TrimSpace(token); strings.HasPrefix(token, keyScheme) && strings.EqualFold(scheme, "Bearer") {
+	// reads and never for a login's. Accept both Authorization: Bearer and x-api-key so Anthropic SDK callers share the same partition.
+	if token := veilKeyToken(r.Header); strings.HasPrefix(token, keyScheme) {
 		hash := sha256.Sum256([]byte(token))
 		partition := affinity.NewWorkerKey(s.door.CacheSecret()).VeilPartition(s.now(), hash[:])
 		head.PrivacyVeilPartition = base64.RawURLEncoding.EncodeToString(partition)
 	}
+}
+
+func veilKeyToken(h http.Header) string {
+	scheme, token, ok := strings.Cut(h.Get("Authorization"), " ")
+	if ok && strings.EqualFold(scheme, "Bearer") {
+		if token = strings.TrimSpace(token); token != "" {
+			return token
+		}
+	}
+	return strings.TrimSpace(h.Get(dialect.HeaderAPIKey))
 }

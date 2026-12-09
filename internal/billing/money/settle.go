@@ -12,6 +12,7 @@ type Settlement struct {
 	Outcome      measure.Outcome
 	Tokens       chat.Usage
 	Duration     time.Duration
+	TTFT         time.Duration
 	Cost         Micros
 	Source       measure.UsageSource
 	Sides        measure.Sides

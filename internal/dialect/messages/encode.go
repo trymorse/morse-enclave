@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/billing/money"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/dialect"
 )
@@ -21,22 +22,27 @@ var stopReasons = map[chat.Finish]string{
 }
 
 type usage struct {
-	InputTokens              int `json:"input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
+	InputTokens              int             `json:"input_tokens"`
+	CacheCreationInputTokens int             `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int             `json:"cache_read_input_tokens"`
+	OutputTokens             int             `json:"output_tokens"`
+	Cost                     json.RawMessage `json:"cost,omitempty"`
 }
 
 // usageOf splits the prompt as Anthropic does: input_tokens counts only the prompt read neither from nor into the
 // cache.
-func usageOf(u chat.Usage) usage {
+func usageOf(u chat.Usage, cost *money.Micros) usage {
 	u = u.Normalized()
-	return usage{
+	out := usage{
 		InputTokens:              u.PromptTokens - u.CachedPromptTokens - u.CacheWritePromptTokens,
 		CacheCreationInputTokens: u.CacheWritePromptTokens,
 		CacheReadInputTokens:     u.CachedPromptTokens,
 		OutputTokens:             u.CompletionTokens,
 	}
+	if cost != nil {
+		out.Cost = json.RawMessage(cost.DollarFigure())
+	}
+	return out
 }
 
 type blockKind uint8
@@ -63,6 +69,7 @@ type encoder struct {
 	pendingTools map[int]*pendingTool
 	pendingOrder []int
 	finish       chat.Finish
+	veil         json.RawMessage
 	now          func() time.Time
 	lastSent     time.Time
 }
@@ -181,7 +188,11 @@ func (e *encoder) Chunk(c chat.Chunk) []dialect.Event {
 func (e *encoder) chunk(c chat.Chunk) []dialect.Event {
 	events := e.start()
 	hidden := false
-	for _, choice := range dialect.ViewOf(c).Choices {
+	view := dialect.ViewOf(c)
+	if report := view.VeilReport(); report != nil {
+		e.veil = report
+	}
+	for _, choice := range view.Choices {
 		if finish, ok := chat.ParseFinish(choice.Finish); ok {
 			e.finish = finish
 		}
@@ -222,23 +233,25 @@ func toolUseID(id string) string {
 	return id
 }
 
-func (e *encoder) End(u chat.Usage) []dialect.Event {
+func (e *encoder) End(u chat.Usage, cost *money.Micros) []dialect.Event {
 	events := append(e.start(), e.close()...)
 	stop := stopReasons[e.finish]
-	return append(events,
-		event("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": usageOf(u)}),
-		event("message_stop", map[string]any{"type": "message_stop"}),
-	)
+	delta := map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": usageOf(u, cost)}
+	if e.veil != nil {
+		delta["privacy_veil"] = e.veil
+	}
+	return append(events, event("message_delta", delta), event("message_stop", map[string]any{"type": "message_stop"}))
 }
 
 func (e *encoder) Failed(refusal apierr.Error) []dialect.Event {
 	return []dialect.Event{{Name: "error", Data: Envelope(refusal)}}
 }
 
-func (e *encoder) Whole(c chat.Chunk, u chat.Usage) []byte {
+func (e *encoder) Whole(c chat.Chunk, u chat.Usage, cost *money.Micros) []byte {
 	content := []any{}
 	finish := chat.FinishNone
-	for _, choice := range dialect.ViewOf(c).Choices {
+	view := dialect.ViewOf(c)
+	for _, choice := range view.Choices {
 		if f, ok := chat.ParseFinish(choice.Finish); ok {
 			finish = f
 		}
@@ -257,7 +270,11 @@ func (e *encoder) Whole(c chat.Chunk, u chat.Usage) []byte {
 		}
 	}
 	stop := stopReasons[finish]
-	body, _ := json.Marshal(e.message(content, &stop, usageOf(u)))
+	message := e.message(content, &stop, usageOf(u, cost))
+	if report := view.VeilReport(); report != nil {
+		message["privacy_veil"] = report
+	}
+	body, _ := json.Marshal(message)
 	return body
 }
 
@@ -285,6 +302,20 @@ var errorTypes = map[int]string{
 	http.StatusGatewayTimeout:        "timeout_error",
 }
 
+type messageErrorEnvelope struct {
+	Error messageErrorBody `json:"error"`
+	Type  string           `json:"type"`
+}
+
+type messageErrorBody struct {
+	Message         string          `json:"message"`
+	Type            string          `json:"type"`
+	RequiredMicros  *int64          `json:"required_micros,omitempty"`
+	RequiredUSD     json.RawMessage `json:"required_usd,omitempty"`
+	AvailableMicros *int64          `json:"available_micros,omitempty"`
+	AvailableUSD    json.RawMessage `json:"available_usd,omitempty"`
+}
+
 func Envelope(e apierr.Error) []byte {
 	if e.Code == apierr.ErrUnavailableHere.Code {
 		return e.Envelope()
@@ -297,6 +328,17 @@ func Envelope(e apierr.Error) []byte {
 	default:
 		typ = "invalid_request_error"
 	}
-	body, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": typ, "message": e.Message}})
+	errBody := messageErrorBody{Type: typ, Message: e.Message}
+	if s := e.Shortfall; s != nil {
+		req := s.RequiredMicros
+		errBody.RequiredMicros = &req
+		errBody.RequiredUSD = json.RawMessage(s.RequiredUSD())
+		if usd, has := s.AvailableUSD(); has {
+			avail := *s.AvailableMicros
+			errBody.AvailableMicros = &avail
+			errBody.AvailableUSD = json.RawMessage(usd)
+		}
+	}
+	body, _ := json.Marshal(messageErrorEnvelope{Type: "error", Error: errBody})
 	return body
 }

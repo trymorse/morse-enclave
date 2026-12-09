@@ -157,6 +157,9 @@ func (s *DirectSink) write(inner http.Header, p []byte) (int, error) {
 	n, err := s.w.Write(p)
 	if err == nil {
 		_ = rc.Flush()
+		if s.stall > 0 {
+			_ = rc.SetWriteDeadline(time.Time{})
+		}
 	} else if s.writeErr == nil {
 		s.writeErr = err
 	}

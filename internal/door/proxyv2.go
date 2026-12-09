@@ -20,9 +20,11 @@ const (
 	UntrustedPeer
 	DoorFull
 	ClientFull
+	ClientRequestsFull
+	DoorRequestsFull
 )
 
-var refusalNames = enum.Names[ConnectionRefusal]{NoProxyHeader: "no_proxy_header", BadProxyHeader: "bad_proxy_header", SlowProxyHeader: "slow_proxy_header", UntrustedPeer: "untrusted_peer", DoorFull: "door_full", ClientFull: "client_full"}
+var refusalNames = enum.Names[ConnectionRefusal]{NoProxyHeader: "no_proxy_header", BadProxyHeader: "bad_proxy_header", SlowProxyHeader: "slow_proxy_header", UntrustedPeer: "untrusted_peer", DoorFull: "door_full", ClientFull: "client_full", ClientRequestsFull: "client_requests_full", DoorRequestsFull: "door_requests_full"}
 
 func (r ConnectionRefusal) String() string { return refusalNames.String(r) }
 

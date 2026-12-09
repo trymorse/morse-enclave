@@ -213,6 +213,9 @@ type ChatTerms struct {
 	NativeTools            bool
 	ResponseFormats        ResponseFormats
 	Sampling               Sampling
+	FixedTemperature       *float64
+	NoTopP                 bool
+	NoStop                 bool
 	Fixes
 }
 

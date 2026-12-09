@@ -81,7 +81,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 	req, err := http.NewRequestWithContext(r.Context(), sealedMethod, s.relay+sealedPath, bytes.NewReader(handoff))
 	if err != nil {
 		s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
-		refuseOwn(w, errRelayUnreachable)
+		s.refuseOwn(w, r, errRelayUnreachable)
 		return false
 	}
 	req.ContentLength = int64(len(handoff))
@@ -104,7 +104,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 		if errors.Is(err, upstream.ErrUnreachable) {
 			s.reports.RelayFailed(pattern, RelayUnreachable)
 		}
-		refuseOwn(w, errRelayUnreachable)
+		s.refuseOwn(w, r, errRelayUnreachable)
 		return false
 	}
 	defer resp.Body.Close()
@@ -119,7 +119,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 		if !wrote {
 			s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
 			s.reports.RelayFailed(pattern, ReplyUnsealed)
-			refuseOwn(w, errReplyUnsealed)
+			s.refuseOwn(w, r, errReplyUnsealed)
 			return false
 		}
 		if !completed && r.Context().Err() == nil {
@@ -131,7 +131,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 	s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
 	if resp.StatusCode < http.StatusBadRequest {
 		s.reports.RelayFailed(pattern, ReplyUnsealed)
-		refuseOwn(w, errReplyUnsealed)
+		s.refuseOwn(w, r, errReplyUnsealed)
 		return false
 	}
 	s.answer(w, r, resp, nil, pattern)
