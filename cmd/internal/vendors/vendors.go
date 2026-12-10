@@ -163,6 +163,14 @@ func Endpoint(rt routes.Route, key string, client *http.Client) upstream.Endpoin
 
 func TakesSeed(rt routes.Route) bool { return openAIHostOf(rt).TakesSeed() }
 
+var outputFloors = map[routes.Provider]int{routes.ProviderOpenAIResponses: openairesponses.MinOutputTokens}
+
+// why: the proxy bounds a chat's completion by the output limit its adapter sends, which is never under this floor.
+func OutputFloor(rt routes.Route) int {
+	v, _ := rt.Upstream.(routes.Vendor)
+	return outputFloors[v.Provider]
+}
+
 func openAIHostOf(rt routes.Route) openaihosts.Host {
 	var p routes.Provider
 	if v, vendor := rt.Upstream.(routes.Vendor); vendor {
@@ -338,6 +346,9 @@ func hedgeFor(rt routes.Route, c routes.Chat) chat.Hedge {
 	}
 	h := chat.DefaultHedge
 	h.NoRace = true
+	if c.PrefillTPS > 0 {
+		h.StallCeiling = chat.HostedStall(c.PrefillTPS)
+	}
 	if rt.SilentWhileReasoning() && !c.ReasoningView.Summarizes() {
 		if h.StallFloor = rt.AnswerWait(); h.StallFloor == 0 {
 			return chat.Hedge{}

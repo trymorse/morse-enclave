@@ -37,6 +37,7 @@ const (
 
 	maxRead      = 2 << 20
 	maxPixels    = 16_000_000
+	maxSide      = 8_192
 	timeout      = 5 * time.Second
 	maxRedirects = 3
 	maxLink      = 2048
@@ -264,7 +265,7 @@ func shrink(data []byte) (string, string) {
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return "", StepDecode
 	}
-	if cfg.Width*cfg.Height > maxPixels {
+	if cfg.Width > maxSide || cfg.Height > maxSide || cfg.Width*cfg.Height > maxPixels {
 		return "", StepPixels
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))

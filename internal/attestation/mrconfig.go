@@ -54,15 +54,7 @@ func checkConfigID(mrConfigID []byte, b configBinding) error {
 		}
 		want = h.Sum(nil)
 	case configIDDocument:
-		document, err := mrConfigV3Document(b)
-		if err != nil {
-			return fmt.Errorf("%w: %w: mrconfigid version 3: %w", ErrConfigID, ErrUnreadable, err)
-		}
-		sum := sha256.Sum256([]byte(mrConfigV3Domain + string(document)))
-		if !bytes.Equal(mrConfigID[1:configIDDigestEnd], sum[:]) {
-			return fmt.Errorf("%w: %w: mrconfigid %x is not the version 3 document the measured values rebuild, %s", ErrConfigID, ErrUnreadable, mrConfigID, document)
-		}
-		return nil
+		return checkConfigV3(mrConfigID, b)
 	case 0:
 		return fmt.Errorf("%w: mrconfigid %x binds no config", ErrConfigID, mrConfigID)
 	default:
@@ -72,6 +64,31 @@ func checkConfigID(mrConfigID []byte, b configBinding) error {
 		return fmt.Errorf("%w: mrconfigid %x, want version %d digest %x", ErrConfigID, mrConfigID, mrConfigID[0], want)
 	}
 	return nil
+}
+
+// why: dstack's guest measures gpu-policy-hash on every boot, but its VMM writes gpu_policy_hash only for a GPU
+// launch (vmm/src/app/mr_config.rs prepare_mr_config_v3); its guest check skips the field when absent
+// (config_id_verifier.rs), and compose_hash already binds the policy, so either document binds the launch (#2722).
+func checkConfigV3(mrConfigID []byte, b configBinding) error {
+	launches := []configBinding{b}
+	if b.gpuPolicyHash != nil {
+		nonGPU := b
+		nonGPU.gpuPolicyHash = nil
+		launches = append(launches, nonGPU)
+	}
+	documents := make([]string, 0, len(launches))
+	for _, launch := range launches {
+		document, err := mrConfigV3Document(launch)
+		if err != nil {
+			return fmt.Errorf("%w: %w: mrconfigid version 3: %w", ErrConfigID, ErrUnreadable, err)
+		}
+		sum := sha256.Sum256([]byte(mrConfigV3Domain + string(document)))
+		if bytes.Equal(mrConfigID[1:configIDDigestEnd], sum[:]) {
+			return nil
+		}
+		documents = append(documents, string(document))
+	}
+	return fmt.Errorf("%w: %w: mrconfigid %x is no version 3 document the measured values rebuild, %s", ErrConfigID, ErrUnreadable, mrConfigID, strings.Join(documents, " or "))
 }
 
 type mrConfigV3 struct {

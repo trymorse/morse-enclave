@@ -64,6 +64,9 @@ type jsonScanner struct {
 	openingHasText bool
 	openingDone    bool
 	openingBuf     []byte
+	// why: the media of the part scanPartObject last read, which it resets on entry; it holds a read other than
+	// mediaNone exactly when that call returned hasMedia.
+	media partMedia
 }
 
 func scanRequest(raw []byte) (map[string]json.RawMessage, messageSummary, bool, error) {

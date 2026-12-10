@@ -100,7 +100,7 @@ func (r chatRoute) chat(defaultMarkup money.Markup) (Chat, error) {
 			NoTopP:           r.NoTopP,
 			NoStop:           r.NoStop,
 		},
-		Price: price, Markup: markup, DecodeMaxTPS: r.DecodeMaxTPS,
+		Price: price, Markup: markup, DecodeMaxTPS: r.DecodeMaxTPS, PrefillTPS: r.PrefillTPS,
 		Tokenizer: r.Tokenizer, HiddenReasoningTPS: r.HiddenReasoningTPS,
 		OpenRouterID: cmp.Or(r.OpenRouterID, r.UpstreamModel),
 	}, nil

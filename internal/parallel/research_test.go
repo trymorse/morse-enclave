@@ -7,9 +7,11 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"morse/backend/internal/apierr"
@@ -20,13 +22,59 @@ import (
 )
 
 const (
-	inputCanary = "INPUT-CANARY-77d1"
-	testRunID   = "trun_5275cd978ff644ce987e11b2086c7b74"
+	researchAPIKey       = "par-key-123"
+	researchVendorCanary = "VENDOR-CANARY-session_99"
+	inputCanary          = "INPUT-CANARY-77d1"
+	testRunID            = "trun_5275cd978ff644ce987e11b2086c7b74"
 )
+
+type researchCall struct {
+	method, path, rawQuery string
+	header                 http.Header
+	body                   map[string]json.RawMessage
+}
+
+type researchStandIn struct {
+	mu    sync.Mutex
+	calls []researchCall
+	reply func(w http.ResponseWriter, r *http.Request)
+}
+
+func (s *researchStandIn) serve(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		s.mu.Lock()
+		s.calls = append(s.calls, researchCall{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone(), body})
+		s.mu.Unlock()
+		s.reply(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func (s *researchStandIn) only(t *testing.T) researchCall {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.calls) != 1 {
+		t.Fatalf("%d calls to Parallel, want 1", len(s.calls))
+	}
+	return s.calls[0]
+}
+
+func researchReplying(status int, body string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
 
 func mustResearch(t *testing.T, baseURL string, client *http.Client) *Research {
 	t.Helper()
-	r, err := NewResearch(baseURL, apiKey, "pro", client, nil)
+	r, err := NewResearch(baseURL, researchAPIKey, "pro", client, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,9 +93,9 @@ func parseResearch(t *testing.T, input string) *research.Request {
 
 func TestStartSendsOnlyTheInputProcessorEventsAndATextSchema(t *testing.T) {
 	for _, processor := range processors {
-		s := &standIn{reply: replying(202, `{"run_id":"`+testRunID+`","interaction_id":"`+testRunID+`","status":"queued","is_active":true,"processor":"`+processor+`","metadata":{},"created_at":"2026-10-05T06:36:33.917090Z","modified_at":"2026-10-05T06:36:33.928325Z"}`)}
+		s := &researchStandIn{reply: researchReplying(202, `{"run_id":"`+testRunID+`","interaction_id":"`+testRunID+`","status":"queued","is_active":true,"processor":"`+processor+`","metadata":{},"created_at":"2026-10-05T06:36:33.917090Z","modified_at":"2026-10-05T06:36:33.928325Z"}`)}
 		srv := s.serve(t)
-		r, err := NewResearch(srv.URL, apiKey, processor, srv.Client(), nil)
+		r, err := NewResearch(srv.URL, researchAPIKey, processor, srv.Client(), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", processor, err)
 		}
@@ -69,18 +117,18 @@ func TestStartSendsOnlyTheInputProcessorEventsAndATextSchema(t *testing.T) {
 				t.Errorf("%s: %s = %s, want %s", processor, field, c.body[field], want)
 			}
 		}
-		if c.header.Get("X-Api-Key") != apiKey || c.header.Get("Authorization") != "" || c.header.Get("Parallel-Beta") != "" {
+		if c.header.Get("X-Api-Key") != researchAPIKey || c.header.Get("Authorization") != "" || c.header.Get("Parallel-Beta") != "" {
 			t.Errorf("%s: headers %v", processor, c.header)
 		}
 	}
-	if _, err := NewResearch("https://api.parallel.ai", apiKey, "fast", http.DefaultClient, nil); err == nil || err.Error() != `"fast" is not a research processor parallel serves, one of pro, ultra, pro-fast, ultra-fast` {
+	if _, err := NewResearch("https://api.parallel.ai", researchAPIKey, "fast", http.DefaultClient, nil); err == nil || err.Error() != `"fast" is not a research processor parallel serves, one of pro, ultra, pro-fast, ultra-fast` {
 		t.Errorf("a search mode as the processor: %v", err)
 	}
 }
 
 func TestARunIDThatCouldLeaveTheRunsPathIsAnUpstreamErrorAndNeverSent(t *testing.T) {
 	for _, bad := range []string{"", "../search", "trun_1/result", "trun 1", "trun_1?x=1", strings.Repeat("a", 129)} {
-		s := &standIn{reply: replying(202, `{"run_id":`+string(mustJSON(bad))+`,"status":"queued"}`)}
+		s := &researchStandIn{reply: researchReplying(202, `{"run_id":`+string(mustJSON(bad))+`,"status":"queued"}`)}
 		srv := s.serve(t)
 		r := mustResearch(t, srv.URL, srv.Client())
 		if _, err := r.Start(context.Background(), parseResearch(t, "q")); !errors.Is(err, research.ErrUpstream) {
@@ -113,7 +161,7 @@ func TestCheckReadsEachParallelStatusAsOneOfTheFourTheClientSees(t *testing.T) {
 		"queued": {Status: jobs.Queued}, "running": {Status: jobs.Running}, "cancelling": {Status: jobs.Running}, "completed": {Status: jobs.Completed},
 		"failed": failed, "cancelled": failed, "action_required": failed,
 	} {
-		s := &standIn{reply: replying(200, `{"run_id":"`+testRunID+`","status":"`+vendor+`","is_active":false,"error":{"ref_id":"`+vendorCanary+`","message":"`+inputCanary+`"}}`)}
+		s := &researchStandIn{reply: researchReplying(200, `{"run_id":"`+testRunID+`","status":"`+vendor+`","is_active":false,"error":{"ref_id":"`+researchVendorCanary+`","message":"`+inputCanary+`"}}`)}
 		srv := s.serve(t)
 		got, err := mustResearch(t, srv.URL, srv.Client()).Check(context.Background(), testRunID)
 		if err != nil || got != want {
@@ -123,7 +171,7 @@ func TestCheckReadsEachParallelStatusAsOneOfTheFourTheClientSees(t *testing.T) {
 			t.Errorf("%s: %s %s body %v", vendor, c.method, c.path, c.body)
 		}
 	}
-	s := &standIn{reply: replying(200, `{"run_id":"`+testRunID+`","status":"paused"}`)}
+	s := &researchStandIn{reply: researchReplying(200, `{"run_id":"`+testRunID+`","status":"paused"}`)}
 	srv := s.serve(t)
 	if _, err := mustResearch(t, srv.URL, srv.Client()).Check(context.Background(), testRunID); !errors.Is(err, upstream.ErrMalformed) || upstream.Final(err, upstream.UnusableRetries) {
 		t.Errorf("an unknown status: %v, want a malformed reply a later poll retries", err)
@@ -131,9 +179,9 @@ func TestCheckReadsEachParallelStatusAsOneOfTheFourTheClientSees(t *testing.T) {
 }
 
 func TestVendorStatusesOnTaskRunsBecomeProxyErrorsWithoutVendorOrInputText(t *testing.T) {
-	echo := `{"type":"error","error":{"ref_id":"` + vendorCanary + `","message":"bad ` + inputCanary + `","detail":{"input":"` + inputCanary + `"}}}`
+	echo := `{"type":"error","error":{"ref_id":"` + researchVendorCanary + `","message":"bad ` + inputCanary + `","detail":{"input":"` + inputCanary + `"}}}`
 	for status, want := range map[int]apierr.Error{401: research.ErrUpstream, 402: research.ErrUpstreamUnavailable, 403: research.ErrUpstream, 404: research.ErrUpstream, 422: research.ErrUpstream, 429: research.ErrUpstreamBusy, 500: research.ErrUpstream} {
-		s := &standIn{reply: replying(status, echo)}
+		s := &researchStandIn{reply: researchReplying(status, echo)}
 		srv := s.serve(t)
 		r := mustResearch(t, srv.URL, srv.Client())
 		_, startErr := r.Start(context.Background(), parseResearch(t, inputCanary))
@@ -146,7 +194,7 @@ func TestVendorStatusesOnTaskRunsBecomeProxyErrorsWithoutVendorOrInputText(t *te
 				t.Errorf("%d %s: err %v, want %v", status, name, err, want)
 				continue
 			}
-			if strings.Contains(err.Error(), vendorCanary) || strings.Contains(err.Error(), inputCanary) || strings.Contains(string(refusal.Envelope()), inputCanary) {
+			if strings.Contains(err.Error(), researchVendorCanary) || strings.Contains(err.Error(), inputCanary) || strings.Contains(string(refusal.Envelope()), inputCanary) {
 				t.Errorf("%d %s: %v", status, name, err)
 			}
 			if final := upstream.Final(err, upstream.UnusableRetries); final == (status == 429 || status >= 500) {
@@ -161,7 +209,7 @@ func TestOutputIsTheReportAndItsCitationsFlattenedOncePerURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &standIn{reply: replying(200, string(sample))}
+	s := &researchStandIn{reply: researchReplying(200, string(sample))}
 	srv := s.serve(t)
 	out, err := mustResearch(t, srv.URL, srv.Client()).Output(context.Background(), testRunID)
 	if err != nil {
@@ -191,7 +239,7 @@ func TestOutputIsTheReportAndItsCitationsFlattenedOncePerURL(t *testing.T) {
 	twice := `{"run":{"run_id":"r","status":"completed"},"output":{"type":"text","content":"report","basis":[` +
 		`{"field":"a","citations":[{"url":"https://example.com/a","title":null,"excerpts":["one","two"]},{"url":"javascript:alert(1)","title":"x","excerpts":["x"]}]},` +
 		`{"field":"b","citations":[{"url":"https://example.com/a","title":"later","excerpts":["two","three"]},{"url":"https://user:pw@example.com/","excerpts":[]}]}]}}`
-	s = &standIn{reply: replying(200, twice)}
+	s = &researchStandIn{reply: researchReplying(200, twice)}
 	srv = s.serve(t)
 	out, err = mustResearch(t, srv.URL, srv.Client()).Output(context.Background(), testRunID)
 	got, _ := json.Marshal(out)
@@ -201,15 +249,15 @@ func TestOutputIsTheReportAndItsCitationsFlattenedOncePerURL(t *testing.T) {
 	for name, reply := range map[string]string{
 		"no output":       `{"run":{"run_id":"r","status":"completed"},"output":null}`,
 		"a json output":   `{"run":{"run_id":"r","status":"completed"},"output":{"type":"json","content":{"answer":"x"},"basis":[]}}`,
-		"not json at all": `<html>` + vendorCanary + `</html>`,
+		"not json at all": `<html>` + researchVendorCanary + `</html>`,
 	} {
-		s := &standIn{reply: replying(200, reply)}
+		s := &researchStandIn{reply: researchReplying(200, reply)}
 		srv := s.serve(t)
 		if _, err := mustResearch(t, srv.URL, srv.Client()).Output(context.Background(), testRunID); !errors.Is(err, research.ErrUpstream) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	s = &standIn{reply: replying(200, `{"output":{"type":"text","content":"r","basis":[]}}`)}
+	s = &researchStandIn{reply: researchReplying(200, `{"output":{"type":"text","content":"r","basis":[]}}`)}
 	srv = s.serve(t)
 	if out, err := mustResearch(t, srv.URL, srv.Client()).Output(context.Background(), testRunID); err != nil || out.Citations == nil {
 		t.Errorf("an uncited report: %+v %v, want an empty list of citations", out, err)
@@ -225,11 +273,11 @@ const (
 
 const eiffelReferences = "\n\n## References\n\n1. *133 years and 330 metres - The Eiffel Tower*. https://www.toureiffel.paris/en/news/history-and-culture/133-years-and-1083-feet\n"
 
-func unwrapping(t *testing.T, s *standIn) (*Research, *int) {
+func unwrapping(t *testing.T, s *researchStandIn) (*Research, *int) {
 	t.Helper()
 	srv := s.serve(t)
 	var runs int
-	r, err := NewResearch(srv.URL, apiKey, "pro", srv.Client(), func() { runs++ })
+	r, err := NewResearch(srv.URL, researchAPIKey, "pro", srv.Client(), func() { runs++ })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +285,7 @@ func unwrapping(t *testing.T, s *standIn) (*Research, *int) {
 }
 
 func TestAReportWrittenAsParallelsAnswerObjectIsTheAnswerAndTheReferencesAfterIt(t *testing.T) {
-	r, runs := unwrapping(t, &standIn{reply: replying(200, leakedResult)})
+	r, runs := unwrapping(t, &researchStandIn{reply: researchReplying(200, leakedResult)})
 	out, err := r.Output(context.Background(), testRunID)
 	want := "The Eiffel Tower is **330 metres (1,083 feet) tall, including its antennas**. Its height increased by 6 metres with the installation of a new digital radio antenna in 2022. The Eiffel Tower’s height after the new antenna installation was **1,083 feet (330 metres)**, an increase of **20 feet**. [1]" + eiffelReferences
 	if err != nil || out.Content != want {
@@ -250,7 +298,7 @@ func TestAReportWrittenAsParallelsAnswerObjectIsTheAnswerAndTheReferencesAfterIt
 		t.Errorf("reported %d unwrapped reports, want the one", *runs)
 	}
 
-	r, runs = unwrapping(t, &standIn{reply: replying(200, plainResult)})
+	r, runs = unwrapping(t, &researchStandIn{reply: researchReplying(200, plainResult)})
 	out, err = r.Output(context.Background(), testRunID)
 	if want := "The Eiffel Tower opened in **1889**. [1]" + eiffelReferences; err != nil || out.Content != want || *runs != 0 {
 		t.Errorf("a markdown report: content %q err %v reported %d unwrapped", out.Content, err, *runs)
@@ -283,7 +331,7 @@ func TestOnlyAnObjectWithAnAnswerThatIsNonEmptyTextIsUnwrappedAndAnythingElseIsT
 		cases[name] = struct{ content, want string }{content, content}
 	}
 	for name, c := range cases {
-		r, runs := unwrapping(t, &standIn{reply: replying(200, `{"output":{"type":"text","content":`+string(mustJSON(c.content))+`,"basis":[]}}`)})
+		r, runs := unwrapping(t, &researchStandIn{reply: researchReplying(200, `{"output":{"type":"text","content":`+string(mustJSON(c.content))+`,"basis":[]}}`)})
 		out, err := r.Output(context.Background(), testRunID)
 		if err != nil || out.Content != c.want {
 			t.Errorf("%s: content %q err %v, want %q", name, out.Content, err, c.want)
@@ -322,14 +370,14 @@ func TestARealEventStreamIsRelayedAsTheAllowlistedShapesAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &standIn{reply: streaming(string(sample))}
+	s := &researchStandIn{reply: streaming(string(sample))}
 	srv := s.serve(t)
 	got, err := relayed(t, mustResearch(t, srv.URL, srv.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := s.only(t)
-	if c.method != http.MethodGet || c.path != "/v1/tasks/runs/"+testRunID+"/events" || c.header.Get("Accept") != "text/event-stream" || c.header.Get("X-Api-Key") != apiKey {
+	if c.method != http.MethodGet || c.path != "/v1/tasks/runs/"+testRunID+"/events" || c.header.Get("Accept") != "text/event-stream" || c.header.Get("X-Api-Key") != researchAPIKey {
 		t.Errorf("%s %s headers %v", c.method, c.path, c.header)
 	}
 	if len(got) != 56 || got[0] != `{"type":"state","status":"queued"}` || got[len(got)-1] != `{"type":"state","status":"completed"}` {
@@ -377,21 +425,21 @@ func TestEventsAreCappedAndAnythingUnknownOrMalformedIsDropped(t *testing.T) {
 		`data: {"type":"task_run.progress_msg.plan","message":"` + long + `"}`,
 		`data: {"type":"task_run.progress_msg.plan","message":"` + huge + `"}`,
 		`data: {"type":"task_run.progress_msg.result","message":"   "}`,
-		`data: {"type":"task_run.progress_msg.tool_call","message":"` + vendorCanary + `"}`,
-		`data: {"type":"error","message":"` + vendorCanary + `","error":{"ref_id":"` + vendorCanary + `"}}`,
-		`data: {"type":"task_run.progress_msg.search","message":"Lookup: ` + vendorCanary + `"}`,
+		`data: {"type":"task_run.progress_msg.tool_call","message":"` + researchVendorCanary + `"}`,
+		`data: {"type":"error","message":"` + researchVendorCanary + `","error":{"ref_id":"` + researchVendorCanary + `"}}`,
+		`data: {"type":"task_run.progress_msg.search","message":"Lookup: ` + researchVendorCanary + `"}`,
 		`data: {"type":"task_run.progress_msg.search","message":"Query:   spaced  "}`,
 		`data: {"type":"task_run.progress_msg.extract","message":"Extract: javascript:alert(1)"}`,
 		`data: {"type":"task_run.progress_msg.extract","message":"Extract: https://example.com/` + strings.Repeat("a", web.MaxURLLength) + `"}`,
 		`data: {"type":"task_run.progress_msg.extract","message":"Read: https://example.com/"}`,
-		`data: {"type":"task_run.progress_stats","source_stats":{"num_sources_considered":-4,"num_sources_read":7,"sources_read_sample":["https://` + vendorCanary + `"]},"progress_meter":12.5}`,
+		`data: {"type":"task_run.progress_stats","source_stats":{"num_sources_considered":-4,"num_sources_read":7,"sources_read_sample":["https://` + researchVendorCanary + `"]},"progress_meter":12.5}`,
 		`data: {"type":"task_run.progress_stats"}`,
 		`data: {"type":"task_run.state","run":{"run_id":"r","status":"teleported"}}`,
-		`data: not json ` + vendorCanary,
+		`data: not json ` + researchVendorCanary,
 		`data: {"type":"task_run.state","run":{"run_id":"r","status":"completed","is_active":false},"output":{"type":"text","content":"` + huge + `"}}`,
 		`data: {"type":"task_run.progress_msg.plan","message":"after the end"}`,
 	}, "\n\n") + "\n\n"
-	s := &standIn{reply: streaming(stream)}
+	s := &researchStandIn{reply: streaming(stream)}
 	srv := s.serve(t)
 	got, err := relayed(t, mustResearch(t, srv.URL, srv.Client()))
 	if err != nil {
@@ -408,14 +456,14 @@ func TestEventsAreCappedAndAnythingUnknownOrMalformedIsDropped(t *testing.T) {
 		t.Errorf("relayed\n%v\nwant\n%v", got, want)
 	}
 	for _, e := range got {
-		if strings.Contains(e, vendorCanary) {
+		if strings.Contains(e, researchVendorCanary) {
 			t.Errorf("vendor text reached the client: %s", e)
 		}
 	}
 }
 
 func TestAStreamThatEndsWhileTheRunIsActiveEndsQuietlyAndAnEmitErrorStopsIt(t *testing.T) {
-	s := &standIn{reply: streaming(`data: {"type":"task_run.state","run":{"status":"running"}}` + "\n\n" + `data: {"type":"task_run.progress_msg.plan","message":"p"}` + "\n\n")}
+	s := &researchStandIn{reply: streaming(`data: {"type":"task_run.state","run":{"status":"running"}}` + "\n\n" + `data: {"type":"task_run.progress_msg.plan","message":"p"}` + "\n\n")}
 	srv := s.serve(t)
 	r := mustResearch(t, srv.URL, srv.Client())
 	if got, err := relayed(t, r); err != nil || len(got) != 2 {

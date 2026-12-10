@@ -18,6 +18,29 @@ type Hedge struct {
 	PrefillTokensPerSecond int
 	NoRace                 bool
 	StallFloor             time.Duration
+	// why: a set StallCeiling gives a call up sooner than StallWaits times the wait, since a Morse-hosted engine's
+	// prefill rate is measured; the hosted pod's is in deploy/local-inference/routes.json.
+	StallCeiling Ceiling
+}
+
+type Ceiling struct {
+	After                  time.Duration
+	PrefillTokensPerSecond int
+}
+
+// why: the b300 pod's slowest first token over some 5,400 streamed calls in the week to Dec 10, 2026 was about 21 s,
+// its 99th percentile 6.8 s, so 60 s is about three times the slowest.
+const HostedSilence = 60 * time.Second
+
+func HostedStall(prefillTPS int) Ceiling {
+	return Ceiling{After: HostedSilence, PrefillTokensPerSecond: prefillTPS}
+}
+
+func (c Ceiling) at(promptTokens int) time.Duration {
+	if c.PrefillTokensPerSecond <= 0 {
+		return c.After
+	}
+	return c.After + time.Second*time.Duration(promptTokens)/time.Duration(c.PrefillTokensPerSecond)
 }
 
 // StallWaits sizes the stall deadline from the hedge's wait. DefaultHedge then gives a call up after 30s of silence
@@ -54,7 +77,11 @@ func (h Hedge) Stall(promptTokens int) time.Duration {
 	if h.After == 0 {
 		return 0
 	}
-	return max(StallWaits*h.silence(promptTokens), h.StallFloor)
+	stall := max(StallWaits*h.silence(promptTokens), h.StallFloor)
+	if h.StallCeiling.After == 0 {
+		return stall
+	}
+	return min(stall, h.StallCeiling.at(promptTokens))
 }
 
 var errHedgeLost = errors.New("chat: the hedge's other call emitted first")

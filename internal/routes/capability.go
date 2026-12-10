@@ -357,8 +357,22 @@ func (v Vendor) check(rt Route) error {
 		if err := c.checkNativeTools(rt.Tier); err != nil {
 			return err
 		}
+		if err := c.checkPrefill(v); err != nil {
+			return err
+		}
 	}
 	return capabilities[v.Provider].check(v, rt)
+}
+
+// why: only a Morse-hosted engine's prefill is ours to measure, and only its hedge, which never races, reads it.
+func (c Chat) checkPrefill(up Upstream) error {
+	switch {
+	case c.PrefillTPS < 0:
+		return fmt.Errorf("sets a negative prefill_tps %d", c.PrefillTPS)
+	case c.PrefillTPS > 0 && up != Vendor{Provider: ProviderMorseHosted}:
+		return fmt.Errorf("sets prefill_tps, which only a %s route takes", ProviderMorseHosted)
+	}
+	return nil
 }
 
 func (c Chat) checkNativeTools(tier catalog.Tier) error {
@@ -502,6 +516,9 @@ func (a Attested) check(rt Route) error {
 		return err
 	}
 	c, _ := ChatOf(rt.Serves)
+	if err := c.checkPrefill(a); err != nil {
+		return err
+	}
 	if c.Tokenizer != "" {
 		return fmt.Errorf("names a tokenizer, but %s relays its stream verbatim and the proxy counts only what it parses", a)
 	}

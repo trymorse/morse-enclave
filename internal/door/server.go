@@ -339,6 +339,7 @@ type Server struct {
 	once     sync.Once
 	worker   *worker.InProcess
 	directOn atomic.Bool
+	v21On    atomic.Bool
 }
 
 func NewServer(c Config) (*Server, error) {
@@ -537,7 +538,7 @@ func (s *Server) pass(pattern string, rt route) http.HandlerFunc {
 			return
 		}
 		defer resp.Body.Close()
-		s.updateDirect(resp.Header.Get(seal.DoorDirect))
+		s.heardSwitches(resp.Header)
 		s.answer(w, r, resp, cek, pattern)
 	}
 }
@@ -820,7 +821,8 @@ var hopByHop = []string{"Content-Length", "Transfer-Encoding", "Connection"}
 
 func (s *Server) answer(w http.ResponseWriter, r *http.Request, resp *http.Response, cek *[32]byte, pattern string) {
 	sealed := resp.Header.Get("Content-Type") == seal.ContentType
-	status, body, skip := resp.StatusCode, io.Reader(resp.Body), hopByHop
+	status, body := resp.StatusCode, io.Reader(resp.Body)
+	allowOuter := func(name string) bool { return !slices.Contains(hopByHop, name) }
 	var inner http.Header
 	switch {
 	case cek != nil && !sealed && status < http.StatusBadRequest:
@@ -834,15 +836,18 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, resp *http.Respo
 			s.refuseOwn(w, r, errReplyInvalid)
 			return
 		}
-		status, body, inner, skip = reply.Head.Status, reply, reply.Head.Headers, append([]string{"Content-Type"}, hopByHop...)
+		status, body, inner, allowOuter = reply.Head.Status, reply, reply.Head.Headers, seal.AllowedRelayReplyHeader
 	}
 	for name, values := range resp.Header {
-		if !slices.Contains(skip, name) {
+		if allowOuter(name) {
 			w.Header()[name] = values
 		}
 	}
 	for name, values := range inner {
 		w.Header()[http.CanonicalHeaderKey(name)] = values
+	}
+	if w.Header().Get("Strict-Transport-Security") == "" {
+		w.Header().Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
 	}
 	s.ensureRequestID(w.Header(), r, pattern)
 	s.mirrorAnthropicRateLimit(w.Header(), r, pattern)

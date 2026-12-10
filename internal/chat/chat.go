@@ -662,16 +662,22 @@ func parsePart(raw json.RawMessage) (Part, error) {
 
 func (p Part) checkInlineMedia() error {
 	for _, key := range mediaURLKeys {
-		if ref, ok := p.fields[key]; ok {
-			if _, err := dataurl.Parse(PartURL(ref)); errors.Is(err, apierr.ErrRemoteMedia) {
-				return apierr.ErrRemoteMedia
-			}
+		if ref, ok := p.fields[key]; ok && !inlineRef(ref) {
+			return apierr.ErrRemoteMedia
 		}
 	}
 	if file, ok := p.fields["file"]; ok && !isInlineFile(file) {
 		return apierr.ErrRemoteMedia
 	}
 	return nil
+}
+
+func inlineRef(ref json.RawMessage) bool {
+	if got, ok := mediaRefOf(ref); ok {
+		return got == refData
+	}
+	_, err := dataurl.Parse(PartURL(ref))
+	return !errors.Is(err, apierr.ErrRemoteMedia)
 }
 
 func PartURL(ref json.RawMessage) string {

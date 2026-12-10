@@ -36,6 +36,7 @@ type DoorOpening struct {
 	VeilHead      json.RawMessage
 	VeilPartition string
 	ClipKey       string
+	PhalaE2EEV21  bool
 }
 
 type DoorRefusal struct {
@@ -68,7 +69,7 @@ func NewDirectSink(w http.ResponseWriter, stall time.Duration) *DirectSink {
 	return &DirectSink{w: w, stall: stall, hdr: http.Header{}}
 }
 
-// why: only the proxy's own reply headers reach here, so nothing the caller sent can set one.
+// why: the relay host sits outside the enclave, so only allowlisted proxy reply headers may pass onto the direct writer.
 func (s *DirectSink) SetOuterHeaders(outer http.Header) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -76,7 +77,10 @@ func (s *DirectSink) SetOuterHeaders(outer http.Header) {
 		return
 	}
 	for name, values := range outer {
-		s.hdr[http.CanonicalHeaderKey(name)] = slices.Clone(values)
+		key := http.CanonicalHeaderKey(name)
+		if seal.AllowedRelayReplyHeader(key) && len(values) > 0 {
+			s.hdr[key] = slices.Clone(values)
+		}
 	}
 }
 
@@ -268,14 +272,14 @@ type DoorOpened struct {
 }
 
 // why: the proxy runs the Veil for every key caller and holds every key to at least the anon tier, so the door opens
-// with both, and a chat asking for the Veil is veiled in the enclave rather than refused and opened again. It names no
-// 2.1, which the proxy's standing alone decides, so a 2.1 ask is refused here and opened again there.
+// with both, and a chat asking for the Veil is veiled in the enclave rather than refused and opened again. Its 2.1 is
+// the relay's last word on the switch, and the proxy opens again any chat opened under another version than it chose.
 func (w *InProcess) OpenDoor(ctx context.Context, o DoorOpening, sink *DirectSink) (SealedAdmission, DoorOpened, error) {
 	opening := Opening{
 		Method: o.Method, Path: o.Path, Query: o.Query, Header: ContentHeaders(o.Header),
 		Body: bytes.NewReader(o.Body), rawBody: o.Body,
 		KeyCaller: true, KeyFloor: catalog.Anon, KeySettings: false, CallerHost: o.CallerHost,
-		PrivacyVeil: VeilOpening{Enabled: true}, PhalaE2EEV21: false,
+		PrivacyVeil: VeilOpening{Enabled: true}, PhalaE2EEV21: o.PhalaE2EEV21,
 		veilHead: o.VeilHead, veilPartition: o.VeilPartition, clipKey: o.ClipKey,
 	}
 	// why: the summary the proxy compares with its own hop is read from the opening itself, so the two cannot drift.

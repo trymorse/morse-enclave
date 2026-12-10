@@ -7,8 +7,11 @@ import (
 	"morse/backend/internal/completions"
 )
 
+// why: OpenAI's Responses API refuses a max_output_tokens under 16, so a chat that asks for fewer is sent 16 and can be
+// billed for all of them.
+const MinOutputTokens = 16
+
 const (
-	minOutputTokens  = 16
 	phaseCommentary  = "commentary"
 	phaseFinalAnswer = "final_answer"
 	summaryAuto      = "auto"
@@ -87,7 +90,7 @@ func newRequest(conv completions.Conversation, model string) request {
 		Tools:             tools(conv.Tools),
 		ToolChoice:        toolChoice(conv.Choice),
 		ParallelToolCalls: conv.Parallel,
-		MaxOutputTokens:   max(conv.OutputLimit, minOutputTokens),
+		MaxOutputTokens:   max(conv.OutputLimit, MinOutputTokens),
 		Stream:            true,
 	}
 	if conv.ForwardedEffort != "" {

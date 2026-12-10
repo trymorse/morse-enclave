@@ -78,6 +78,7 @@ type chatRoute struct {
 	NoStop                 bool        `json:"no_stop"`
 	HiddenReasoningTPS     int         `json:"hidden_reasoning_tps"`
 	DecodeMaxTPS           int         `json:"decode_max_tps"`
+	PrefillTPS             int         `json:"prefill_tps"`
 	Quantization           string      `json:"quantization"`
 }
 

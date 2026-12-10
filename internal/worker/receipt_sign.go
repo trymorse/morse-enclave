@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"morse/backend/internal/attestation"
+	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/morsereceipt"
 )
@@ -77,7 +78,7 @@ func (o *openedChat) signReceipt(w *InProcess, receiptID string, end legEnd, rw 
 			Tier:      a.route.tier.String(),
 			Provider:  providerOfEndpoint(string(a.route.endpoint)),
 			Endpoint:  string(a.route.endpoint),
-			Retention: string(a.route.retention),
+			Retention: receiptRetention(a.route.retention),
 			Framing:   framingName(o),
 		},
 		PrivacyVeil: morsereceipt.VeilInfo{
@@ -99,6 +100,16 @@ func (o *openedChat) signReceipt(w *InProcess, receiptID string, end legEnd, rw 
 		},
 	}
 	return w.sealing.ReceiptSigner.Sign(r)
+}
+
+// why: Retention is a uint8 enum whose zero value formats as "catalog.Retention(0)", so unset routes omit
+// the field while named values sign the catalog's name rather than string(r)'s control character.
+func receiptRetention(r catalog.Retention) string {
+	switch r {
+	case catalog.RetentionVendor, catalog.RetentionZDR:
+		return r.String()
+	}
+	return ""
 }
 
 // why: the API reply's finish_reason is null when a reply has no finish, so the receipt leaves the field out

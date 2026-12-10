@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"morse/backend/internal/billing/measure"
@@ -21,12 +22,19 @@ func (s *Server) useDirect() bool {
 	return s.worker != nil && s.directOn.Load()
 }
 
-func (s *Server) updateDirect(v string) {
+// why: the relay names both switches on each sealed reply to the door, so the reply that turns direct on also names
+// the 2.1 the relay holds a key's chat to, and the door's first direct chat opens under it.
+func (s *Server) heardSwitches(h http.Header) {
+	storeSwitch(&s.directOn, h.Get(seal.DoorDirect))
+	storeSwitch(&s.v21On, h.Get(seal.DoorPhalaV21))
+}
+
+func storeSwitch(to *atomic.Bool, v string) {
 	switch v {
 	case "on":
-		s.directOn.Store(true)
+		to.Store(true)
 	case "off":
-		s.directOn.Store(false)
+		to.Store(false)
 	}
 }
 
@@ -70,6 +78,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 		VeilHead:      head.PrivacyVeil,
 		VeilPartition: head.PrivacyVeilPartition,
 		ClipKey:       r.Header.Get(clip.KeyHeader),
+		PhalaE2EEV21:  s.v21On.Load(),
 	}, sink)
 	openWork := time.Since(began)
 
@@ -108,7 +117,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 		return false
 	}
 	defer resp.Body.Close()
-	s.updateDirect(resp.Header.Get(seal.DoorDirect))
+	s.heardSwitches(resp.Header)
 
 	if resp.StatusCode == http.StatusConflict && resp.Header.Get(seal.DoorDirect) == "off" {
 		s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)

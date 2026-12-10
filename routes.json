@@ -844,6 +844,7 @@
             "quota": "messages"
           },
           "max_output_tokens": 128000,
+          "prefill_tps": 10000,
           "quantization": "nvfp4",
           "response_formats": [
             "json_object",
@@ -1534,6 +1535,7 @@
             "image"
           ],
           "max_output_tokens": 65536,
+          "prefill_tps": 10000,
           "quantization": "nvfp4",
           "reasoning_efforts": [
             "none",

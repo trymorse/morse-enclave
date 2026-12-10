@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -416,15 +418,8 @@ func (s *jsonScanner) scanContentArray(wantSystem bool, sysBuf *strings.Builder)
 				s.summary.allPlainText = false
 				sysAllText = false
 			}
-			if hasMedia {
-				part, perr := parsePart(s.raw[pStart:s.pos])
-				if perr != nil || part.checkInlineMedia() != nil {
-					valid = false
-				} else {
-					n, sz := part.attachment()
-					s.summary.attachments += n
-					s.summary.attachmentBytes += sz
-				}
+			if hasMedia && !s.countPartMedia(s.raw[pStart:s.pos]) {
+				valid = false
 			}
 		default:
 			valid = false
@@ -453,6 +448,7 @@ func (s *jsonScanner) scanContentArray(wantSystem bool, sysBuf *strings.Builder)
 }
 
 func (s *jsonScanner) scanPartObject(wantSys bool, sysBuf *strings.Builder, wantOpen bool, openText *[]byte) (partType string, textBytes int, hasText bool, hasMedia bool, hasImage bool, err error) {
+	s.media = partMedia{}
 	if err := s.countValue(); err != nil {
 		return "", 0, false, false, false, err
 	}
@@ -546,14 +542,20 @@ func (s *jsonScanner) scanPartObject(wantSys bool, sysBuf *strings.Builder, want
 					return "", 0, false, false, false, err
 				}
 			}
-		case "image_url":
-			hasImage = true
-			hasMedia = true
-			if err := s.scanValue(); err != nil {
+		case "image_url", "video_url", "audio_url", "file_url":
+			if keyStr == "image_url" {
+				hasImage = true
+			}
+			vStart := s.pos
+			ref, err := s.scanMediaRef()
+			if err != nil {
 				return "", 0, false, false, false, err
 			}
-		case "video_url", "audio_url", "file_url", "file", "input_audio":
 			hasMedia = true
+			s.media = s.media.withURL(ref, slices.Index(attachmentKeys, keyStr), s.pos-vStart)
+		case "file", "input_audio":
+			hasMedia = true
+			s.media = s.media.with(mediaWhole)
 			if err := s.scanValue(); err != nil {
 				return "", 0, false, false, false, err
 			}
@@ -612,4 +614,198 @@ func appendOpeningText(dst, tok []byte, plain bool) []byte {
 	}
 	inner := tok[1 : len(tok)-1]
 	return append(dst, inner[:min(len(inner), openingTextCap-len(dst))]...)
+}
+
+func (s *jsonScanner) countPartMedia(raw []byte) bool {
+	switch s.media.read {
+	case mediaNone:
+		return true
+	case mediaInline:
+		s.summary.attachments++
+		s.summary.attachmentBytes += s.media.firstBytes
+		return true
+	case mediaWhole:
+		part, err := parsePart(raw)
+		if err != nil || part.checkInlineMedia() != nil {
+			return false
+		}
+		n, bytes := part.attachment()
+		s.summary.attachments += n
+		s.summary.attachmentBytes += bytes
+		return true
+	case mediaUnread:
+		return false
+	default:
+		panic(fmt.Sprintf("chat: unknown media read %d", s.media.read))
+	}
+}
+
+// why: a part with several media keys takes the latest of these: inline when every url is a data: url, whole when a
+// file or input_audio key needs parsePart, and unread when a url the pass cannot settle drops the summary.
+type mediaRead uint8
+
+const (
+	mediaNone mediaRead = iota
+	mediaInline
+	mediaWhole
+	mediaUnread
+)
+
+type partMedia struct {
+	read mediaRead
+	// why: Part.attachment counts only the first key in attachmentKeys order, wherever it sits in the body.
+	firstRank, firstBytes int
+}
+
+func (m partMedia) with(read mediaRead) partMedia {
+	m.read = max(m.read, read)
+	return m
+}
+
+func (m partMedia) withURL(ref mediaRef, rank, bytes int) partMedia {
+	switch ref {
+	case refData:
+		if m.read == mediaNone || rank < m.firstRank {
+			m.firstRank, m.firstBytes = rank, bytes
+		}
+		return m.with(mediaInline)
+	case refOther, refEscapedURL:
+		return m.with(mediaUnread)
+	default:
+		panic(fmt.Sprintf("chat: unknown media ref %d", ref))
+	}
+}
+
+type mediaRef uint8
+
+const (
+	refData mediaRef = iota
+	refOther
+	refEscapedURL
+)
+
+func (s *jsonScanner) scanMediaRef() (mediaRef, error) {
+	switch s.raw[s.pos] {
+	case '"':
+		return s.scanURLString()
+	case '{':
+		return s.scanURLObject()
+	default:
+		return refOther, s.scanValue()
+	}
+}
+
+func (s *jsonScanner) scanURLString() (mediaRef, error) {
+	if err := s.countValue(); err != nil {
+		return refOther, err
+	}
+	t, err := s.scanText()
+	if err != nil {
+		return refOther, err
+	}
+	if isDataURLToken(s.raw[t.start:t.end]) {
+		return refData, nil
+	}
+	return refOther, nil
+}
+
+// why: PartURL reads an object with no url key, or with a url that is not a string, as the empty url, which
+// dataurl.Parse refuses, so only a string under the exact key url can be inline.
+func (s *jsonScanner) scanURLObject() (mediaRef, error) {
+	if err := s.countValue(); err != nil {
+		return refOther, err
+	}
+	if s.depth >= maxNestingDepth {
+		return refOther, errInvalidJSON
+	}
+	s.pos++
+	s.depth++
+	defer func() { s.depth-- }()
+	keys := urlObjectKeys{base: len(s.keys)}
+	defer func() { s.keys = s.keys[:keys.base] }()
+	s.skipWS()
+	if s.pos < len(s.raw) && s.raw[s.pos] == '}' {
+		s.pos++
+		return refOther, nil
+	}
+	ref := refOther
+	for {
+		var err error
+		if ref, err = s.scanURLMember(&keys, ref); err != nil {
+			return refOther, err
+		}
+		s.skipWS()
+		if s.pos >= len(s.raw) {
+			return refOther, errInvalidJSON
+		}
+		switch s.raw[s.pos] {
+		case ',':
+			s.pos++
+			s.skipWS()
+		case '}':
+			s.pos++
+			return ref, nil
+		default:
+			return refOther, errInvalidJSON
+		}
+	}
+}
+
+type urlObjectKeys struct {
+	base    int
+	set     map[string]struct{}
+	complex bool
+}
+
+func (s *jsonScanner) scanURLMember(keys *urlObjectKeys, ref mediaRef) (mediaRef, error) {
+	if s.pos >= len(s.raw) || s.raw[s.pos] != '"' {
+		return refOther, errInvalidJSON
+	}
+	kStart, kEnd, hasEsc, nonASCII, err := s.scanStringBounds()
+	if err != nil {
+		return refOther, err
+	}
+	key, err := s.recordObjectKey(keys.base, &keys.set, &keys.complex, kStart, kEnd, hasEsc, nonASCII, false)
+	if err != nil {
+		return refOther, err
+	}
+	isURL := !hasEsc && string(s.raw[kStart+1:kEnd-1]) == "url"
+	s.skipWS()
+	if s.pos >= len(s.raw) || s.raw[s.pos] != ':' {
+		return refOther, errInvalidJSON
+	}
+	s.pos++
+	s.skipWS()
+	if s.pos >= len(s.raw) {
+		return refOther, errInvalidJSON
+	}
+	switch {
+	case isURL && s.raw[s.pos] == '"':
+		return s.scanURLString()
+	case isURL:
+		return refOther, s.scanValue()
+	case hasEsc && key == "url":
+		return refEscapedURL, s.scanValue()
+	default:
+		return ref, s.scanValue()
+	}
+}
+
+// why: dataurl.Parse refuses a url as remote media only when its first five bytes are not "data:" in any ASCII case,
+// so those five decoded bytes settle the inline check without reading the rest.
+func isDataURLToken(tok []byte) bool {
+	var buf [8]byte
+	prefix := appendDecodedPrefix(buf[:0], tok, 5)
+	return asciiEqualFold(prefix, []byte("data:"))
+}
+
+// why: an escaped url key, or a ref the scanner refuses, is left to PartURL, which decodes it as encoding/json does.
+func mediaRefOf(ref []byte) (mediaRef, bool) {
+	s := jsonScanner{raw: ref, exactKeys: true}
+	s.skipWS()
+	if s.pos >= len(ref) {
+		return refOther, false
+	}
+	got, err := s.scanMediaRef()
+	return got, err == nil && got != refEscapedURL
 }

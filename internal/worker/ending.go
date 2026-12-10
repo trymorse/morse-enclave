@@ -19,6 +19,7 @@ const (
 	failed
 	cutByClient
 	cutByDeadline
+	cutByStall
 	cutByProxy
 )
 
@@ -32,7 +33,10 @@ var endings = [...]struct {
 	failed:        {measure.Failed, measure.NotCut, health.NotCut},
 	cutByClient:   {measure.Cancelled, measure.CutByClient, health.CutByCaller},
 	cutByDeadline: {measure.Cancelled, measure.CutByDeadline, health.CutByDeadline},
-	cutByProxy:    {measure.Cancelled, measure.CutByProxy, health.CutByShutdown},
+	// why: the reply write stall fires only when the caller took no bytes for its whole window, so the call is billed as
+	// before but health counts it as the caller's cut, not the host's deadline (alarm #1889: 12 such cuts on one pod).
+	cutByStall: {measure.Cancelled, measure.CutByDeadline, health.CutByCaller},
+	cutByProxy: {measure.Cancelled, measure.CutByProxy, health.CutByShutdown},
 }
 
 func (e ending) outcome() measure.Outcome { return endings[e].outcome }
@@ -53,8 +57,10 @@ func cutOf(ctx context.Context, writeErr error) (end ending, cut bool) {
 	switch {
 	case errors.Is(cause, ErrShutdown):
 		return cutByProxy, true
-	case errors.Is(cause, context.DeadlineExceeded), errors.Is(writeErr, os.ErrDeadlineExceeded):
+	case errors.Is(cause, context.DeadlineExceeded):
 		return cutByDeadline, true
+	case errors.Is(writeErr, os.ErrDeadlineExceeded):
+		return cutByStall, true
 	case writeErr != nil, errors.Is(cause, context.Canceled):
 		return cutByClient, true
 	}

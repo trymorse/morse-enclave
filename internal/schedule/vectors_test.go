@@ -321,7 +321,7 @@ func buildNextRuns(t *testing.T) []byte {
 		case err != nil:
 			c.Error = code
 		default:
-			c.Next = formatted(runs(sch, now, in.runs))
+			c.Next = vectorFormatted(vectorRuns(sch, now, in.runs))
 			if len(c.Next) != in.runs {
 				t.Fatalf("%s: %d runs, want %d", in.name, len(c.Next), in.runs)
 			}
@@ -478,4 +478,25 @@ func TestNextRunsJSONCoversEveryCodeKindZoneAndChangeOfClock(t *testing.T) {
 			}
 		}
 	}
+}
+
+func vectorRuns(sch Schedule, from time.Time, n int) []time.Time {
+	var out []time.Time
+	for at := from; len(out) < n; {
+		next, ok := sch.Next(at)
+		if !ok {
+			break
+		}
+		out = append(out, next)
+		at = next
+	}
+	return out
+}
+
+func vectorFormatted(times []time.Time) []string {
+	out := make([]string, len(times))
+	for i, at := range times {
+		out[i] = at.UTC().Format(time.RFC3339)
+	}
+	return out
 }

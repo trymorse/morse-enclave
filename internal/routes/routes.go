@@ -217,6 +217,7 @@ type Chat struct {
 	Price              money.Price
 	Markup             money.Markup
 	DecodeMaxTPS       int
+	PrefillTPS         int
 	Tokenizer          string
 	HiddenReasoningTPS int
 	OpenRouterID       string
