@@ -59,6 +59,7 @@ type Deps struct {
 	Unpinned *http.Client
 	Policy   attestation.Policy
 	Observe  func(attested.Event)
+	Lists    func(tinfoil.ListEvent)
 }
 
 // A Vendor builds the gates of one attester, and states what the routes behind them do: the scheme a verbatim
@@ -331,22 +332,36 @@ type tinfoilVendor struct{ vendor }
 
 func (v tinfoilVendor) NewGate(up attester.Upstream, d Deps) Gate {
 	gateway := tinfoil.NewGateway(up.BaseURL, up.Host, d.Unpinned).WithIntelPCS(d.Policy)
-	return tinfoilGate{
-		TLSGate: attested.NewTLSGate(attested.Config[aci.SPKI]{
-			Scope:    v.Scope(up).String(),
-			Verifier: tinfoilVerifier(d.Policy, up.Host, attestation.TinfoilPins),
-			Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
-				return gateway.Nonced(ctx, nonce.String())
-			},
-			Observe: d.Observe,
-		}, up.Host, d.Base),
-		policy: d.Policy,
-	}
+	var list *tinfoil.List
+	g := attested.NewTLSGate(attested.Config[aci.SPKI]{
+		Scope:    v.Scope(up).String(),
+		Verifier: tinfoilVerifier(d.Policy, up.Host, attestation.TinfoilPins),
+		Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
+			return gateway.Nonced(ctx, nonce.String())
+		},
+		Observe: func(ev attested.Event) {
+			// why: the event follows the new anchor, so the list's read goes over a client that trusts its key.
+			if ev.Kind == attested.Anchored || ev.Kind == attested.Verified {
+				list.Verified()
+			}
+			if d.Observe != nil {
+				d.Observe(ev)
+			}
+		},
+	}, up.Host, d.Base)
+	list = newRouterList(up, g, d.Lists)
+	return tinfoilGate{TLSGate: g, policy: d.Policy, list: list}
+}
+
+func newRouterList(up attester.Upstream, g *attested.TLSGate, observe func(tinfoil.ListEvent)) *tinfoil.List {
+	return tinfoil.NewList(tinfoil.ListConfig{BaseURL: up.BaseURL, Client: g.Client(), Projects: attestation.TinfoilProjects(), Observe: observe})
 }
 
 // why: no AMD key signs a simulated router's report, so a simulation builds the TLS gate with its own verifier and
 // takes the routes, and the pinned client they use, from here.
-func TinfoilGate(g *attested.TLSGate) Gate { return tinfoilGate{TLSGate: g} }
+func TinfoilGate(g *attested.TLSGate, up attester.Upstream, observe func(tinfoil.ListEvent)) Gate {
+	return tinfoilGate{TLSGate: g, list: newRouterList(up, g, observe)}
+}
 
 // It reads the active pins on each verification, so a runtime swap reaches the gate.
 func tinfoilVerifier(policy attestation.Policy, host string, active func() attestation.RouterPins) attested.Verifier[aci.SPKI] {
@@ -394,14 +409,24 @@ func (tinfoilVendor) Sessions() bool { return false }
 type tinfoilGate struct {
 	*attested.TLSGate
 	policy attestation.Policy
+	list   *tinfoil.List
 }
+
+func (g tinfoilGate) Run(ctx context.Context) {
+	go g.list.Run(ctx)
+	g.TLSGate.Run(ctx)
+}
+
+func (g tinfoilGate) ReadList(ctx context.Context) error { return g.list.Read(ctx) }
+
+func (g tinfoilGate) SettleList(ctx context.Context) { g.list.Settle(ctx) }
 
 func (g tinfoilGate) Route(up attester.Upstream) chat.VerbatimRoute {
 	return tinfoil.New(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g).WithIntelPCS(g.policy)
 }
 
 func (g tinfoilGate) Plain(up attester.Upstream) Plain {
-	return tinfoil.NewPlain(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g)
+	return tinfoil.NewPlain(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g).WithList(g.list)
 }
 
 // PrivacyFilter is the Privacy Veil's filter: Tinfoil's privacy filter enclave, verified against its own pins, which

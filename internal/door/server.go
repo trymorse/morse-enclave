@@ -83,11 +83,33 @@ type route struct {
 	veil    bool
 }
 
-var browserRoutes = []string{worker.ChatPattern}
+var browserRoutes = []string{
+	worker.ChatPattern,
+	"POST /v1/messages",
+	"POST /v1/messages/count_tokens",
+	"POST /v1/responses",
+}
 
-// why: a page on another site reads the catalog and live speeds with a plain GET, which a browser sends without a
-// preflight, so the door carries its Origin for the relay to answer and serves no OPTIONS for it.
-var plainBrowserRoutes = []string{"GET /v1/catalog", "GET /v1/speeds", "GET /v1/speeds/{id...}"}
+// why: a page on another site reads public discovery endpoints with a plain GET, which a browser sends without a
+// preflight, so the door carries its Origin for the relay to answer.
+var plainBrowserRoutes = []string{
+	"GET /v1/catalog",
+	"GET /v1/speeds",
+	"GET /v1/speeds/{id...}",
+	"GET /v1/models",
+	"GET /v1/models/{id...}",
+	"GET /v1/version",
+	"GET /v1/attestation",
+}
+
+// why: browsers preflight GET requests that carry Authorization or x-api-key, so these plain GET routes carry
+// Origin and also accept OPTIONS preflights forwarded to the relay.
+var plainPreflightRoutes = []string{
+	"GET /v1/models",
+	"GET /v1/models/{id...}",
+	"GET /v1/key",
+	"GET /v1/receipts/{id}",
+}
 
 func passages() (map[string]route, error) {
 	table := map[string]route{seal.Endpoint: {passage: carriedPassage, limit: seal.MaxBody + seal.Overhead}}
@@ -126,6 +148,16 @@ func passages() (map[string]route, error) {
 		}
 		rt.browser = true
 		table[pattern] = rt
+	}
+	for _, pattern := range plainPreflightRoutes {
+		rt, ok := table[pattern]
+		if !ok || rt.passage != plainPassage {
+			return nil, fmt.Errorf("door: the browser preflight route %q is not a plain route", pattern)
+		}
+		rt.browser = true
+		table[pattern] = rt
+		_, path, _ := strings.Cut(pattern, " ")
+		table[http.MethodOptions+" "+path] = route{passage: preflightPassage, browser: true}
 	}
 	return table, nil
 }

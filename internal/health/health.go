@@ -1,6 +1,7 @@
 package health
 
 import (
+	"database/sql/driver"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -88,9 +89,11 @@ func (o Outcome) MarshalText() ([]byte, error) { return outcomeNames.MarshalText
 
 func (o *Outcome) UnmarshalText(text []byte) error { return outcomeNames.UnmarshalText(o, text) }
 
-func Outcomes() []Outcome { return outcomeNames.Values() }
+func (o Outcome) Value() (driver.Value, error) { return outcomeNames.Value(o) }
 
-func ParseOutcome(name string) (Outcome, bool) { return outcomeNames.Parse(name) }
+func (o *Outcome) Scan(src any) error { return outcomeNames.Scan(o, src) }
+
+func Outcomes() []Outcome { return outcomeNames.Values() }
 
 const (
 	MinDecodeTokens  = 200
@@ -129,6 +132,19 @@ type Observation struct {
 	Standing      time.Duration `json:"-"`
 	Checks        time.Duration `json:"-"`
 	Admission     time.Duration `json:"-"`
+	// why: MORS-5338. Auth, Body and OpenWait are the proxy's stopwatch spans of the same names; PreOpen runs from the
+	// request to the worker's ask, less the body's upload, which the overhead leaves out too.
+	Auth     time.Duration `json:"-"`
+	Body     time.Duration `json:"-"`
+	OpenWait time.Duration `json:"-"`
+	PreOpen  time.Duration `json:"-"`
+	// why: MORS-5312. The proxy times these around its own writes to the caller after a stream's first byte, so a
+	// worker's Observation leaves them 0.
+	UpstreamWait time.Duration `json:"-"`
+	CallerWait   time.Duration `json:"-"`
+	// why: MORS-5350. Only a door open, made in the enclave, times its own processor time, so every other open leaves it
+	// 0 and its WorkerOpen less this is the time it waited for a processor.
+	WorkerOpenCPU time.Duration `json:"-"`
 	BodyBytes     int64         `json:"-"`
 	Lease         Lease         `json:"-"`
 }
@@ -217,6 +233,10 @@ type series struct {
 	openRoundTrip, dispatch  Histogram
 	workerReopen, standing   Histogram
 	checks, admission        Histogram
+	auth, body               Histogram
+	openWait, preOpen        Histogram
+	upstreamWait, callerWait Histogram
+	workerOpenCPU            Histogram
 	bodyBytes                sizeHistogram
 	leases                   leaseCounter
 	decodeRate               rateHistogram
@@ -243,7 +263,9 @@ func (m *Meter) Observe(o Observation) {
 	}{{&s.duration, o.Duration}, {&s.ttft, o.TTFT}, {&s.overhead, o.Overhead}, {&s.vendorWait, o.VendorWait},
 		{&s.firstAnswer, o.FirstAnswer}, {&s.thinking, o.Thinking},
 		{&s.workerOpen, o.WorkerOpen}, {&s.ledgerOpen, o.LedgerOpen}, {&s.openRoundTrip, o.OpenRoundTrip}, {&s.dispatch, o.Dispatch},
-		{&s.workerReopen, o.WorkerReopen}, {&s.standing, o.Standing}, {&s.checks, o.Checks}, {&s.admission, o.Admission}} {
+		{&s.workerReopen, o.WorkerReopen}, {&s.standing, o.Standing}, {&s.checks, o.Checks}, {&s.admission, o.Admission},
+		{&s.auth, o.Auth}, {&s.body, o.Body}, {&s.openWait, o.OpenWait}, {&s.preOpen, o.PreOpen},
+		{&s.upstreamWait, o.UpstreamWait}, {&s.callerWait, o.CallerWait}, {&s.workerOpenCPU, o.WorkerOpenCPU}} {
 		if measured.took > 0 {
 			measured.hist.Record(measured.took)
 		}
@@ -368,6 +390,13 @@ type Row struct {
 	Standing         Counts
 	Checks           Counts
 	Admission        Counts
+	Auth             Counts
+	Body             Counts
+	OpenWait         Counts
+	PreOpen          Counts
+	UpstreamWait     Counts
+	CallerWait       Counts
+	WorkerOpenCPU    Counts
 	BodyBytes        Sizes
 	Leases           LeaseCounts
 }
@@ -377,7 +406,9 @@ func (r Row) empty() bool {
 		r.OutputTokens == 0 && r.GenerationMicros == 0 && r.Retries == 0 && r.Hedges == 0 && r.FailedOver == 0 && len(r.VendorWait) == 0 &&
 		len(r.FirstAnswer) == 0 && len(r.Thinking) == 0 &&
 		len(r.WorkerOpen) == 0 && len(r.LedgerOpen) == 0 && len(r.OpenRoundTrip) == 0 && len(r.Dispatch) == 0 &&
-		len(r.WorkerReopen) == 0 && len(r.Standing) == 0 && len(r.Checks) == 0 && len(r.Admission) == 0 && len(r.BodyBytes) == 0 && len(r.Leases) == 0
+		len(r.WorkerReopen) == 0 && len(r.Standing) == 0 && len(r.Checks) == 0 && len(r.Admission) == 0 &&
+		len(r.Auth) == 0 && len(r.Body) == 0 && len(r.OpenWait) == 0 && len(r.PreOpen) == 0 &&
+		len(r.UpstreamWait) == 0 && len(r.CallerWait) == 0 && len(r.WorkerOpenCPU) == 0 && len(r.BodyBytes) == 0 && len(r.Leases) == 0
 }
 
 type Batch []Row
@@ -403,7 +434,8 @@ func (r *Recorder) Drain() Batch {
 					FailedOver: s.failedOver.Swap(0), VendorWait: s.vendorWait.Drain(), FirstAnswer: s.firstAnswer.Drain(), Thinking: s.thinking.Drain(),
 					WorkerOpen: s.workerOpen.Drain(), LedgerOpen: s.ledgerOpen.Drain(), OpenRoundTrip: s.openRoundTrip.Drain(), Dispatch: s.dispatch.Drain(),
 					WorkerReopen: s.workerReopen.Drain(), Standing: s.standing.Drain(), Checks: s.checks.Drain(), Admission: s.admission.Drain(),
-					BodyBytes: s.bodyBytes.drain(), Leases: s.leases.drain(),
+					Auth: s.auth.Drain(), Body: s.body.Drain(), OpenWait: s.openWait.Drain(), PreOpen: s.preOpen.Drain(),
+					UpstreamWait: s.upstreamWait.Drain(), CallerWait: s.callerWait.Drain(), WorkerOpenCPU: s.workerOpenCPU.Drain(), BodyBytes: s.bodyBytes.drain(), Leases: s.leases.drain(),
 				}
 				if !row.empty() {
 					batch = append(batch, row)

@@ -1,0 +1,5 @@
+{
+  "models": {
+    "deepseek-v4-1-flash": "tinfoil-inference/deepseek-v4-1-flash"
+  }
+}

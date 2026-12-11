@@ -99,17 +99,22 @@ func askedOutput(req *chat.Request) int {
 
 type openedChat struct {
 	cuts
-	routes        []chatRoute
-	first         chatRoute
-	protocol      protocol
-	call          chat.Call
-	asked         int
-	launch        *chat.Launch
-	own           *chat.OwnFrame
-	writing       *chat.Writing
-	promptComment []byte
-	character     chat.Character
-	promptBytes   int
+	routes            []chatRoute
+	first             chatRoute
+	candidates        []openedCandidate
+	primaryModel      catalog.ModelID
+	fallbackFrom      string
+	activeRequested   string
+	activeRetiredJSON bool
+	protocol          protocol
+	call              chat.Call
+	asked             int
+	launch            *chat.Launch
+	own               *chat.OwnFrame
+	writing           *chat.Writing
+	promptComment     []byte
+	character         chat.Character
+	promptBytes       int
 	// afterCut is set while a reply sealed whole runs (see outlivesCut).
 	afterCut *afterCut
 	record   *cutRecord
@@ -189,9 +194,14 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if err != nil {
 		return nil, err
 	}
-	name, known := w.chats[req.Model]
-	if !known {
-		return nil, apierr.ErrModelNotFound
+	modelIDs, err := resolveChatModels(req, p, o, compaction)
+	if err != nil {
+		return nil, err
+	}
+	multiModel := len(modelIDs) > 1
+	primaryModel := modelIDs[0]
+	if p.scheme == nil {
+		req = req.Without("models").WithModel(primaryModel)
 	}
 	veilAsk, err := w.veilAsk(o, p, req)
 	if err != nil {
@@ -201,10 +211,11 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	var wantErr error
 	if p.scheme == nil {
 		req = req.Without(privacyVeilField)
-		if _, retired := w.retired[req.Model]; retired {
-			req = asRetiredNameWasServed(name, req)
-		}
 		want, wantErr = floorOf(req)
+		if wantErr == nil && want.oneTier && len(modelIDs) > 1 {
+			modelIDs = modelIDs[:1]
+			multiModel = false
+		}
 	}
 	ask := askOf(p, o.KeyCaller, req)
 	var digest affinity.Digest
@@ -212,26 +223,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if o.inTheClear(ask) {
 		digest, byOpening = affinity.DigestOf(req)
 	}
-	routes, err := name.reach(p, ask, compaction, want, o.KeyFloor)
-	if err != nil && ask == askLooksSealed {
-		return nil, hintedHexOnly(err)
-	}
+	surviving, primaryErr, err := w.narrowCandidates(modelIDs, candidateOpenCtx{req: req, p: p, ask: ask, want: want, wantErr: wantErr, o: o, compaction: compaction})
 	if err != nil {
 		return nil, err
-	}
-	var settings []string
-	var dropped []string
-	switch {
-	case p.scheme != nil:
-		if err = sealedQuantizations(req, p); err != nil {
-			return nil, err
-		}
-	case wantErr != nil:
-		return nil, wantErr
-	default:
-		if routes, err = narrowed(routes, plaintextNarrowings(name, req, want, o, compaction, &settings, &dropped)); err != nil {
-			return nil, err
-		}
 	}
 	if o.Launch != nil && !o.Cast.Casts(*o.Launch) {
 		return nil, errLaunchNotCast
@@ -246,11 +240,12 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 			}
 		}
 	}
+	firstCand := surviving[0]
+	routes := firstCand.routes
 	route := routes[0]
-	keySeed, hasKeySeed := keyAffinityOf(o, name.model, req)
 	reqTransport, reqNonce := receiptRequestMeta(o)
-	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
-		relayNamed: o.inTheClear(ask), ownCacheKey: w.ownCacheKey(o, ask, name.model, req), keySeed: keySeed, hasKeySeed: hasKeySeed, successor: w.retired[req.Model], droppedParameters: dropped,
+	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, candidates: surviving, primaryModel: catalog.ModelID(primaryModel), activeRequested: firstCand.requested, activeRetiredJSON: firstCand.retiredJSONObject, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: firstCand.settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
+		relayNamed: o.inTheClear(ask), ownCacheKey: firstCand.ownCacheKey, keySeed: firstCand.keySeed, hasKeySeed: firstCand.hasKeySeed, successor: firstCand.successor, droppedParameters: firstCand.droppedParameters,
 		reqMethod: cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBody: sent, reqNonce: reqNonce, reqTransport: reqTransport}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):
@@ -272,7 +267,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if err != nil {
 		return nil, err
 	}
-	oc.record = newCutRecord(w.cutRecord, string(name.model), p)
+	oc.record = newCutRecord(w.cutRecord, string(firstCand.model), p)
 	var sealedNonce string
 	if params, ok := p.params.(e2ee.Params); ok {
 		if err := w.nonces.admit(params, w.now()); err != nil {
@@ -284,10 +279,13 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	h := w.keep(o, oc)
 	oc.record.kept(h)
 	admission := ChatAdmission{
-		admitted: admitted{h}, Model: name.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
-		PromptSize: oc.call.Size(), PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, couldFitSmallerWindow(routes, oc.call.Size())), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
+		admitted: admitted{h}, Model: firstCand.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
+		PromptSize: oc.call.Size(), PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, anySmallerWindow(surviving, oc.call.Size())), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
 		Stream: req.Stream, Compaction: compaction, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
 		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly,
+	}
+	if multiModel {
+		attachFallbacks(&admission, surviving, primaryErr)
 	}
 	if oc.veil != nil {
 		admission.PrivacyVeil = oc.veil.admission()
@@ -474,6 +472,9 @@ type attempt struct {
 // endpoint to go to hedges in place.
 func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool) attempt {
 	c := o.call
+	if o.protocol.scheme == nil {
+		c.Request = o.candidateRequest()
+	}
 	c.RouteEffort, c.Efforts, c.OutputLimit = r.DefaultReasoningEffort, r.ReasoningEfforts, r.clamp(g.OutputLimit, o.asked)
 	c.CacheKey = o.cacheKey(r, g)
 	a := attempt{route: r, call: c, promptBound: g.PromptBound, veil: o.veil.reply(), usageCost: o.usageCost(g)}
@@ -544,27 +545,40 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	if !ok {
 		return unrunnable(reply)
 	}
-	granted, ok := o.granted(cg.Endpoints)
+	cand, ok := o.candidate(cg.CandidateIndex)
+	if !ok {
+		return unrunnable(reply)
+	}
+	granted, ok := grantedFrom(cand.routes, cg.Endpoints)
 	if !ok || cg.PromptBound <= 0 || cg.OneAttempt && !w.oneAttempt {
 		return unrunnable(reply)
 	}
+	o.selectCandidate(cand)
 	ctx := o.cuts.run
-	defer o.record.finish()
+	if !cg.DeferRefusal {
+		defer o.record.finish()
+	}
 	if o.outlivesCut() {
 		o.afterCut = newAfterCut(ctx, o.cuts.client, o.record)
 		defer o.afterCut.stop()
 		ctx = o.afterCut.ctx
 	}
-	announceSuccessor(reply, o.successor)
+	if !cg.DeferRefusal {
+		announceSuccessor(reply, o.successor)
+	}
 	rw := newReplyWriter(o.dialect.Errors(reply))
 	o.runStart = runStartOf(called)
 	if o.veil != nil {
-		defer o.dropVeil()
-		scanned := time.Now()
-		if m, failed := o.applyVeil(ctx, w, rw); failed {
-			return m
+		if o.veil.veil == nil {
+			scanned := time.Now()
+			if m, failed := o.applyVeil(ctx, w, rw); failed {
+				o.dropVeil()
+				return m
+			}
+			o.veilTook = time.Since(scanned)
+		} else {
+			rw.Header().Set(HeaderPrivacyVeil, o.veil.header())
 		}
-		o.veilTook = time.Since(scanned)
 		ctx = upstream.WithEgress(ctx, o.veil.veil.Egress)
 	}
 	if cg.OneAttempt {
@@ -586,17 +600,27 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	keptAliveFailed := rw.keptAliveOn(got.callErr)
 	unservedReply := unsent || keptAliveFailed
 	if unservedReply && errors.Is(got.callErr, upstream.ErrEgressRefused) {
+		o.dropVeil()
+		if cg.DeferRefusal {
+			o.record.finish()
+		}
 		return o.egressRefused(w, rw, m)
 	}
 	if !unservedReply && e.Outcome == measure.Completed {
 		o.keepReply(w, a.veil)
 	}
 	m.Unserved = unservedReply && m.Cut == measure.NotCut && m.Health.Outcome.FailsOver() && m.Health.Outcome != health.Unattested && m.Health.Outcome != health.ContextOverflow
+	if m.Unserved && cg.DeferRefusal {
+		m.Deferred = true
+		return m
+	}
+	if cg.DeferRefusal {
+		o.record.finish()
+	}
+	o.dropVeil()
 	if unsent {
 		rw.Header().Del(HeaderPrivacyVeil)
-		rw.Header().Del(HeaderTier)
-		rw.Header().Del(HeaderDroppedParameters)
-		rw.Header().Del(morsereceipt.HeaderReceiptID)
+		clearWalkHeaders(rw.Header())
 		refuse(ctx, rw, got.callErr)
 	} else if keptAliveFailed {
 		refuseAfterKeepalive(ctx, rw, o.reply(), got.callErr)

@@ -7,13 +7,15 @@ import (
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/openaicompat"
+	"morse/backend/internal/upstream"
 )
 
 // why: Tinfoil's TLS connection ends inside its router's enclave, which reads a plain request and passes it to the
 // model, so the gate's pinned client is what keeps the request from anyone else.
 type Plain struct {
 	openaicompat.Provider
-	route *Route
+	route    *Route
+	endpoint upstream.Endpoint
 }
 
 var (
@@ -32,7 +34,15 @@ func NewPlain(baseURL, host, upstreamModel, apiKey string, pinned *http.Client, 
 	return &Plain{
 		Provider: openaicompat.Provider{Sender: openaicompat.HTTPSender{Endpoint: endpoint}, Model: upstreamModel, LimitField: openaicompat.MaxTokens, ContinuousUsage: true, ReasoningKeys: []string{"reasoning"}, Fixes: fixes},
 		route:    route,
+		endpoint: endpoint,
 	}
+}
+
+func (p *Plain) WithList(l *List) *Plain {
+	endpoint := p.endpoint
+	endpoint.HTTP = l.Client(endpoint.HTTP, p.Model)
+	p.Sender = openaicompat.HTTPSender{Endpoint: endpoint}
+	return p
 }
 
 func (p *Plain) Attest(ctx context.Context, nonce string) (chat.Attestation, error) {

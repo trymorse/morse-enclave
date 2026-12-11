@@ -151,6 +151,9 @@ func (w *InProcess) ran(h Handle, m Measured) {
 	e := w.opened[h]
 	switch {
 	case e == nil:
+	case m.Deferred:
+		e.phase, e.leave = waiting, nil
+		e.expire.Reset(OpenedFor)
 	case m.Follow == FollowNone:
 		delete(w.opened, h)
 	default:
@@ -233,11 +236,13 @@ func (w *InProcess) serve(h Handle, reply http.ResponseWriter, run func(e *entry
 		reply = direct
 	}
 	m := run(e, reply)
-	if sealed != nil {
-		sealed.finish(&m)
-	}
-	if direct != nil {
-		direct.finish(&m)
+	if !m.Deferred {
+		if sealed != nil {
+			sealed.finish(&m)
+		}
+		if direct != nil {
+			direct.finish(&m)
+		}
 	}
 	w.ran(h, m)
 	return m

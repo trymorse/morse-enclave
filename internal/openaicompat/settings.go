@@ -40,16 +40,86 @@ var changesNothing = map[string]func(json.RawMessage) bool{
 	"repetition_penalty": isOne,
 }
 
-// why: models is OpenRouter's list of models to fall back to when the first fails
-// (https://openrouter.ai/docs/guides/routing/model-fallbacks). Morse fails over between one model's hosts, never to
-// another model, whose price and terms the request did not ask for.
-var errModelsList = apierr.Invalid(http.StatusBadRequest, "unsupported_parameter",
-	"models is refused: Morse serves a request on the one model it names and fails over between that model's hosts, not to another model. "+
-		"Send model alone, and try another model yourself when a request fails.").Naming("models")
+const MaxFallbackModels = 3
+
+var (
+	errModelsList = apierr.Invalid(http.StatusBadRequest, "unsupported_parameter",
+		"models is refused: Morse serves a request on the one model it names and fails over between that model's hosts, not to another model. "+
+			"Send model alone, and try another model yourself when a request fails.").Naming("models")
+	ErrModelsSealed = apierr.Invalid(http.StatusBadRequest, "e2ee_field_refused",
+		"Field models is refused with multiple models on e2ee requests, which seal prompts to a single model.").Naming("models")
+	errInvalidModels = apierr.InvalidParameter(
+		"models must be a non-empty array of 1 to 3 non-empty model ID strings.").Naming("models")
+	errTooManyModels = apierr.InvalidParameter(
+		"models accepts at most 3 unique model IDs.").Naming("models")
+	errModelRequired = apierr.InvalidParameter("model is required.").Naming("model")
+)
 
 func isOneModel(raw json.RawMessage) bool {
 	var models []json.RawMessage
 	return isNull(raw) || json.Unmarshal(raw, &models) == nil && len(models) <= 1
+}
+
+func IsMultiModel(req *chat.Request) bool {
+	raw, named := req.Field("models")
+	if !named || isNull(raw) {
+		return false
+	}
+	var items []string
+	if json.Unmarshal(raw, &items) != nil {
+		return !isOneModel(raw)
+	}
+	if len(items) > 1 {
+		return true
+	}
+	return len(items) == 1 && req.Model != "" && items[0] != req.Model
+}
+
+func ModelsOf(req *chat.Request, fallbacksEnabled bool) ([]string, error) {
+	raw, named := req.Field("models")
+	if !named || isNull(raw) {
+		if req.Model == "" {
+			return nil, errModelRequired
+		}
+		return []string{req.Model}, nil
+	}
+	if !fallbacksEnabled {
+		if !isOneModel(raw) {
+			return nil, errModelsList
+		}
+		if req.Model == "" {
+			return nil, errModelRequired
+		}
+		return []string{req.Model}, nil
+	}
+	return parseModelsList(req.Model, raw)
+}
+
+func parseModelsList(primary string, raw json.RawMessage) ([]string, error) {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		return nil, errInvalidModels
+	}
+	if len(items) > MaxFallbackModels {
+		return nil, errTooManyModels
+	}
+	list := make([]string, 0, len(items)+1)
+	if primary != "" {
+		list = append(list, primary)
+	}
+	for _, item := range items {
+		var s string
+		if json.Unmarshal(item, &s) != nil || strings.TrimSpace(s) == "" {
+			return nil, errInvalidModels
+		}
+		if !slices.Contains(list, s) {
+			list = append(list, s)
+		}
+	}
+	if len(list) > MaxFallbackModels {
+		return nil, errTooManyModels
+	}
+	return list, nil
 }
 
 // maxStops is the most stop strings the OpenAI API takes.
@@ -64,9 +134,6 @@ func (*Provider) ForwardsSettings() {}
 // chat when it sets one that forward does not let through or a field that no host is sent and that changes the reply.
 // Every other field, such as user, metadata, store, or service_tier, is dropped as it is for every chat.
 func SettingsOf(req *chat.Request, forward bool, console string) ([]string, error) {
-	if raw, named := req.Field("models"); named && !isOneModel(raw) {
-		return nil, errModelsList
-	}
 	for _, name := range req.FieldNames() {
 		if noOp, ok := unhonoured[name]; ok {
 			if raw, _ := req.Field(name); !noOp(raw) {

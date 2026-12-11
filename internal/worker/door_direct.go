@@ -321,10 +321,18 @@ type doorHandoffWire struct {
 	RefusalBody   json.RawMessage `json:"refusal_body,omitempty"`
 	ReopenHandle  Handle          `json:"reopen_handle,omitzero"`
 	OpenWorkUS    int64           `json:"open_work_us,omitempty"`
+	OpenCPUUS     int64           `json:"open_cpu_us,omitempty"`
+	BodyBytes     int64           `json:"body_bytes,omitempty"`
 }
 
-func MarshalDoorHandoff(admitted SealedAdmission, opened DoorOpened, openErr error, work time.Duration) ([]byte, error) {
-	wire := doorHandoffWire{Opened: opened, OpenWorkUS: work.Microseconds()}
+// why: MORS-5350. A door from before the release that sends CPU and Bytes leaves them 0, which records nothing.
+type DoorOpenTook struct {
+	Work, CPU time.Duration
+	Bytes     int64
+}
+
+func MarshalDoorHandoff(admitted SealedAdmission, opened DoorOpened, openErr error, took DoorOpenTook) ([]byte, error) {
+	wire := doorHandoffWire{Opened: opened, OpenWorkUS: took.Work.Microseconds(), OpenCPUUS: took.CPU.Microseconds(), BodyBytes: took.Bytes}
 	if openErr != nil {
 		refused, ok := errors.AsType[DoorRefusal](openErr)
 		if !ok {
@@ -344,27 +352,27 @@ func MarshalDoorHandoff(admitted SealedAdmission, opened DoorOpened, openErr err
 	return json.Marshal(wire)
 }
 
-func UnmarshalDoorHandoff(data []byte) (SealedAdmission, DoorOpened, *DoorRefusal, time.Duration, error) {
+func UnmarshalDoorHandoff(data []byte) (SealedAdmission, DoorOpened, *DoorRefusal, DoorOpenTook, error) {
 	var wire doorHandoffWire
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return SealedAdmission{}, DoorOpened{}, nil, 0, ErrSealedInvalid
+		return SealedAdmission{}, DoorOpened{}, nil, DoorOpenTook{}, ErrSealedInvalid
 	}
-	work := time.Duration(wire.OpenWorkUS) * time.Microsecond
+	took := DoorOpenTook{Work: time.Duration(wire.OpenWorkUS) * time.Microsecond, CPU: time.Duration(wire.OpenCPUUS) * time.Microsecond, Bytes: wire.BodyBytes}
 	if wire.RefusalStatus != 0 {
 		return SealedAdmission{}, wire.Opened, &DoorRefusal{
 			Status:       wire.RefusalStatus,
 			Body:         wire.RefusalBody,
 			ReopenHandle: wire.ReopenHandle,
-		}, work, nil
+		}, took, nil
 	}
 	if len(wire.Admission) == 0 {
-		return SealedAdmission{}, wire.Opened, nil, work, ErrSealedInvalid
+		return SealedAdmission{}, wire.Opened, nil, took, ErrSealedInvalid
 	}
 	admitted, err := admissionOf(wire.Admission)
 	if err != nil {
-		return SealedAdmission{}, wire.Opened, nil, work, ErrSealedInvalid
+		return SealedAdmission{}, wire.Opened, nil, took, ErrSealedInvalid
 	}
-	return admitted, wire.Opened, nil, work, nil
+	return admitted, wire.Opened, nil, took, nil
 }
 
 // why: the worker runs where no app metadata header's name may appear, so the proxy names each reply header it wants set

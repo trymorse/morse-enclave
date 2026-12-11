@@ -211,7 +211,7 @@ func (c *Client) Open(ctx context.Context, o Opening) (Admission, error) {
 		req.Header.Set(headerMethod, o.Method)
 		req.Header.Set(headerPath, o.Path)
 		req.Header.Set(headerQuery, o.Query)
-		setOpeningDigest(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.Country, o.PrivacyVeil, o.PhalaE2EEV21)
+		encodeOpeningWire(req.Header, cast, openingWire{CastDigest: castDigest, Launch: o.Launch, Own: o.Own, Writing: o.Writing, KeyCaller: o.KeyCaller, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, Veil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks}, o.KeyFloor)
 		data, _, err := c.callOpen(ctx, req)
 		if err != nil {
 			if attempt == 0 && castDigest != "" && isCastUnknown(err) {
@@ -248,7 +248,7 @@ func (c *Client) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmissi
 		}
 		req.Header.Set("Content-Type", seal.ContentType)
 		req.Header.Set(headerWire, strconv.Itoa(WireVersion))
-		setOpeningWire(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.Country, o.PrivacyVeil, o.PhalaE2EEV21, o.Reopenable)
+		encodeOpeningWire(req.Header, cast, openingWire{CastDigest: castDigest, Launch: o.Launch, Own: o.Own, Writing: o.Writing, KeyCaller: o.KeyCaller, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, Veil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, Reopenable: o.Reopenable}, o.KeyFloor)
 		data, header, err := c.callOpen(ctx, req)
 		switch {
 		case err != nil:
@@ -280,7 +280,7 @@ func (c *Client) ReopenSealed(ctx context.Context, h Handle, o SealedOpening) (S
 		}
 		req.Header.Set(headerHandle, strconv.FormatUint(h.id, 10))
 		req.Header.Set(headerWire, strconv.Itoa(WireVersion))
-		setOpeningWire(req.Header, cast, castDigest, o.Framing, o.KeyCaller, o.KeyFloor, o.KeySettings, o.CallerHost, o.Country, o.PrivacyVeil, o.PhalaE2EEV21, false)
+		encodeOpeningWire(req.Header, cast, openingWire{CastDigest: castDigest, Launch: o.Launch, Own: o.Own, Writing: o.Writing, KeyCaller: o.KeyCaller, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, Veil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks}, o.KeyFloor)
 		data, header, err := c.callOpen(ctx, req)
 		switch {
 		case err != nil:
@@ -389,7 +389,9 @@ func (c *Client) relay(ctx context.Context, path string, body any, h Handle, rep
 	if _, announced := resp.Trailer[headerMeasured]; !announced {
 		return unrunnable(reply)
 	}
-	if resp.Header.Get(headerDirect) != "" {
+	if resp.Header.Get(headerDeferred) != "" {
+		_, _ = io.Copy(io.Discard, resp.Body)
+	} else if resp.Header.Get(headerDirect) != "" {
 		setDirectServed(reply.Header())
 		reply.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(io.Discard, resp.Body)

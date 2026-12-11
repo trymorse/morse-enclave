@@ -10,6 +10,7 @@ import (
 	"morse/backend/internal/attested"
 	"morse/backend/internal/attester"
 	"morse/backend/internal/tee"
+	"morse/backend/internal/tinfoil"
 )
 
 type Gates struct {
@@ -26,6 +27,11 @@ type gateEntry struct {
 
 func NewGates(base *http.Transport, unpinned *http.Client, policy attestation.Policy, observe func(attested.Event)) *Gates {
 	return &Gates{deps: tee.Deps{Base: base, Unpinned: unpinned, Policy: policy, Observe: observe}, gates: map[tee.Scope]gateEntry{}, unpinned: attested.NewUnpinnedReleases(time.Now)}
+}
+
+func (gs *Gates) WithLists(observe func(tinfoil.ListEvent)) *Gates {
+	gs.deps.Lists = observe
+	return gs
 }
 
 func Pinned(set attestation.VendorSet) func(vendor, field, release string) bool {

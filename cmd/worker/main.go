@@ -173,7 +173,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	if err := standIns(getenv, environment, attester, transport); err != nil {
 		return built{}, err
 	}
-	gates := vendors.NewGates(transport, client, attestation.NVIDIAPolicy(), log.attestation)
+	gates := vendors.NewGates(transport, client, attestation.NVIDIAPolicy(), log.attestation).WithLists(log.tinfoilList)
 	var checker *tee.PromptChecker
 	pins := vendorpins.New(vendorpins.Config{
 		Mode: mode, Client: client, Root: trust.Root, Identity: trust.Identity, Witnesses: trust.Witnesses, MaxAge: door.PinsMaxAge, Floor: floor,

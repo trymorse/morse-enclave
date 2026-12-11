@@ -16,7 +16,6 @@ import (
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/enum"
-	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/privacyveil"
 )
 
@@ -490,10 +489,8 @@ func (o *openedChat) egressRefused(w *InProcess, rw *replyWriter, ran Measured) 
 		es := &eventStream{w: rw, rc: http.NewResponseController(rw)}
 		_ = es.events(o.reply().Failed(errVeilUnavailable))
 	} else {
-		rw.Header().Del(HeaderTier)
-		rw.Header().Del(HeaderDroppedParameters)
 		rw.Header().Del(HeaderPrivacyVeil)
-		rw.Header().Del(morsereceipt.HeaderReceiptID)
+		clearWalkHeaders(rw.Header())
 		apierr.WriteError(rw, errVeilUnavailable)
 	}
 	m := VeilMeasure{Failed: VeilSelfCheck}

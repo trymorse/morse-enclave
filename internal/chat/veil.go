@@ -154,6 +154,16 @@ func (r *Request) With(name string, raw json.RawMessage) *Request {
 	return &out
 }
 
+func (r *Request) WithModel(model string) *Request {
+	if r.Model == model {
+		return r
+	}
+	raw, _ := json.Marshal(model)
+	out := r.With("model", raw)
+	out.Model = model
+	return out
+}
+
 func (r *Request) Veiled(veil func(string) string) (*Request, error) {
 	return r.rewrite(func(_, s string) string { return privacyveil.RewriteText(s, veil) }, veil)
 }

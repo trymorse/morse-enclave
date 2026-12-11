@@ -29,6 +29,7 @@ const (
 	headerHandle        = "Worker-Handle"
 	headerVendorID      = "Worker-Vendor-Id"
 	headerMeasured      = "Worker-Measured"
+	headerDeferred      = "Worker-Deferred"
 	headerContentLength = "Worker-Content-Length"
 	headerVendorStatus  = "Worker-Vendor-Status"
 	headerKeyID         = "Worker-Key-Id"
@@ -261,34 +262,26 @@ type castSynced struct {
 }
 
 type openingWire struct {
-	CastDigest   string            `json:"cast_digest,omitempty"`
-	Prompts      []chat.PromptHash `json:"prompts,omitempty"`
-	Rules        string            `json:"rules,omitempty"`
-	Launch       *chat.Launch      `json:"launch,omitempty"`
-	Own          *chat.OwnFrame    `json:"own,omitempty"`
-	Writing      *chat.Writing     `json:"writing,omitempty"`
-	KeyCaller    bool              `json:"key_caller,omitempty"`
-	KeyFloor     string            `json:"key_floor,omitempty"`
-	KeySettings  bool              `json:"key_settings,omitempty"`
-	CallerHost   string            `json:"caller_host,omitempty"`
-	Country      string            `json:"country,omitempty"`
-	Veil         VeilOpening       `json:"privacy_veil,omitzero"`
-	PhalaE2EEV21 bool              `json:"phala_e2ee_v21,omitempty"`
-	Reopenable   bool              `json:"reopenable,omitempty"`
-	keyFloor     catalog.Tier
+	CastDigest     string            `json:"cast_digest,omitempty"`
+	Prompts        []chat.PromptHash `json:"prompts,omitempty"`
+	Rules          string            `json:"rules,omitempty"`
+	Launch         *chat.Launch      `json:"launch,omitempty"`
+	Own            *chat.OwnFrame    `json:"own,omitempty"`
+	Writing        *chat.Writing     `json:"writing,omitempty"`
+	KeyCaller      bool              `json:"key_caller,omitempty"`
+	KeyFloor       string            `json:"key_floor,omitempty"`
+	KeySettings    bool              `json:"key_settings,omitempty"`
+	CallerHost     string            `json:"caller_host,omitempty"`
+	Country        string            `json:"country,omitempty"`
+	Veil           VeilOpening       `json:"privacy_veil,omitzero"`
+	PhalaE2EEV21   bool              `json:"phala_e2ee_v21,omitempty"`
+	ModelFallbacks bool              `json:"model_fallbacks,omitempty"`
+	Reopenable     bool              `json:"reopenable,omitempty"`
+	keyFloor       catalog.Tier
 }
 
-func setOpening(header http.Header, c chat.Cast, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost, country string, veil VeilOpening, v21 bool) {
-	setOpeningDigest(header, c, "", f, keyCaller, keyFloor, keySettings, callerHost, country, veil, v21)
-}
-
-func setOpeningDigest(header http.Header, c chat.Cast, castDigest string, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost, country string, veil VeilOpening, v21 bool) {
-	setOpeningWire(header, c, castDigest, f, keyCaller, keyFloor, keySettings, callerHost, country, veil, v21, false)
-}
-
-func setOpeningWire(header http.Header, c chat.Cast, castDigest string, f Framing, keyCaller bool, keyFloor catalog.Tier, keySettings bool, callerHost, country string, veil VeilOpening, v21, reopenable bool) {
-	o := openingWire{CastDigest: castDigest, Launch: f.Launch, Own: f.Own, Writing: f.Writing, KeyCaller: keyCaller, KeySettings: keySettings, CallerHost: callerHost, Country: country, Veil: veil, PhalaE2EEV21: v21, Reopenable: reopenable}
-	if castDigest == "" {
+func encodeOpeningWire(header http.Header, c chat.Cast, o openingWire, keyFloor catalog.Tier) {
+	if o.CastDigest == "" {
 		o.Prompts, o.Rules = c.Prompts(), c.Rules()
 	}
 	if keyFloor.Valid() {

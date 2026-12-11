@@ -82,12 +82,20 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	if len(o.droppedParameters) > 0 {
 		rw.Header().Set(HeaderDroppedParameters, strings.Join(o.droppedParameters, ", "))
 	}
+	if o.successor != "" {
+		rw.Header().Set(HeaderModelSuccessor, o.successor)
+	}
+	if o.fallbackFrom != "" {
+		rw.Header().Set(HeaderFallbackUsed, "true")
+		rw.Header().Set(HeaderFallbackFrom, o.fallbackFrom)
+	}
 	if receiptID != "" {
 		rw.Header().Set(morsereceipt.HeaderReceiptID, receiptID)
 		rw.enableBodyHash()
 	}
 	stopPrefill := func() {}
-	if oneTier && o.call.Stream && o.protocol.scheme == nil && w.keepaliveEvery > 0 {
+	// why: pause prefill keepalives while a backup model could still take over, so a slow-failing candidate does not commit its X-Tier or receipt headers before failover.
+	if oneTier && !g.DeferRefusal && o.call.Stream && o.protocol.scheme == nil && w.keepaliveEvery > 0 {
 		stopPrefill = startPrefillKeepAlive(ctx, rw, &claim, w.keepaliveEvery)
 	}
 	defer stopPrefill()

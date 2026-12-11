@@ -67,22 +67,23 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 	sink := worker.NewDirectSink(w, s.limits.replyStall)
 	defer sink.Close()
 
-	began := time.Now()
+	body := inner.Body()
+	began, cpu := time.Now(), worker.CPUClock()
 	admitted, opened, openErr := s.worker.OpenDoor(r.Context(), worker.DoorOpening{
 		Method:        r.Method,
 		Path:          r.URL.Path,
 		Query:         r.URL.RawQuery,
 		Header:        r.Header,
-		Body:          inner.Body(),
+		Body:          body,
 		CallerHost:    s.door.hostOf(r),
 		VeilHead:      head.PrivacyVeil,
 		VeilPartition: head.PrivacyVeilPartition,
 		ClipKey:       r.Header.Get(clip.KeyHeader),
 		PhalaE2EEV21:  s.v21On.Load(),
 	}, sink)
-	openWork := time.Since(began)
+	took := worker.DoorOpenTook{CPU: cpu(), Work: time.Since(began), Bytes: int64(len(body))}
 
-	handoff, err := worker.MarshalDoorHandoff(admitted, opened, openErr, openWork)
+	handoff, err := worker.MarshalDoorHandoff(admitted, opened, openErr, took)
 	if err != nil {
 		s.cutDirectWith(sink, admitted, openErr, measure.CutByProxy)
 		return true

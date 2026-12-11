@@ -1372,24 +1372,24 @@
       ]
     },
     {
-      "id": "inclusionai/ling-3.1-flash-uncensored",
-      "base_model": "inclusionai/ling-3.1-flash",
+      "id": "inclusionai/ling-3.2-flash-uncensored",
       "flag": "lyber_models",
       "input_modalities": [
-        "text"
+        "text",
+        "image"
       ],
       "lab": "inclusionAI",
-      "label": "Ling 3.1 Flash Uncensored",
+      "label": "Ling 3.2 Flash Uncensored",
       "open_weights": true,
       "reasoning_efforts": [
         "none",
         "high"
       ],
       "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 350000,
-          "cached_prompt_micros_per_mtok": 35000,
-          "completion_micros_per_mtok": 1200000
+        "anon": {
+          "prompt_micros_per_mtok": 290000,
+          "cached_prompt_micros_per_mtok": 29000,
+          "completion_micros_per_mtok": 990000
         }
       },
       "uncensored": true,
@@ -1401,18 +1401,20 @@
           "context_tokens": 1048576,
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
           "max_output_tokens": 262144,
-          "openrouter_id": "inclusionai/ling-3.1-flash",
+          "openrouter_id": "inclusionai/ling-3.2-flash",
+          "owned_by": "inclusionAI",
           "provider": "lyber",
           "provider_name": "lyber",
           "quantization": "unknown",
-          "refuses_forced_tool_choice": true,
           "response_formats": [
             "json_schema"
           ],
-          "retention": "zdr",
-          "tier": "private",
-          "upstream_model": "ling-3.1-flash-abliterated"
+          "tier": "anon",
+          "upstream_model": "ling-3.2-flash-abliterated"
         }
       ]
     },
@@ -10166,8 +10168,8 @@
       "endpoint": "lyber"
     },
     {
-      "name": "ling-3.1-flash-uncensored",
-      "model": "inclusionai/ling-3.1-flash-uncensored",
+      "name": "ling-3.2-flash-uncensored",
+      "model": "inclusionai/ling-3.2-flash-uncensored",
       "endpoint": "lyber"
     },
     {

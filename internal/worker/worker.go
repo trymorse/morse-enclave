@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"morse/backend/internal/affinity"
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/attested"
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/billing/money"
@@ -116,9 +117,10 @@ type Opening struct {
 	Body   io.Reader
 	Cast   chat.Cast
 	Framing
-	KeyCaller    bool
-	KeyFloor     catalog.Tier
-	PhalaE2EEV21 bool
+	KeyCaller      bool
+	KeyFloor       catalog.Tier
+	PhalaE2EEV21   bool
+	ModelFallbacks bool
 	// PrivacyVeil is the relay's word on a chat's Veil. A sealed chat's own ask comes from its head, in veilHead and
 	// veilPartition, where the relay can't reach it.
 	PrivacyVeil VeilOpening
@@ -169,10 +171,19 @@ func (a admitted) Handle() Handle { return a.handle }
 
 func (a *admitted) take(h Handle) { a.handle = h }
 
+type ChatFallback struct {
+	Model       catalog.ModelID
+	Candidates  []catalog.EndpointID
+	OnBehalf    bool `json:",omitempty"`
+	RequestedAt int  `json:",omitempty"`
+}
+
 type ChatAdmission struct {
 	admitted
-	Model      catalog.ModelID
-	Candidates []catalog.EndpointID
+	Model          catalog.ModelID
+	Candidates     []catalog.EndpointID
+	Fallbacks      []ChatFallback `json:",omitempty"`
+	PrimaryRefusal *apierr.Error  `json:",omitempty"`
 	// Affinity is the conversation digest of an unsealed sk_ request (affinity.DigestOf), and zero for every other
 	// request.
 	Affinity    affinity.Digest `json:",omitzero"`
@@ -262,6 +273,8 @@ type ChatGrant struct {
 	OneAttempt     bool `json:",omitempty"`
 	UseKeyPool     bool `json:",omitempty"`
 	EnclaveReceipt bool `json:",omitempty"`
+	CandidateIndex int  `json:",omitempty"`
+	DeferRefusal   bool `json:",omitempty"`
 }
 
 func (ChatGrant) kind() grantKind { return grantsChat }
@@ -349,6 +362,7 @@ type Measured struct {
 	// the first byte are not unserved. Endpoint then names only the last one tried, which its health and breaker still
 	// count.
 	Unserved     bool                `json:",omitempty"`
+	Deferred     bool                `json:",omitempty"`
 	FailedOver   []Try               `json:",omitempty"`
 	VendorWait   time.Duration       `json:",omitempty"`
 	PrivacyVeil  *VeilMeasure        `json:",omitempty"`

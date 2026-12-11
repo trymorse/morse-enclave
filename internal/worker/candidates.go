@@ -218,16 +218,5 @@ func endpointsOf(routes []chatRoute) []catalog.EndpointID {
 }
 
 func (o *openedChat) granted(ids []catalog.EndpointID) ([]chatRoute, bool) {
-	if len(ids) == 0 {
-		return nil, false
-	}
-	routes := make([]chatRoute, 0, len(ids))
-	for i, id := range ids {
-		at := slices.IndexFunc(o.routes, func(r chatRoute) bool { return r.endpoint == id })
-		if at < 0 || slices.Contains(ids[:i], id) {
-			return nil, false
-		}
-		routes = append(routes, o.routes[at])
-	}
-	return routes, true
+	return grantedFrom(o.routes, ids)
 }

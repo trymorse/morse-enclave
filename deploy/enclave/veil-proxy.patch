@@ -1,0 +1,338 @@
+diff --git a/cmd/veil-proxy/batch.go b/cmd/veil-proxy/batch.go
+new file mode 100644
+index 0000000..f7f9e75
+--- /dev/null
++++ b/cmd/veil-proxy/batch.go
+@@ -0,0 +1,125 @@
++package main
++
++import (
++	"bufio"
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"io"
++	"sync"
++	"syscall"
++
++	"github.com/Amnesic-Systems/veil/internal/net/tun"
++)
++
++// The enclave's side of the tunnel (veil-daemon's internal/net/proxy) is
++// unchanged, so each packet still crosses vsock as a 2-byte big-endian length
++// and the packet. Only the host's system calls change: internal/net/proxy makes
++// two vsock reads per packet coming in and one vsock write per packet going
++// out, and on a Nitro host each vsock call is what veil-proxy spends its time
++// on. Here one vsock read fills a buffer with as many frames as have arrived,
++// and every packet tun0 already holds leaves in one vsock write. Nothing waits
++// for more packets to arrive, so no packet is held back.
++
++const (
++	lenBufSize = 2
++	// batchSize holds at least three frames of the tun device's 65535-byte MTU.
++	batchSize = 256 << 10
++)
++
++// forward runs one direction of the tunnel the way internal/net/proxy's
++// functions do: it reports why the direction stopped on ch and then closes to,
++// which stops the other direction.
++func forward(
++	direction string,
++	run func() error,
++	to io.Closer,
++	ch chan error,
++	wg *sync.WaitGroup,
++) {
++	defer func() { _ = to.Close() }()
++	defer wg.Done()
++	ch <- fmt.Errorf("stopped %s forwarding: %w", direction, run())
++}
++
++// vsockToTun writes each packet framed on from to the tun device. Packets are
++// taken from the reader's buffer in place, so a read from vsock is made only
++// when the buffer runs out of whole frames.
++func vsockToTun(from io.Reader, to io.Writer) error {
++	r := bufio.NewReaderSize(from, batchSize)
++	for {
++		head, err := r.Peek(lenBufSize)
++		if err != nil {
++			return err
++		}
++		frame := lenBufSize + int(binary.BigEndian.Uint16(head))
++		buf, err := r.Peek(frame)
++		if err != nil {
++			return err
++		}
++		if _, err := to.Write(buf[lenBufSize:]); err != nil {
++			return err
++		}
++		if _, err := r.Discard(frame); err != nil {
++			return err
++		}
++	}
++}
++
++// tunToVSOCK frames every packet the tun device holds and writes them to to
++// in one call. from must be in non-blocking mode, as tun.SetupTunAsProxy
++// leaves it, so that a read on an empty device returns EAGAIN.
++func tunToVSOCK(from syscall.Conn, to io.Writer) error {
++	rc, err := from.SyscallConn()
++	if err != nil {
++		return err
++	}
++	buf := make([]byte, batchSize)
++	for {
++		n, rerr := gather(rc, buf)
++		if n > 0 {
++			if _, err := to.Write(buf[:n]); err != nil {
++				return err
++			}
++		}
++		if rerr != nil {
++			return rerr
++		}
++	}
++}
++
++// gather waits until the device holds a packet, then frames packets into buf
++// until the device is empty or buf has no room for a packet of the full MTU.
++// It returns the bytes framed and, after them, the error that ended reading.
++func gather(rc syscall.RawConn, buf []byte) (int, error) {
++	var (
++		n    int
++		rerr error
++	)
++	err := rc.Read(func(fd uintptr) bool {
++		for len(buf)-n >= lenBufSize+tun.MTU {
++			nr, err := syscall.Read(int(fd), buf[n+lenBufSize:n+lenBufSize+tun.MTU])
++			switch {
++			case errors.Is(err, syscall.EINTR):
++				continue
++			case errors.Is(err, syscall.EAGAIN):
++				// Returning false asks the runtime's poller to wait for the
++				// device, which it does only when nothing was framed yet.
++				return n > 0
++			case err != nil:
++				rerr = err
++				return true
++			case nr == 0:
++				rerr = io.EOF
++				return true
++			}
++			binary.BigEndian.PutUint16(buf[n:], uint16(nr))
++			n += lenBufSize + nr
++		}
++		return true
++	})
++	if err != nil {
++		return n, err
++	}
++	return n, rerr
++}
+diff --git a/cmd/veil-proxy/batch_test.go b/cmd/veil-proxy/batch_test.go
+new file mode 100644
+index 0000000..744b0da
+--- /dev/null
++++ b/cmd/veil-proxy/batch_test.go
+@@ -0,0 +1,178 @@
++package main
++
++import (
++	"bytes"
++	"crypto/rand"
++	"encoding/binary"
++	"io"
++	"net"
++	"os"
++	"slices"
++	"sync"
++	"syscall"
++	"testing"
++	"testing/iotest"
++
++	"github.com/Amnesic-Systems/veil/internal/net/proxy"
++)
++
++// These tests hold the Morse patch to its two promises: the enclave's
++// unchanged veil-daemon reads what the host writes and the host reads what the
++// enclave writes (so the enclave image needs no release), and packets waiting
++// on tun0 leave in one vsock write (the batching that saves host CPU).
++
++// Packet sizes seen on tun0 while a client uploads a body into the enclave:
++// pure ACKs, ACKs with options, a full Ethernet-sized segment, segments sized
++// to the tun device's 65535-byte MTU, and a short last segment. The bytes are
++// random, as TLS records are to veil-proxy.
++var sizes = []int{40, 52, 1500, 65535, 65483, 9000, 333}
++
++func packets(t *testing.T) [][]byte {
++	t.Helper()
++	pkts := make([][]byte, len(sizes))
++	for i, n := range sizes {
++		pkts[i] = make([]byte, n)
++		if _, err := rand.Read(pkts[i]); err != nil {
++			t.Fatal(err)
++		}
++	}
++	return pkts
++}
++
++// frames is the wire format: each packet after its length, 2 bytes big-endian.
++func frames(pkts [][]byte) []byte {
++	var b []byte
++	for _, p := range pkts {
++		b = binary.BigEndian.AppendUint16(b, uint16(len(p)))
++		b = append(b, p...)
++	}
++	return b
++}
++
++// fakeTun is a packet socket pair: like a tun device, each read returns one
++// whole packet. dev is the end the forwarder reads, non-blocking as
++// tun.SetupTunAsProxy leaves tun0; net is the end the network writes to.
++func fakeTun(t *testing.T) (dev, net *os.File) {
++	t.Helper()
++	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_SEQPACKET, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := syscall.SetNonblock(fds[0], true); err != nil {
++		t.Fatal(err)
++	}
++	dev, net = os.NewFile(uintptr(fds[0]), "tun"), os.NewFile(uintptr(fds[1]), "net")
++	t.Cleanup(func() { _, _ = dev.Close(), net.Close() })
++	return dev, net
++}
++
++// writes records each Write as one packet or one vsock write.
++type writes struct {
++	mu  sync.Mutex
++	all [][]byte
++}
++
++func (w *writes) Write(p []byte) (int, error) {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	w.all = append(w.all, bytes.Clone(p))
++	return len(p), nil
++}
++
++func (w *writes) Close() error { return nil }
++
++func (w *writes) got() [][]byte {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	return slices.Clone(w.all)
++}
++
++// enclaveReads runs the enclave's unchanged reader on r until r ends and
++// returns the packets it wrote to its tun device.
++func enclaveReads(r net.Conn) [][]byte {
++	var (
++		wg  sync.WaitGroup
++		tun writes
++	)
++	wg.Add(1)
++	go proxy.VSOCKToTun(r, &tun, make(chan error, 1), &wg)
++	wg.Wait()
++	return tun.got()
++}
++
++func TestEnclaveReadsEveryPacketTheHostSends(t *testing.T) {
++	pkts := packets(t)
++	dev, network := fakeTun(t)
++	host, enclave := net.Pipe()
++	go func() {
++		for _, p := range pkts {
++			if _, err := network.Write(p); err != nil {
++				t.Error(err)
++			}
++		}
++		_ = network.Close()
++	}()
++	go func() {
++		_ = tunToVSOCK(dev, host)
++		_ = host.Close()
++	}()
++
++	got := enclaveReads(enclave)
++	if !slices.EqualFunc(got, pkts, bytes.Equal) {
++		t.Fatalf("the enclave read %d packets, want the %d the host sent", len(got), len(pkts))
++	}
++}
++
++func TestHostReadsEveryPacketTheEnclaveSends(t *testing.T) {
++	pkts := packets(t)
++	for name, chunk := range map[string]func(io.Reader) io.Reader{
++		"whole frames": func(r io.Reader) io.Reader { return r },
++		"split frames": iotest.HalfReader,
++		"single bytes": iotest.OneByteReader,
++	} {
++		t.Run(name, func(t *testing.T) {
++			dev, network := fakeTun(t)
++			enclave, host := net.Pipe()
++			go func() {
++				var wg sync.WaitGroup
++				wg.Add(1)
++				go proxy.TunToVSOCK(dev, enclave, make(chan error, 1), &wg)
++				wg.Wait()
++			}()
++			for _, p := range pkts {
++				if _, err := network.Write(p); err != nil {
++					t.Fatal(err)
++				}
++			}
++			_ = network.Close()
++
++			var tun writes
++			if err := vsockToTun(chunk(host), &tun); err != io.EOF {
++				t.Fatalf("vsockToTun ended with %v, want io.EOF", err)
++			}
++			if got := tun.got(); !slices.EqualFunc(got, pkts, bytes.Equal) {
++				t.Fatalf("the host wrote %d packets to tun, want the %d the enclave sent", len(got), len(pkts))
++			}
++		})
++	}
++}
++
++func TestPacketsWaitingOnTunLeaveInOneWrite(t *testing.T) {
++	pkts := packets(t)
++	dev, network := fakeTun(t)
++	for _, p := range pkts {
++		if _, err := network.Write(p); err != nil {
++			t.Fatal(err)
++		}
++	}
++	_ = network.Close()
++
++	var vsock writes
++	if err := tunToVSOCK(dev, &vsock); err != io.EOF {
++		t.Fatalf("tunToVSOCK ended with %v, want io.EOF", err)
++	}
++	got := vsock.got()
++	if len(got) != 1 || !bytes.Equal(got[0], frames(pkts)) {
++		t.Fatalf("%d packets waiting on tun left in %d vsock writes, want 1 holding all of them", len(pkts), len(got))
++	}
++}
+diff --git a/cmd/veil-proxy/main.go b/cmd/veil-proxy/main.go
+index 08993fb..3d78d8e 100644
+--- a/cmd/veil-proxy/main.go
++++ b/cmd/veil-proxy/main.go
+@@ -18,7 +18,6 @@ import (
+ 	"github.com/Amnesic-Systems/veil/internal/errs"
+ 	"github.com/Amnesic-Systems/veil/internal/net/dns"
+ 	"github.com/Amnesic-Systems/veil/internal/net/nat"
+-	"github.com/Amnesic-Systems/veil/internal/net/proxy"
+ 	"github.com/Amnesic-Systems/veil/internal/net/tun"
+ 	"github.com/Amnesic-Systems/veil/internal/tunnel"
+ 	"github.com/Amnesic-Systems/veil/internal/types/validate"
+@@ -128,8 +127,8 @@ func acceptLoop(ctx context.Context, ln net.Listener, cfg *config.VeilProxy) {
+ 
+ 			var wg sync.WaitGroup
+ 			wg.Add(2)
+-			go proxy.VSOCKToTun(vm, tunDev, ch, &wg)
+-			go proxy.TunToVSOCK(tunDev, vm, ch, &wg)
++			go forward("vsock-to-tun", func() error { return vsockToTun(vm, tunDev) }, tunDev, ch, &wg)
++			go forward("tun-to-vsock", func() error { return tunToVSOCK(tunDev, vm) }, vm, ch, &wg)
+ 			wg.Wait()
+ 
+ 			return nil

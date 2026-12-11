@@ -19,6 +19,7 @@ import (
 	"morse/backend/internal/health"
 	"morse/backend/internal/keypool"
 	"morse/backend/internal/routesdata"
+	"morse/backend/internal/tinfoil"
 	"morse/backend/internal/vendorpins"
 	"morse/backend/internal/worker"
 )
@@ -45,6 +46,10 @@ const (
 	upstreamRefused
 	upstreamUnpinned
 	upstreamRefreshFailed
+	tinfoilListRead
+	tinfoilListRefuses
+	tinfoilListFailed
+	tinfoilEnclaveUnlisted
 	doorListening
 	doorServeFailed
 	doorConnectionRefused
@@ -91,6 +96,10 @@ var messages = [...]struct {
 	upstreamRefused:           {"upstream refused", slog.LevelWarn},
 	upstreamUnpinned:          {"upstream unpinned", slog.LevelWarn},
 	upstreamRefreshFailed:     {"upstream attestation refresh failed", slog.LevelWarn},
+	tinfoilListRead:           {"tinfoil router list read", slog.LevelInfo},
+	tinfoilListRefuses:        {"tinfoil router list refuses the model", slog.LevelWarn},
+	tinfoilListFailed:         {"tinfoil router list read failed", slog.LevelWarn},
+	tinfoilEnclaveUnlisted:    {"tinfoil reply from an unlisted enclave", slog.LevelWarn},
 	doorListening:             {"door listening", slog.LevelInfo},
 	doorServeFailed:           {"door serve failed", slog.LevelError},
 	doorConnectionRefused:     {"door connection refused", slog.LevelWarn},
@@ -135,6 +144,7 @@ type fields struct {
 	Drift      string
 	Pins       []slog.Attr
 	Routes     []slog.Attr
+	List       []slog.Attr
 	Cut        *worker.CutEvent
 	BaseEnv    string
 	KeyEnv     string
@@ -238,6 +248,7 @@ func (l *logger) log(m message, f fields) {
 	}
 	attrs = append(attrs, f.Pins...)
 	attrs = append(attrs, f.Routes...)
+	attrs = append(attrs, f.List...)
 	l.out.LogAttrs(context.Background(), messages[m].level, messages[m].text, attrs...)
 }
 
@@ -433,6 +444,24 @@ func (l *logger) attestation(ev attested.Event) {
 		m, f.Drift = upstreamDrifted, driftNames(ev.Drift)
 	}
 	l.log(m, f)
+}
+
+func (l *logger) tinfoilList(ev tinfoil.ListEvent) {
+	switch ev := ev.(type) {
+	case tinfoil.ListRead:
+		m := tinfoilListRead
+		if ev.Admission != tinfoil.Admitted {
+			m = tinfoilListRefuses
+		}
+		l.log(m, fields{Reason: ev.Admission.String(), Count: ev.Enclaves, List: []slog.Attr{
+			slog.String("model", ev.Model), slog.String("router", ev.Version), slog.String("project", ev.Project),
+			slog.String("tag", ev.Tag), slog.String("revision", ev.Revision), slog.Int("enclaves", ev.Enclaves),
+		}})
+	case tinfoil.ListFailed:
+		l.log(tinfoilListFailed, fields{List: []slog.Attr{slog.String("err", ev.Err.Error())}})
+	case tinfoil.EnclavesUnlisted:
+		l.log(tinfoilEnclaveUnlisted, fields{Host: ev.Enclave, Count: ev.Count, List: []slog.Attr{slog.String("model", ev.Model)}})
+	}
 }
 
 func discarded() *stdlog.Logger { return stdlog.New(io.Discard, "", 0) }

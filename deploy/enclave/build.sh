@@ -9,7 +9,7 @@ set -euo pipefail
 step=$1 src=$2 version=$3 environment=$4
 out=$(mkdir -p "$5" && cd "$5" && pwd)
 src=$(cd "$(dirname "$src")" && pwd)/$(basename "$src")
-golang=public.ecr.aws/docker/library/golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
+golang=public.ecr.aws/docker/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
 amazonlinux=public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:b14d3c9680e4f240c8aa2117f4d4c815a996a7d5b8d266b1113393d2acf92e7b
 amazonlinux_amd64=public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:c0b8ebe9081ee3bd6aa827748a61303b5a31595e0f4ff4b2db3b48f1f549d453
 nitro_cli=1.5.0
@@ -53,7 +53,11 @@ docker run --rm -v "$src:/src.tar:ro" -v "$out:/out" -e VERSION="$version" -e EN
   go build -o $root/worker ./cmd/worker
   go build -o $root/enclave ./cmd/enclave
   git clone -q https://github.com/Amnesic-Systems/veil /veil && git -C /veil checkout -q "$VEIL"
-  (cd /veil && go build -o $root/veil-daemon ./cmd/veil-daemon && go build -o /out/veil-proxy ./cmd/veil-proxy)
+  (cd /veil && go build -o $root/veil-daemon ./cmd/veil-daemon)
+  # veil-proxy.patch batches the host side of the tunnel and keeps its wire format. It is applied only after
+  # veil-daemon is built, so the image holds what the pinned commit builds and its measurements do not move.
+  git -C /veil apply "$PWD/deploy/enclave/veil-proxy.patch"
+  (cd /veil && GOOS= GOARCH= go test -count=1 ./cmd/veil-proxy && go build -o /out/veil-proxy ./cmd/veil-proxy)
   GOOS= GOARCH= go run ./cmd/enclave --credentials routes.json >/out/credentials.txt
   install -D -m 0644 /etc/ssl/certs/ca-certificates.crt $root/etc/ssl/certs/ca-certificates.crt
   install -m 0644 routes.json $root/routes.json

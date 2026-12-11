@@ -83,7 +83,9 @@ func ParseRequestBytes(raw []byte) (*Request, error) {
 		return nil, err
 	}
 	if req.Model == "" {
-		return nil, errMissingModel
+		if _, hasModels := fields["models"]; !hasModels {
+			return nil, errMissingModel
+		}
 	}
 	if err := unmarshalField(fields, "stream", &req.Stream); err != nil {
 		return nil, err

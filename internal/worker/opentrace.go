@@ -25,6 +25,7 @@ type OpenTrace struct {
 	Call       upstream.CallTimes
 	Took       OpenTook
 	DirectWork time.Duration
+	DirectCPU  time.Duration
 }
 
 type openTraceKey struct{}

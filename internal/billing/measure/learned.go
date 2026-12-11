@@ -1,6 +1,7 @@
 package measure
 
 import (
+	"database/sql/driver"
 	"math"
 
 	"morse/backend/internal/enum"
@@ -28,7 +29,9 @@ func (f Figure) MarshalText() ([]byte, error) { return figureNames.MarshalText(f
 
 func (f *Figure) UnmarshalText(text []byte) error { return figureNames.UnmarshalText(f, text) }
 
-func ParseFigure(name string) (Figure, bool) { return figureNames.Parse(name) }
+func (f Figure) Value() (driver.Value, error) { return figureNames.Value(f) }
+
+func (f *Figure) Scan(src any) error { return figureNames.Scan(f, src) }
 
 type Sample struct {
 	Route  string
