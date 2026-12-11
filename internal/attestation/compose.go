@@ -191,7 +191,8 @@ var nearReviewedInterpolations = map[string]any{
 // why: compose hands each item of a list command to the program as one argument, never split, so a deployer value there
 // cannot add an argument.
 var nearGatewayReviewedInterpolations = map[string]any{
-	"services.usage-signing-helper.command": []string{"serve", "--certificate", "/run/usage-signing/cert.pem", "--private-key", "/run/usage-signing/key.pem", "--trust-anchor-arn", "${USAGE_SIGNING_TRUST_ANCHOR_ARN:?}", "--profile-arn", "${USAGE_SIGNING_PROFILE_ARN:?}", "--role-arn", "${USAGE_SIGNING_ROLE_ARN:?}", "--region", "${USAGE_SQS_REGION:?}", "--port", "9912"},
+	"services.usage-signing-helper.command":        []string{"serve", "--certificate", "/run/usage-signing/cert.pem", "--private-key", "/run/usage-signing/key.pem", "--trust-anchor-arn", "${USAGE_SIGNING_TRUST_ANCHOR_ARN:?}", "--profile-arn", "${USAGE_SIGNING_PROFILE_ARN:?}", "--role-arn", "${USAGE_SIGNING_ROLE_ARN:?}", "--region", "${USAGE_SQS_REGION:?}", "--port", "9912"},
+	"services.usage-events-signing-helper.command": []string{"serve", "--certificate", "/run/usage-signing/cert.pem", "--private-key", "/run/usage-signing/key.pem", "--trust-anchor-arn", "${USAGE_EVENTS_SIGNING_TRUST_ANCHOR_ARN:?}", "--profile-arn", "${USAGE_EVENTS_SIGNING_PROFILE_ARN:?}", "--role-arn", "${USAGE_EVENTS_SIGNING_ROLE_ARN:?}", "--region", "${USAGE_EVENTS_REGION:?}", "--port", "9913"},
 }
 
 func checkDeployerVariables(raw string, reviewed map[string]any) error {
