@@ -168,6 +168,7 @@ var (
 	ErrMalformedRequest      = Invalid(400, "invalid_request", "A message, part, or tool has a shape this model does not take. The proxy refused the request before sending it to the model provider.")
 	ErrRemoteMedia           = Invalid(400, "remote_media", "Media must be attached as inline data, not linked by URL.")
 	ErrRequestTooLarge       = Invalid(413, "request_too_large", "Request body is too large.")
+	ErrRateLimited           = Limited("rate_limit_exceeded", "Rate limit reached for this account. Retry after the time in the Retry-After header.")
 	ErrUpstreamUnavailable   = Error{Status: 502, Type: "upstream_error", Code: "upstream_unavailable", Message: "The model provider is unavailable."}
 	ErrUpstreamRefused       = Error{Status: 502, Type: "upstream_error", Code: "upstream_refused", Message: "The model provider refused this request."}
 	ErrUpstreamBusy          = Error{Status: 503, Type: "upstream_error", Code: "upstream_busy", Message: "The model provider is busy. Try again shortly."}

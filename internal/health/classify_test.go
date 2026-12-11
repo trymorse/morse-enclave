@@ -27,6 +27,7 @@ var sentinelOutcomes = map[string]struct {
 	"ErrMalformedRequest":      {apierr.ErrMalformedRequest, ClientError},
 	"ErrRemoteMedia":           {apierr.ErrRemoteMedia, ClientError},
 	"ErrRequestTooLarge":       {apierr.ErrRequestTooLarge, ClientError},
+	"ErrRateLimited":           {apierr.ErrRateLimited, ClientError},
 	"ErrUpstreamUnavailable":   {apierr.ErrUpstreamUnavailable, UpstreamUnavailable},
 	"ErrUpstreamRefused":       {apierr.ErrUpstreamRefused, UpstreamRefused},
 	"ErrUpstreamBusy":          {apierr.ErrUpstreamBusy, UpstreamBusy},

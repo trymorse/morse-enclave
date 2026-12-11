@@ -43,6 +43,8 @@ var byCode = map[string]Outcome{
 	apierr.ErrInvalidBody.Code:           ClientError,
 	apierr.ErrUnavailable.Code:           Shutdown,
 	apierr.ErrUnavailableHere.Code:       ClientError,
+	// why: Morse's own per-account limit refused the caller before any vendor saw the request.
+	apierr.ErrRateLimited.Code: ClientError,
 	// why: the check stopped the request before its vendor saw it, so its outage is not the vendor's.
 	apierr.ErrPromptCheckDown.Code: ClientError,
 }

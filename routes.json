@@ -4734,7 +4734,6 @@
       "method": "abliterated",
       "open_weights": true,
       "reasoning_efforts": [
-        "low",
         "medium",
         "xhigh"
       ],

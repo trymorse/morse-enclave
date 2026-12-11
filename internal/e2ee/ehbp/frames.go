@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"morse/backend/internal/chat"
 )
@@ -66,7 +67,11 @@ func Frames(r io.Reader, max int, each func(frame []byte) error) (int, error) {
 }
 
 func ReadFrame(r io.Reader, max int) ([]byte, error) {
-	header := make([]byte, FrameHeaderLen)
+	return ReadFrameInto(r, max, nil)
+}
+
+func ReadFrameInto(r io.Reader, max int, buf []byte) ([]byte, error) {
+	header := slices.Grow(buf[:0], FrameHeaderLen)[:FrameHeaderLen]
 	if _, err := io.ReadFull(r, header); err != nil {
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			return nil, ErrTruncated
@@ -80,8 +85,7 @@ func ReadFrame(r io.Reader, max int) ([]byte, error) {
 	if size < TagLen || size > max {
 		return nil, fmt.Errorf("%w: a frame of %d bytes", chat.ErrUnsealedReply, size)
 	}
-	frame := make([]byte, FrameHeaderLen+size)
-	copy(frame, header)
+	frame := slices.Grow(header, size)[:FrameHeaderLen+size]
 	if _, err := io.ReadFull(r, frame[FrameHeaderLen:]); err != nil {
 		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
 			return nil, ErrTruncated
