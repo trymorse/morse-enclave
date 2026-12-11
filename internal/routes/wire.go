@@ -74,6 +74,7 @@ type chatRoute struct {
 	ResponseFormats        []string    `json:"response_formats"`
 	Sampling               []string    `json:"sampling"`
 	FixedTemperature       *float64    `json:"fixed_temperature"`
+	DefaultTemperature     *float64    `json:"default_temperature"`
 	NoTopP                 bool        `json:"no_top_p"`
 	NoStop                 bool        `json:"no_stop"`
 	HiddenReasoningTPS     int         `json:"hidden_reasoning_tps"`

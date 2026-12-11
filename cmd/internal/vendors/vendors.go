@@ -333,6 +333,8 @@ func chatBy(newProvider newChatProvider) builder[routes.Chat] {
 		served.Upstream = worker.Plain{Provider: provider, BusyWaits: chat.BusyWaits, Hedge: hedgeFor(rt, c)}
 		served.Reasoning, served.ReasoningUncapped = rt.Upstream.(routes.Vendor).Provider.Reasoning(c.ReasoningEfforts), rt.ReasoningUncapped()
 		served.SilentWhileReasoning, served.IgnoresOutputLimit = rt.SilentWhileReasoning() && !c.ReasoningView.Summarizes(), rt.IgnoresOutputLimit()
+		// why: relay.json, which the worker never reads, gives role ultra to the unnamed morse-hosted endpoints alone.
+		served.UltraPod = rt.Upstream == routes.Vendor{Provider: routes.ProviderMorseHosted} && rt.Place == catalog.PlaceUnnamed
 		return served, nil
 	}
 }

@@ -51,6 +51,7 @@ type Chat struct {
 	// IgnoresOutputLimit marks a host that generates past the output limit it is sent, whose reply the worker counts
 	// and ends at the limit (limitCut).
 	IgnoresOutputLimit bool
+	UltraPod           bool
 	Counter            *tokenizer.Tokenizer
 }
 

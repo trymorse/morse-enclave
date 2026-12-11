@@ -276,8 +276,11 @@ type openingWire struct {
 	Veil           VeilOpening       `json:"privacy_veil,omitzero"`
 	PhalaE2EEV21   bool              `json:"phala_e2ee_v21,omitempty"`
 	ModelFallbacks bool              `json:"model_fallbacks,omitempty"`
-	Reopenable     bool              `json:"reopenable,omitempty"`
-	keyFloor       catalog.Tier
+	// why: no WireVersion bump: a worker from before this field ships a routes.json that declares no pod settings, so
+	// one that ignores it narrows the same.
+	UltraPodSettings bool `json:"ultra_pod_settings,omitempty"`
+	Reopenable       bool `json:"reopenable,omitempty"`
+	keyFloor         catalog.Tier
 }
 
 func encodeOpeningWire(header http.Header, c chat.Cast, o openingWire, keyFloor catalog.Tier) {

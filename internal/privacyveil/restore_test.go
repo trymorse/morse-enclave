@@ -7,7 +7,7 @@ import (
 )
 
 func heroVeil() *Veil {
-	return veilOf([]string{"Call Jane Doe at 415-555-0199 or jane@doe.io, SSN 512-44-7810"},
+	return seededVeilOf([]string{"Call Jane Doe at 415-555-0199 or jane@doe.io, SSN 512-44-7810"},
 		map[string]Type{"Jane Doe": Name, "415-555-0199": Phone, "jane@doe.io": Email, "512-44-7810": SSN})
 }
 

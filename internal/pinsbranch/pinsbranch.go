@@ -57,6 +57,7 @@ type Reader struct {
 // Candidate is one entry of an index, with the paths of its statement and bundle at the index's commit.
 type Candidate struct {
 	Name      string
+	Sequence  uint64
 	Statement string
 	Bundle    string
 }
@@ -110,18 +111,26 @@ func (r Reader) Index(ctx context.Context, commit, dir string) ([]Candidate, err
 	if err != nil {
 		return nil, err
 	}
+	candidates, err := ParseIndex(raw, dir)
+	if err != nil {
+		return nil, fmt.Errorf("at %s: %w", commit, err)
+	}
+	return candidates, nil
+}
+
+func ParseIndex(raw []byte, dir string) ([]Candidate, error) {
 	var entries []json.RawMessage
 	if err := json.Unmarshal(raw, &entries); err != nil {
-		return nil, fmt.Errorf("%s/index.json at %s is not a JSON array: %w", dir, commit, err)
+		return nil, fmt.Errorf("%s/index.json is not a JSON array: %w", dir, err)
 	}
 	if len(entries) == 0 {
-		return nil, fmt.Errorf("%s/index.json at %s lists no statement", dir, commit)
+		return nil, fmt.Errorf("%s/index.json lists no statement", dir)
 	}
 	var candidates []Candidate
 	for i, raw := range entries {
 		c, err := parseEntry(raw, dir)
 		if err != nil {
-			return nil, fmt.Errorf("%s/index.json at %s: entry %d: %w", dir, commit, i, err)
+			return nil, fmt.Errorf("%s/index.json: entry %d: %w", dir, i, err)
 		}
 		candidates = append(candidates, c)
 	}
@@ -154,7 +163,7 @@ func parseEntry(raw json.RawMessage, dir string) (Candidate, error) {
 	if *e.Statement != stem+".statement.json" || *e.Bundle != stem+".sigstore.json" {
 		return Candidate{}, fmt.Errorf("names %q and %q, not %s.statement.json and %s.sigstore.json", *e.Statement, *e.Bundle, stem, stem)
 	}
-	return Candidate{Name: path.Base(*e.Statement), Statement: *e.Statement, Bundle: *e.Bundle}, nil
+	return Candidate{Name: path.Base(*e.Statement), Sequence: *e.Sequence, Statement: *e.Statement, Bundle: *e.Bundle}, nil
 }
 
 // File reads path at commit from the raw host, up to limit bytes.

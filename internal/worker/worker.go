@@ -117,10 +117,11 @@ type Opening struct {
 	Body   io.Reader
 	Cast   chat.Cast
 	Framing
-	KeyCaller      bool
-	KeyFloor       catalog.Tier
-	PhalaE2EEV21   bool
-	ModelFallbacks bool
+	KeyCaller        bool
+	KeyFloor         catalog.Tier
+	PhalaE2EEV21     bool
+	ModelFallbacks   bool
+	UltraPodSettings bool
 	// PrivacyVeil is the relay's word on a chat's Veil. A sealed chat's own ask comes from its head, in veilHead and
 	// veilPartition, where the relay can't reach it.
 	PrivacyVeil VeilOpening
@@ -267,6 +268,7 @@ type ChatGrant struct {
 	Sample       bool
 	CacheKeys    map[catalog.EndpointID]string `json:",omitempty"`
 	CacheSalt    string                        `json:",omitempty"`
+	PodDefaults  bool                          `json:",omitempty"`
 	KeyPrice     *money.Price                  `json:",omitempty"`
 	VeilPrice    money.VeilRate                `json:",omitempty"`
 	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post

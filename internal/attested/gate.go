@@ -56,10 +56,6 @@ func (h Held[K]) Holds(k K, now time.Time) bool {
 	return slices.Contains(h.Keys, k) && now.Before(h.NotAfter)
 }
 
-func (h Held[K]) Serves(now time.Time) bool {
-	return h.Served && now.Before(h.NotAfter)
-}
-
 type Anchor[K Key] struct {
 	Keys       map[K]time.Time
 	Endpoints  map[string]Held[K]

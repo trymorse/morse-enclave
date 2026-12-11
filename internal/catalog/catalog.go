@@ -214,6 +214,7 @@ type ChatTerms struct {
 	ResponseFormats        ResponseFormats
 	Sampling               Sampling
 	FixedTemperature       *float64
+	DefaultTemperature     *float64
 	NoTopP                 bool
 	NoStop                 bool
 	Fixes

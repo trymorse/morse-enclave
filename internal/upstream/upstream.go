@@ -97,11 +97,6 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-func ErrorBody(resp *http.Response) []byte {
-	body, _ := errorBody(resp)
-	return body
-}
-
 func errorBody(resp *http.Response) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, apierr.MaxErrorBody))
 }

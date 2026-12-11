@@ -49,6 +49,7 @@ type chatRoute struct {
 	ReasoningUncapped    bool
 	SilentWhileReasoning bool
 	IgnoresOutputLimit   bool
+	UltraPod             bool
 	Counter              *tokenizer.Tokenizer
 	model                catalog.ModelID
 	endpoint             catalog.EndpointID
@@ -63,7 +64,7 @@ type chatRoute struct {
 }
 
 func (c Chat) route(model catalog.ModelID, vendor Model) chatRoute {
-	return chatRoute{ChatTerms: c.ChatTerms, Upstream: c.Upstream, Reasoning: c.Reasoning, ReasoningUncapped: c.ReasoningUncapped, SilentWhileReasoning: c.SilentWhileReasoning, IgnoresOutputLimit: c.IgnoresOutputLimit, Counter: c.Counter, model: model, endpoint: vendor.Endpoint, attester: vendor.Attester, speaks: c.Upstream.Speaks(), tier: vendor.Tier, retention: vendor.Retention, order: vendor.Order}
+	return chatRoute{ChatTerms: c.ChatTerms, Upstream: c.Upstream, Reasoning: c.Reasoning, ReasoningUncapped: c.ReasoningUncapped, SilentWhileReasoning: c.SilentWhileReasoning, IgnoresOutputLimit: c.IgnoresOutputLimit, UltraPod: c.UltraPod, Counter: c.Counter, model: model, endpoint: vendor.Endpoint, attester: vendor.Attester, speaks: c.Upstream.Speaks(), tier: vendor.Tier, retention: vendor.Retention, order: vendor.Order}
 }
 
 func vendorFor(vendors []chatRoute, p protocol) chatRoute {
@@ -477,6 +478,7 @@ func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool)
 	}
 	c.RouteEffort, c.Efforts, c.OutputLimit = r.DefaultReasoningEffort, r.ReasoningEfforts, r.clamp(g.OutputLimit, o.asked)
 	c.CacheKey, c.CacheSalt = o.cacheKey(r, g), g.CacheSalt
+	c = o.withPodDefaults(r, g, c)
 	a := attempt{route: r, call: c, promptBound: g.PromptBound, veil: o.veil.reply(), usageCost: o.usageCost(g)}
 	if last {
 		a.waits = r.Upstream.busyWaits()

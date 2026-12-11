@@ -83,6 +83,9 @@ func (r chatRoute) chat(defaultMarkup money.Markup) (Chat, error) {
 	if r.FixedTemperature != nil && (math.IsNaN(*r.FixedTemperature) || *r.FixedTemperature < 0 || *r.FixedTemperature > 2) {
 		return Chat{}, errors.New("fixed_temperature must be a number from 0 to 2")
 	}
+	if r.DefaultTemperature != nil && (math.IsNaN(*r.DefaultTemperature) || *r.DefaultTemperature < 0 || *r.DefaultTemperature > 2) {
+		return Chat{}, errors.New("default_temperature must be a number from 0 to 2")
+	}
 	view, err := r.reasoningView()
 	if err != nil {
 		return Chat{}, err
@@ -93,12 +96,13 @@ func (r chatRoute) chat(defaultMarkup money.Markup) (Chat, error) {
 			AlwaysReasons: r.AlwaysReasons,
 			Inputs:        inputs, ContextTokens: r.ContextTokens, CompactAtTokens: compactAt, ReasoningView: view,
 			Quantization: quantization, Fixes: r.withTools(), NoCharacters: r.Characters != nil && !*r.Characters,
-			NativeTools:      r.NativeTools,
-			ResponseFormats:  formats,
-			Sampling:         sampling,
-			FixedTemperature: r.FixedTemperature,
-			NoTopP:           r.NoTopP,
-			NoStop:           r.NoStop,
+			NativeTools:        r.NativeTools,
+			ResponseFormats:    formats,
+			Sampling:           sampling,
+			FixedTemperature:   r.FixedTemperature,
+			DefaultTemperature: r.DefaultTemperature,
+			NoTopP:             r.NoTopP,
+			NoStop:             r.NoStop,
 		},
 		Price: price, Markup: markup, DecodeMaxTPS: r.DecodeMaxTPS, PrefillTPS: r.PrefillTPS,
 		Tokenizer: r.Tokenizer, HiddenReasoningTPS: r.HiddenReasoningTPS,

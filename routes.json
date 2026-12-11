@@ -852,6 +852,15 @@
           ],
           "tier": "private",
           "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "logit_bias",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "default_temperature": 0.6,
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek-v4.1-flash",
           "owned_by": "morse",
@@ -1337,41 +1346,6 @@
       ]
     },
     {
-      "id": "tencent/hy4-uncensored",
-      "base_model": "tencent/hy4",
-      "flag": "lyber_models",
-      "lab": "Tencent",
-      "label": "Hy4 Uncensored",
-      "open_weights": true,
-      "reasoning_efforts": [],
-      "always_reasons": true,
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 1500000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 4000000
-        }
-      },
-      "uncensored": true,
-      "endpoints": [
-        {
-          "id": "lyber",
-          "api_key_env": "LYBER_API_KEY",
-          "base_url": "https://api.lyber.ai",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "max_output_tokens": 524288,
-          "openrouter_id": "tencent/hy4",
-          "provider": "lyber",
-          "provider_name": "lyber",
-          "quantization": "unknown",
-          "retention": "zdr",
-          "tier": "private",
-          "upstream_model": "hy4-abliterated"
-        }
-      ]
-    },
-    {
       "id": "inclusionai/ling-3.2-flash-uncensored",
       "flag": "lyber_models",
       "input_modalities": [
@@ -1551,6 +1525,15 @@
           ],
           "tier": "private",
           "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "logit_bias",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "default_temperature": 0.6,
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek-v4.1-flash:unc",
           "owned_by": "morse",
@@ -5983,6 +5966,60 @@
       ]
     },
     {
+      "id": "openai/gpt-6.3-astra",
+      "app_only": true,
+      "hides_reasoning": true,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "OpenAI",
+      "label": "GPT 6.3 Astra",
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "prices": {
+        "anon": {
+          "prompt_micros_per_mtok": 8000000,
+          "cached_prompt_micros_per_mtok": 400000,
+          "cache_write_prompt_micros_per_mtok": 10000000,
+          "completion_micros_per_mtok": 40000000,
+          "long_context": {
+            "from_prompt_tokens": 272001,
+            "prompt_micros_per_mtok": 16000000,
+            "cached_prompt_micros_per_mtok": 800000,
+            "cache_write_prompt_micros_per_mtok": 20000000,
+            "completion_micros_per_mtok": 60000000
+          }
+        }
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "openai-responses",
+          "api_key_env": "OPENAI_API_KEY",
+          "base_url": "https://api.openai.com",
+          "context_tokens": 1050000,
+          "decode_max_tps": 90,
+          "default_max_tokens": 64000,
+          "hidden_reasoning_tps": 45,
+          "max_output_tokens": 128000,
+          "openrouter_id": "openai/gpt-6.3-astra",
+          "owned_by": "OpenAI",
+          "provider": "openai-responses",
+          "provider_name": "openai",
+          "quantization": "unknown",
+          "tier": "anon",
+          "tokenizer": "o200k",
+          "upstream_model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
       "id": "openai/gpt-6-luna",
       "app_only": true,
       "hides_reasoning": true,
@@ -10162,11 +10199,6 @@
       "endpoint": "lyber"
     },
     {
-      "name": "hy4-uncensored",
-      "model": "tencent/hy4-uncensored",
-      "endpoint": "lyber"
-    },
-    {
       "name": "ling-3.2-flash-uncensored",
       "model": "inclusionai/ling-3.2-flash-uncensored",
       "endpoint": "lyber"
@@ -10574,6 +10606,11 @@
     {
       "name": "gpt-6.2-astra",
       "model": "openai/gpt-6.2-astra",
+      "endpoint": "openai-responses"
+    },
+    {
+      "name": "gpt-6.3-astra",
+      "model": "openai/gpt-6.3-astra",
       "endpoint": "openai-responses"
     },
     {

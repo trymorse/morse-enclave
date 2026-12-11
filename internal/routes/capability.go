@@ -424,6 +424,8 @@ func (c capability) checkSampling(up Upstream, rt Route, chat Chat) error {
 		field = "sampling"
 	case chat.FixedTemperature != nil:
 		field = "fixed_temperature"
+	case chat.DefaultTemperature != nil:
+		field = "default_temperature"
 	case chat.NoTopP:
 		field = "no_top_p"
 	case chat.NoStop:

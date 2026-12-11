@@ -106,15 +106,16 @@ type SealedOpening struct {
 	Body []byte
 	Cast chat.Cast
 	Framing
-	KeyCaller      bool
-	KeyFloor       catalog.Tier
-	PrivacyVeil    VeilOpening
-	KeySettings    bool
-	CallerHost     string
-	Country        string
-	PhalaE2EEV21   bool
-	ModelFallbacks bool
-	Reopenable     bool
+	KeyCaller        bool
+	KeyFloor         catalog.Tier
+	PrivacyVeil      VeilOpening
+	KeySettings      bool
+	CallerHost       string
+	Country          string
+	PhalaE2EEV21     bool
+	ModelFallbacks   bool
+	UltraPodSettings bool
+	Reopenable       bool
 }
 
 type SealedAdmission struct {
@@ -247,7 +248,7 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 		}
 	}
 	admitted, err := w.Open(ctx, Opening{Method: req.Method, Path: target.Path, Query: target.RawQuery, Header: contentHdr, Body: bytes.NewReader(req.Body), rawBody: req.Body, reopen: reopen, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
-		CallerHost: o.CallerHost, Country: o.Country, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, cek: &cek, veilHead: req.PrivacyVeil, creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: clipKey, receiptNonce: receiptNonce})
+		CallerHost: o.CallerHost, Country: o.Country, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, cek: &cek, veilHead: req.PrivacyVeil, creditsOnly: req.CreditsOnly, veilPartition: req.PrivacyVeilPartition, clipKey: clipKey, receiptNonce: receiptNonce})
 	if err != nil {
 		refusal := refusalWire(contentRefusal(err))
 		var reopenHandle Handle
@@ -270,7 +271,7 @@ func (w *InProcess) ReopenSealed(ctx context.Context, h Handle, o SealedOpening)
 		cek = &k
 	}
 	admitted, err := w.Open(ctx, Opening{Method: saved.method, Path: saved.path, Query: saved.query, Header: saved.header, Body: bytes.NewReader(saved.body), rawBody: saved.body, direct: saved.direct, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
-		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, cek: cek, veilHead: saved.veilHead, creditsOnly: saved.creditsOnly, veilPartition: saved.veilPartition, clipKey: saved.clipKey, receiptNonce: saved.receiptNonce})
+		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, cek: cek, veilHead: saved.veilHead, creditsOnly: saved.creditsOnly, veilPartition: saved.veilPartition, clipKey: saved.clipKey, receiptNonce: saved.receiptNonce})
 	if err != nil {
 		refusal := refusalWire(contentRefusal(err))
 		if saved.direct != nil {

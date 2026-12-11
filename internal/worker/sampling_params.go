@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
@@ -72,6 +73,9 @@ func routeSupportsSetting(r chatRoute, name string, req *chat.Request) bool {
 }
 
 func narrowSamplingAndSettings(routes []chatRoute, req *chat.Request, want providerAsk, o Opening, settings *[]string, dropped *[]string) ([]chatRoute, error) {
+	if !o.UltraPodSettings {
+		routes = withoutPodSampling(routes)
+	}
 	if temp, ok := sentTemperature(req); ok && allFixedAt(routes, temp) {
 		req = req.Without("temperature")
 	}
@@ -86,6 +90,25 @@ func narrowSamplingAndSettings(routes []chatRoute, req *chat.Request, want provi
 		return narrowDroppingUnsupported(routes, req, set, settings, dropped)
 	}
 	return narrowStrictSettings(routes, req, set, settings)
+}
+
+func withoutPodSampling(routes []chatRoute) []chatRoute {
+	kept := slices.Clone(routes)
+	for i := range kept {
+		if kept[i].UltraPod {
+			kept[i].Sampling = 0
+		}
+	}
+	return kept
+}
+
+func (o *openedChat) withPodDefaults(r chatRoute, g ChatGrant, c chat.Call) chat.Call {
+	if !g.PodDefaults || !r.UltraPod || o.protocol.scheme != nil || r.DefaultTemperature == nil || slices.Contains(c.Settings, "temperature") {
+		return c
+	}
+	c.Request = c.With("temperature", json.RawMessage(strconv.FormatFloat(*r.DefaultTemperature, 'g', -1, 64)))
+	c.Settings = append(slices.Clone(c.Settings), "temperature")
+	return c
 }
 
 func narrowStrictSettings(routes []chatRoute, req *chat.Request, set []string, settings *[]string) ([]chatRoute, error) {
