@@ -49,9 +49,18 @@ func ParseMode(s string) (Mode, error) {
 	return "", fmt.Errorf("vendor pins mode %q is not off, log or enforce", s)
 }
 
-const (
-	vendorDir = "vendor-v5"
+// why: sign.yml signs one statement of each format at every commit, each into its own folder. The v6 feed carries the
+// Phala model servers' system image list, and a branch that holds no v6 feed yet is read through its v5 feed, which
+// keeps the image list in force, so vendor pins keep updating while the signer is not yet signing v6.
+var feeds = [...]struct {
+	dir    string
+	format pinsig.VendorFormat
+}{
+	{"vendor-v6", pinsig.VendorV6},
+	{"vendor-v5", pinsig.VendorV5},
+}
 
+const (
 	maxStatement = 128 << 10
 	maxFile      = 4 << 20
 	pollEvery    = 10 * time.Minute
@@ -185,7 +194,7 @@ func (l *Loader) once(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	candidates, err := branch.Index(ctx, commit, vendorDir)
+	format, candidates, err := index(ctx, branch, commit)
 	if err != nil {
 		return err
 	}
@@ -213,7 +222,7 @@ func (l *Loader) once(ctx context.Context) error {
 		l.newestUnverified.Store(newest)
 	}()
 	for i, c := range candidates {
-		seen, err := l.take(ctx, branch, commit, c, clock)
+		seen, err := l.take(ctx, branch, commit, candidate{Candidate: c, format: format}, clock)
 		if i == 0 {
 			newest = seen
 		}
@@ -225,12 +234,31 @@ func (l *Loader) once(ctx context.Context) error {
 	return nil
 }
 
-func (l *Loader) take(ctx context.Context, branch pinsbranch.Reader, commit string, c pinsbranch.Candidate, clock func() (time.Time, error)) (seen uint64, err error) {
+// why: an unreadable v6 feed is a failure, never a reason to read v5 pins that would keep an older image list; only
+// a feed the commit lacks falls back.
+func index(ctx context.Context, branch pinsbranch.Reader, commit string) (pinsig.VendorFormat, []pinsbranch.Candidate, error) {
+	for _, f := range feeds[:len(feeds)-1] {
+		candidates, err := branch.Index(ctx, commit, f.dir)
+		if !errors.Is(err, pinsbranch.ErrNotFound) {
+			return f.format, candidates, err
+		}
+	}
+	last := feeds[len(feeds)-1]
+	candidates, err := branch.Index(ctx, commit, last.dir)
+	return last.format, candidates, err
+}
+
+type candidate struct {
+	pinsbranch.Candidate
+	format pinsig.VendorFormat
+}
+
+func (l *Loader) take(ctx context.Context, branch pinsbranch.Reader, commit string, c candidate, clock func() (time.Time, error)) (seen uint64, err error) {
 	statement, err := branch.File(ctx, commit, c.Statement, maxStatement)
 	if err != nil {
 		return seen, err
 	}
-	if unverified, err := pinsig.ParseVendorStatement(statement); err == nil {
+	if unverified, err := pinsig.ParseVendorStatement(statement, c.format); err == nil {
 		seen = unverified.Sequence
 		if seen <= l.floor() {
 			return seen, errNotNewer
@@ -240,7 +268,7 @@ func (l *Loader) take(ctx context.Context, branch pinsbranch.Reader, commit stri
 	if err != nil {
 		return seen, err
 	}
-	st, signed, err := pinsig.VerifyVendor(statement, bundle, l.Root, l.Identity, l.Witnesses)
+	st, signed, err := pinsig.VerifyVendor(statement, bundle, c.format, pinsig.Signer{Root: l.Root, Identity: l.Identity, Witnesses: l.Witnesses})
 	if err != nil {
 		return seen, err
 	}
@@ -252,25 +280,12 @@ func (l *Loader) take(ctx context.Context, branch pinsbranch.Reader, commit stri
 	if err := pinsig.AdmitVendor(st, l.floor()+1, signed, now, l.MaxAge); err != nil {
 		return seen, err
 	}
-	// The files are read at the main commit the signer built from, which VerifyVendor bound to the statement.
-	var canonical [len(pinsig.VendorFiles)][]byte
-	for i, key := range pinsig.VendorFiles {
-		path, err := publicPath(key)
-		if err != nil {
-			return seen, err
-		}
-		raw, err := branch.File(ctx, st.PinsCommit, path, maxFile)
-		if err != nil {
-			return seen, err
-		}
-		if canonical[i], err = st.CheckFile(key, raw); err != nil {
-			return seen, err
-		}
+	canonical, err := readFiles(ctx, branch, st)
+	if err != nil {
+		return seen, err
 	}
 	sum := sha256.Sum256(statement)
-	// The signer vouched for the JCS bytes, so those are what the pins parse from. The fourth file,
-	// phala_model_pins.json, is for the app's models list; nothing here parses it.
-	next, err := attestation.ParseVendorSet(canonical[0], canonical[1], canonical[2], attestation.VendorSource{Sequence: st.Sequence, StatementSHA256: hex.EncodeToString(sum[:])})
+	next, err := parseSet(st.Format, canonical, attestation.VendorSource{Sequence: st.Sequence, StatementSHA256: hex.EncodeToString(sum[:])})
 	if err != nil {
 		return seen, err
 	}
@@ -292,16 +307,51 @@ func (l *Loader) take(ctx context.Context, branch pinsbranch.Reader, commit stri
 	return seen, nil
 }
 
+// The files are read at the main commit the signer built from, which VerifyVendor bound to the statement.
+func readFiles(ctx context.Context, branch pinsbranch.Reader, st pinsig.VendorStatement) (map[string][]byte, error) {
+	canonical := map[string][]byte{}
+	for _, key := range st.Format.Files() {
+		path, err := publicPath(key)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := branch.File(ctx, st.PinsCommit, path, maxFile)
+		if err != nil {
+			return nil, err
+		}
+		if canonical[key], err = st.CheckFile(key, raw); err != nil {
+			return nil, err
+		}
+	}
+	return canonical, nil
+}
+
+// The signer vouched for the JCS bytes, so those are what the pins parse from. The fourth file,
+// phala_model_pins.json, is for the app's models list; nothing here parses it.
+func parseSet(format pinsig.VendorFormat, canonical map[string][]byte, source attestation.VendorSource) (attestation.VendorSet, error) {
+	files := attestation.VendorFiles{Phala: canonical["v5/phala_pins.json"], Near: canonical["v4/near_pins.json"], Tinfoil: canonical["v4/tinfoil_pins.json"]}
+	switch format {
+	case pinsig.VendorV6:
+		files.ServerImages = canonical[pinsig.PhalaServerImagesFile]
+		return attestation.ParseVendorSet(files, source)
+	case pinsig.VendorV5:
+		return attestation.ParseVendorSetKeepingImages(files, source, attestation.Vendors())
+	}
+	panic(fmt.Sprintf("vendorpins: unknown vendor format %q", string(format)))
+}
+
 // why: the signed keys name the private pins repository's paths; trymorse/morse-pins flattens its v4 files to the
-// root and keeps v5/phala_pins.json under v5/.
+// root and keeps the files under v5/ and v6/ at the same paths.
 func publicPath(key string) (string, error) {
 	if name, ok := strings.CutPrefix(key, "v4/"); ok && name != "" && !strings.Contains(name, "/") {
 		return name, nil
 	}
-	if name, ok := strings.CutPrefix(key, "v5/"); ok && name != "" && !strings.Contains(name, "/") {
-		return key, nil
+	for _, dir := range []string{"v5/", "v6/"} {
+		if name, ok := strings.CutPrefix(key, dir); ok && name != "" && !strings.Contains(name, "/") {
+			return key, nil
+		}
 	}
-	return "", fmt.Errorf("vendor statement key %q is not v4/<name> or v5/<name>", key)
+	return "", fmt.Errorf("vendor statement key %q is not v4/<name>, v5/<name> or v6/<name>", key)
 }
 
 func (l *Loader) observe(e Event) {
@@ -318,6 +368,7 @@ func diff(a, b attestation.VendorCounts) string {
 	}{
 		{"phala_releases", a.PhalaReleases, b.PhalaReleases},
 		{"phala_images", a.PhalaImages, b.PhalaImages},
+		{"phala_server_images", a.ServerImages, b.ServerImages},
 		{"near_composes", a.NearComposes, b.NearComposes},
 		{"near_images", a.NearImages, b.NearImages},
 		{"tinfoil_releases", a.TinfoilReleases, b.TinfoilReleases},

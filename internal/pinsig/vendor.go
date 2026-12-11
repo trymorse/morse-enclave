@@ -11,10 +11,17 @@ import (
 	"morse/backend/internal/sigstore/rekorv2"
 )
 
-const vendorStatementType = "morse-vendor-pins-v5"
+// why: released apps and enclaves refuse a v5 statement that digests any other file, so Phala's system image list
+// (MORS-5393) takes a v6 format; sign.yml signs one statement of each format at every commit, each in its own feed.
+type VendorFormat string
 
-// VendorFiles are the pins repository files a vendor statement digests, by their path there. A statement
-// lists exactly these, as the check in Morse's apps does.
+const (
+	VendorV5 VendorFormat = "morse-vendor-pins-v5"
+	VendorV6 VendorFormat = "morse-vendor-pins-v6"
+)
+
+const PhalaServerImagesFile = "v6/phala_server_images.json"
+
 var VendorFiles = [...]string{
 	"v5/phala_pins.json",
 	"v4/near_pins.json",
@@ -22,26 +29,34 @@ var VendorFiles = [...]string{
 	"v4/phala_model_pins.json",
 }
 
+func (f VendorFormat) Files() []string {
+	switch f {
+	case VendorV5:
+		return VendorFiles[:]
+	case VendorV6:
+		return append(VendorFiles[:len(VendorFiles):len(VendorFiles)], PhalaServerImagesFile)
+	}
+	panic(fmt.Sprintf("pinsig: unknown vendor format %q", string(f)))
+}
+
 // VendorStatement is a signed vendor pins statement: the sha256 of the JCS bytes of each vendor pins file,
 // at one commit of the pins repository.
 type VendorStatement struct {
+	Format     VendorFormat
 	Sequence   uint64
 	PinsCommit string
 	Time       time.Time
 	digests    map[string][sha256.Size]byte
 }
 
-// ParseVendorStatement decodes the JCS bytes of a vendor statement. It refuses bytes that are not canonical,
-// a key set other than the statement's own, a null, another type, and a files object whose keys are not
-// exactly VendorFiles with a lowercase hex sha256 each.
-func ParseVendorStatement(raw []byte) (VendorStatement, error) {
+func ParseVendorStatement(raw []byte, want VendorFormat) (VendorStatement, error) {
 	fields, err := canonicalFields(raw, "files", "pins_commit", "sequence", "time", "type")
 	if err != nil {
 		return VendorStatement{}, err
 	}
 	var (
 		typ, at string
-		st      VendorStatement
+		st      = VendorStatement{Format: want}
 		files   json.RawMessage
 	)
 	for key, into := range map[string]any{"type": &typ, "sequence": &st.Sequence, "pins_commit": &st.PinsCommit, "time": &at, "files": &files} {
@@ -49,18 +64,18 @@ func ParseVendorStatement(raw []byte) (VendorStatement, error) {
 			return VendorStatement{}, fmt.Errorf("%w: %s: %v", ErrStatement, key, err)
 		}
 	}
-	if typ != vendorStatementType {
-		return VendorStatement{}, fmt.Errorf("%w: type %q is not %s", ErrStatement, typ, vendorStatementType)
+	if VendorFormat(typ) != want {
+		return VendorStatement{}, fmt.Errorf("%w: type %q is not %s", ErrStatement, typ, want)
 	}
 	if err := checkHeader(st.PinsCommit, at, &st.Time); err != nil {
 		return VendorStatement{}, err
 	}
-	listed, err := exactFields(files, VendorFiles[:]...)
+	listed, err := exactFields(files, want.Files()...)
 	if err != nil {
 		return VendorStatement{}, fmt.Errorf("%w: files: %v", ErrStatement, err)
 	}
 	st.digests = map[string][sha256.Size]byte{}
-	for _, path := range VendorFiles {
+	for _, path := range want.Files() {
 		sum, err := lowercaseSHA256(listed[path])
 		if err != nil {
 			return VendorStatement{}, fmt.Errorf("%w: %s: %v", ErrStatement, path, err)
@@ -70,7 +85,6 @@ func ParseVendorStatement(raw []byte) (VendorStatement, error) {
 	return st, nil
 }
 
-// Digest is the hex sha256 the statement lists for a path in VendorFiles, or "" for any other.
 func (s VendorStatement) Digest(path string) string {
 	d, ok := s.digests[path]
 	if !ok {
@@ -96,14 +110,20 @@ func (s VendorStatement) CheckFile(path string, raw []byte) ([]byte, error) {
 	return canonical, nil
 }
 
+type Signer struct {
+	Root      TrustRoot
+	Identity  Identity
+	Witnesses rekorv2.WitnessPolicy
+}
+
 // VerifyVendor checks the Rekor v2 bundle over a vendor statement and parses it. Like Verify, the statement
 // must name the commit the signing run built from, and the time it returns is the certificate's NotBefore.
-func VerifyVendor(statement, bundle []byte, root TrustRoot, id Identity, witnesses rekorv2.WitnessPolicy) (VendorStatement, time.Time, error) {
-	rec, err := VerifyBundleV2(statement, bundle, root, id, witnesses)
+func VerifyVendor(statement, bundle []byte, want VendorFormat, signer Signer) (VendorStatement, time.Time, error) {
+	rec, err := VerifyBundleV2(statement, bundle, signer.Root, signer.Identity, signer.Witnesses)
 	if err != nil {
 		return VendorStatement{}, time.Time{}, err
 	}
-	st, err := ParseVendorStatement(statement)
+	st, err := ParseVendorStatement(statement, want)
 	if err != nil {
 		return VendorStatement{}, time.Time{}, err
 	}

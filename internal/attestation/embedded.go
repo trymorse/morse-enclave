@@ -3,6 +3,7 @@ package attestation
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -61,20 +62,22 @@ func (s VendorSource) String() string {
 	return fmt.Sprintf("sequence %d, statement sha256 %s", s.Sequence, s.StatementSHA256)
 }
 
-// VendorSet is every vendor pin the enclave judges an upstream by. The three files travel together: a signed
-// release replaces all of them, never one.
+// why: MORS-5393: a signed v6 release replaces every vendor pin at once, and a v5 release all but the image list,
+// which it does not sign.
 type VendorSet struct {
-	Phala        IdentityPins
-	PhalaKMSRoot string
-	Near         GatewayModelPins
-	Tinfoil      RouterPins
-	Source       VendorSource
+	Phala             IdentityPins
+	PhalaKMSRoot      string
+	Near              GatewayModelPins
+	Tinfoil           RouterPins
+	PhalaServerImages []string
+	Source            VendorSource
 }
 
 // VendorCounts is how many pins a set holds, so a log can say what a swap would add or drop.
 type VendorCounts struct {
 	PhalaReleases   int
 	PhalaImages     int
+	ServerImages    int
 	NearComposes    int
 	NearImages      int
 	TinfoilReleases int
@@ -84,14 +87,40 @@ func (s VendorSet) Counts() VendorCounts {
 	return VendorCounts{
 		PhalaReleases:   len(s.Phala.Releases),
 		PhalaImages:     len(s.Phala.Images),
+		ServerImages:    len(s.PhalaServerImages),
 		NearComposes:    len(s.Near.Gateway.Composes) + len(s.Near.Model.Composes),
 		NearImages:      len(s.Near.Gateway.Images) + len(s.Near.Model.Images),
 		TinfoilReleases: len(s.Tinfoil.Releases),
 	}
 }
 
-// ParseVendorSet parses the three files, which must be valid pins.
-func ParseVendorSet(phala, near, tinfoil []byte, source VendorSource) (VendorSet, error) {
+type VendorFiles struct {
+	Phala, Near, Tinfoil, ServerImages []byte
+}
+
+func ParseVendorSet(files VendorFiles, source VendorSource) (VendorSet, error) {
+	set, err := parseVendorPins(files.Phala, files.Near, files.Tinfoil, source)
+	if err != nil {
+		return VendorSet{}, err
+	}
+	if set.PhalaServerImages, err = ParsePhalaServerImages(files.ServerImages); err != nil {
+		return VendorSet{}, fmt.Errorf("phala_server_images.json: %w", err)
+	}
+	return set, nil
+}
+
+// why: a v5 statement digests no image list (MORS-5393), so a set it carries keeps the list of kept, the set it
+// replaces, and files.ServerImages goes unread.
+func ParseVendorSetKeepingImages(files VendorFiles, source VendorSource, kept VendorSet) (VendorSet, error) {
+	set, err := parseVendorPins(files.Phala, files.Near, files.Tinfoil, source)
+	if err != nil {
+		return VendorSet{}, err
+	}
+	set.PhalaServerImages = slices.Clone(kept.PhalaServerImages)
+	return set, nil
+}
+
+func parseVendorPins(phala, near, tinfoil []byte, source VendorSource) (VendorSet, error) {
 	set := VendorSet{Source: source}
 	v5, err := ParsePhalaPinsV5(phala)
 	if err != nil {
@@ -108,7 +137,7 @@ func ParseVendorSet(phala, near, tinfoil []byte, source VendorSource) (VendorSet
 }
 
 var embedded = sync.OnceValue(func() *VendorSet {
-	set, err := ParseVendorSet(phalaPinsJSON, nearPinsJSON, tinfoilPinsJSON, VendorSource{})
+	set, err := ParseVendorSet(VendorFiles{Phala: phalaPinsJSON, Near: nearPinsJSON, Tinfoil: tinfoilPinsJSON, ServerImages: phalaServerImagesJSON}, VendorSource{})
 	if err != nil {
 		panic("attestation: embedded pins: " + err.Error())
 	}
@@ -118,7 +147,6 @@ var embedded = sync.OnceValue(func() *VendorSet {
 // active is the set callers judge by. It is nil until a swap, which leaves the embedded set in force.
 var active atomic.Pointer[VendorSet]
 
-// Vendors is the active set. Read it once per judgment, so the three files of one judgment come from one set.
 func Vendors() VendorSet {
 	if set := active.Load(); set != nil {
 		return *set
@@ -126,7 +154,6 @@ func Vendors() VendorSet {
 	return *embedded()
 }
 
-// SwapVendors makes set the active one, all three files at once, and returns the set it replaces.
 func SwapVendors(set VendorSet) VendorSet {
 	prev := Vendors()
 	active.Store(&set)
@@ -138,6 +165,8 @@ func PhalaPins() IdentityPins { return Vendors().Phala }
 func NearPins() GatewayModelPins { return Vendors().Near }
 
 func TinfoilPins() RouterPins { return Vendors().Tinfoil }
+
+func PhalaServerImages() []string { return slices.Clone(Vendors().PhalaServerImages) }
 
 // TinfoilFilterPins are the pins of the Privacy Veil's filter.
 func TinfoilFilterPins() RouterPins { return filterPins() }

@@ -476,7 +476,7 @@ func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool)
 		c.Request = o.candidateRequest()
 	}
 	c.RouteEffort, c.Efforts, c.OutputLimit = r.DefaultReasoningEffort, r.ReasoningEfforts, r.clamp(g.OutputLimit, o.asked)
-	c.CacheKey = o.cacheKey(r, g)
+	c.CacheKey, c.CacheSalt = o.cacheKey(r, g), g.CacheSalt
 	a := attempt{route: r, call: c, promptBound: g.PromptBound, veil: o.veil.reply(), usageCost: o.usageCost(g)}
 	if last {
 		a.waits = r.Upstream.busyWaits()

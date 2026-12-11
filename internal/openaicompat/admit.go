@@ -7,6 +7,7 @@ import (
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/chat"
+	"morse/backend/internal/schemacap"
 )
 
 var (
@@ -99,6 +100,40 @@ func FunctionToolsTextAndImages(call chat.Call) error {
 				return errPart
 			}
 		}
+	}
+	return nil
+}
+
+func SchemasWithinCaps(call chat.Call) error {
+	var format struct {
+		Schema struct {
+			Schema json.RawMessage `json:"schema"`
+		} `json:"json_schema"`
+	}
+	if call.Decode("response_format", &format) == nil {
+		if err := schemaCap("response_format.json_schema.schema", format.Schema.Schema); err != nil {
+			return err
+		}
+	}
+	var tools []struct {
+		Function struct {
+			Parameters json.RawMessage `json:"parameters"`
+		} `json:"function"`
+	}
+	if call.Decode("tools", &tools) != nil {
+		return nil
+	}
+	for i, tool := range tools {
+		if err := schemaCap(fmt.Sprintf("tools[%d].function.parameters", i), tool.Function.Parameters); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func schemaCap(param string, schema json.RawMessage) error {
+	if over := schemacap.Check(param, schema); over != nil {
+		return apierr.Invalid(400, "schema_over_limit", over.Error()).Naming(param)
 	}
 	return nil
 }

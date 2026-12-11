@@ -37,12 +37,31 @@ type served struct {
 type pins struct {
 	gateway Gateway
 	model   string
+	check   *Checker
 	mu      sync.Mutex
 	read    time.Time
 	last    served
 }
 
 func (p *pins) servers(ctx context.Context, fresh bool) (served, error) {
+	now, err := p.listed(ctx, fresh)
+	if err != nil || p.check == nil {
+		return now, err
+	}
+	admitted, err := p.check.admit(ctx, p.model, now.own)
+	// why: a kept listing can name sessions Phala has since replaced, so a refusal is made on a fresh one, as a
+	// 412 on the kept one would be.
+	if errors.Is(err, ErrUnserved) && !fresh {
+		return p.servers(ctx, true)
+	}
+	if err != nil {
+		return served{}, err
+	}
+	now.own = admitted
+	return now, nil
+}
+
+func (p *pins) listed(ctx context.Context, fresh bool) (served, error) {
 	p.mu.Lock()
 	last, read := p.last, p.read
 	p.mu.Unlock()

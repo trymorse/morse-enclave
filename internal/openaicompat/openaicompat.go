@@ -79,13 +79,16 @@ type Provider struct {
 	ReasoningKeys   []string
 	SendsCacheKey   bool
 	CacheKeyHeader  string
-	Admit           func(chat.Call) error
-	StreamsOnly     bool
-	NoSeed          bool
-	NoParallel      bool
-	Headers         func(chat.Call) http.Header
-	ChargeFields    []string
-	Bill            func(usage json.RawMessage) (json.RawMessage, error)
+	// why: SGLang puts cache_salt at the front of every prefix-cache key, so calls with different salts share no
+	// cached prompt tokens (MORS-5262).
+	SendsCacheSalt bool
+	Admit          func(chat.Call) error
+	StreamsOnly    bool
+	NoSeed         bool
+	NoParallel     bool
+	Headers        func(chat.Call) http.Header
+	ChargeFields   []string
+	Bill           func(usage json.RawMessage) (json.RawMessage, error)
 }
 
 var _ chat.Provider = (*Provider)(nil)
@@ -591,6 +594,9 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	}
 	if p.SendsCacheKey && c.CacheKey != "" {
 		set["prompt_cache_key"], _ = json.Marshal(c.CacheKey)
+	}
+	if p.SendsCacheSalt && c.CacheSalt != "" {
+		set["cache_salt"], _ = json.Marshal(c.CacheSalt)
 	}
 	if stream {
 		set["stream"] = json.RawMessage("true")

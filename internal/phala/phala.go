@@ -149,12 +149,28 @@ type Clients struct {
 }
 
 func New(baseURL, upstreamModel, apiKey string, clients Clients, keys Keys) *Route {
+	return NewChecked(Config{BaseURL: baseURL, Model: upstreamModel, APIKey: apiKey, Clients: clients, Keys: keys})
+}
+
+type Config struct {
+	BaseURL, Model, APIKey string
+	Clients                Clients
+	Keys                   Keys
+	// why: a sealed body is never judged here: the device that sealed it already applied the same rule.
+	Servers *Checker
+}
+
+func NewChecked(c Config) *Route {
+	baseURL, upstreamModel, apiKey, clients, keys := c.BaseURL, c.Model, c.APIKey, c.Clients, c.Keys
 	objects := NewGateway(baseURL, apiKey, clients.Objects)
 	chats := objects.Endpoint
 	chats.HTTP = clients.Chats
 	chats.Refuse = refuseSealed
 	// why: a plain chat's list is read over the same verified TLS its prompt travels.
 	own := &pins{gateway: NewGateway(baseURL, apiKey, clients.Chats), model: upstreamModel}
+	if c.Servers != nil {
+		own = c.Servers.listing(upstreamModel, own.gateway)
+	}
 	provider := func(sender openaicompat.Sender) openaicompat.Provider {
 		sender = pinnedSender{next: sender, pins: own}
 		return openaicompat.Provider{Sender: sender, Model: upstreamModel, Force: maps.Clone(constraint), LimitField: openaicompat.MaxTokens, ContinuousUsage: true}

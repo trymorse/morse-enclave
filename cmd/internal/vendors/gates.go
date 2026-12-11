@@ -34,6 +34,10 @@ func (gs *Gates) WithLists(observe func(tinfoil.ListEvent)) *Gates {
 	return gs
 }
 
+func (gs *Gates) CheckPhalaServers(s tee.PhalaServers) {
+	gs.deps.PhalaServers = &s
+}
+
 func Pinned(set attestation.VendorSet) func(vendor, field, release string) bool {
 	return func(vendor, field, release string) bool {
 		switch vendor {

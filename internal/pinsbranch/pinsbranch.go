@@ -43,6 +43,7 @@ const (
 
 var (
 	commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	ErrNotFound   = errors.New("pinsbranch: no such file at the commit")
 )
 
 // Reader reads the branch. Git and Raw override GitURL and RawURL. Do sends a request, which carries no
@@ -182,6 +183,9 @@ func (r Reader) get(ctx context.Context, url string, limit int64) ([]byte, error
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%w: %s answered 404", ErrNotFound, url)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s answered %d", url, resp.StatusCode)
 	}

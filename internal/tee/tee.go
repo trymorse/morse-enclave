@@ -55,11 +55,18 @@ type Transcribing interface {
 }
 
 type Deps struct {
-	Base     *http.Transport
-	Unpinned *http.Client
-	Policy   attestation.Policy
-	Observe  func(attested.Event)
-	Lists    func(tinfoil.ListEvent)
+	Base         *http.Transport
+	Unpinned     *http.Client
+	Policy       attestation.Policy
+	Observe      func(attested.Event)
+	Lists        func(tinfoil.ListEvent)
+	PhalaServers *PhalaServers
+}
+
+type PhalaServers struct {
+	Mode       phala.ServerCheck
+	OnJudged   func(phala.Judged)
+	OnUnserved func(phala.Unserved)
 }
 
 // A Vendor builds the gates of one attester, and states what the routes behind them do: the scheme a verbatim
@@ -117,6 +124,11 @@ type phalaVendor struct{ vendor }
 func (v phalaVendor) NewGate(up attester.Upstream, d Deps) Gate {
 	gateway := phala.NewGateway(up.BaseURL, up.APIKey, d.Unpinned)
 	keys := &e2eeKeys{now: time.Now}
+	var servers *phala.Checker
+	if s := d.PhalaServers; s != nil {
+		rules := phala.Rules{Policy: d.Policy, Images: attestation.PhalaServerImages}
+		servers = phala.NewChecker(phala.Watch{Mode: s.Mode, Judge: rules.Judge, OnJudged: s.OnJudged, OnUnserved: s.OnUnserved}, gateway)
+	}
 	return phalaGate{TLSGate: attested.NewTLSGate(attested.Config[aci.SPKI]{
 		Scope:    v.Scope(up).String(),
 		Verifier: phalaVerifier(d.Policy, attestation.PhalaPins, up.Host, keys),
@@ -125,7 +137,7 @@ func (v phalaVendor) NewGate(up attester.Upstream, d Deps) Gate {
 		},
 		Observe: d.Observe,
 		Now:     keys.now,
-	}, up.Host, d.Base), keys: keys}
+	}, up.Host, d.Base), keys: keys, servers: servers}
 }
 
 func phalaVerifier(policy attestation.Policy, pins func() attestation.IdentityPins, host string, keys *e2eeKeys) attested.Verifier[aci.SPKI] {
@@ -150,7 +162,23 @@ func (phalaVendor) Sessions() bool { return true }
 
 type phalaGate struct {
 	*attested.TLSGate
-	keys *e2eeKeys
+	keys    *e2eeKeys
+	servers *phala.Checker
+}
+
+// why: new vendor pins may list a system image the model-server check refused a server for, so it judges those again.
+func (g phalaGate) Wake() {
+	g.TLSGate.Wake()
+	if g.servers != nil {
+		g.servers.Rejudge()
+	}
+}
+
+func (g phalaGate) Run(ctx context.Context) {
+	if g.servers != nil {
+		go g.servers.Run(ctx)
+	}
+	g.TLSGate.Run(ctx)
 }
 
 type e2eeKeys struct {
@@ -234,7 +262,7 @@ func (g phalaGate) Route(up attester.Upstream) chat.VerbatimRoute { return g.rou
 func (g phalaGate) Plain(up attester.Upstream) Plain { return g.route(up) }
 
 func (g phalaGate) route(up attester.Upstream) *phala.Route {
-	return phala.New(up.BaseURL, up.Model, up.APIKey, phala.Clients{Chats: g.Client(), Objects: g.Unbound()}, g)
+	return phala.NewChecked(phala.Config{BaseURL: up.BaseURL, Model: up.Model, APIKey: up.APIKey, Clients: phala.Clients{Chats: g.Client(), Objects: g.Unbound()}, Keys: g, Servers: g.servers})
 }
 
 type nearVendor struct{ vendor }

@@ -6,7 +6,7 @@ entry in a Rekor v2 shard with k witness cosignatures, read by rekor.py, a Fulci
 Sigstore's trusted root at its NotBefore, the identity of sign.yml on main of trymorse/morse-pins in the first attempt
 of a push or schedule run, a signature over the statement's digest, and k cosignatures at or before the
 certificate's NotAfter. It also recomputes what a statement must say from the morse-pins commit it names: the images
-of an environment, the hashes of the vendor pins files in their v4 or v5 set, or the hash and base of an environment's
+of an environment, the hashes of the vendor pins files in their v4, v5 or v6 set, or the hash and base of an environment's
 routes file.
 """
 
@@ -36,6 +36,10 @@ SIGNED_FILES = ("enclave_pins.json", *VENDOR_FILES)
 # service root and lives under v5/. The publisher owns every path under v5/, as it owns the root files.
 V5_DIR = "v5/"
 V5_VENDOR_FILES = ("near_pins.json", "phala_model_pins.json", V5_DIR + "phala_pins.json", "tinfoil_pins.json")
+# A morse-vendor-pins-v6 statement covers the v5 set and the system images a Phala-run model server may boot, under
+# v6/. The publisher owns every path under v6/ too.
+V6_DIR = "v6/"
+V6_VENDOR_FILES = (*V5_VENDOR_FILES, V6_DIR + "phala_server_images.json")
 # sign.yml signs routes/<environment>/routes.json and the base beside it, and refuses to sign anything while routes/
 # holds another path, so every path under routes/ is the signer's.
 ROUTES_DIR = "routes/"
@@ -45,7 +49,7 @@ ROUTES_BASE = re.compile(r"[0-9a-f]{64}\n")
 
 def signs(path):
     """Whether sign.yml reads the morse-pins file at path, so that only the publisher may push it."""
-    return path in SIGNED_FILES or path.startswith((ROUTES_DIR, V5_DIR))
+    return path in SIGNED_FILES or path.startswith((ROUTES_DIR, V5_DIR, V6_DIR))
 
 OID = "1.3.6.1.4.1.57264.1."
 ISSUER_V1, ISSUER_V2, BUILD_SIGNER, RUNNER, SOURCE_URI, SOURCE_DIGEST, SOURCE_REF, SOURCE_ID, OWNER, CONFIG_URI, CONFIG_DIGEST, TRIGGER, RUN = (
@@ -225,8 +229,9 @@ def expected_statement(statement, show, count):
         body = {"environment": statement.get("environment"), "images": images}
     elif kind == "morse-vendor-pins-v1":
         body = {"files": {f"v4/{name}": jcs_sha256(show(name)) for name in VENDOR_FILES}}
-    elif kind == "morse-vendor-pins-v5":
-        body = {"files": {path if path.startswith(V5_DIR) else f"v4/{path}": jcs_sha256(show(path)) for path in V5_VENDOR_FILES}}
+    elif kind in ("morse-vendor-pins-v5", "morse-vendor-pins-v6"):
+        paths = V5_VENDOR_FILES if kind == "morse-vendor-pins-v5" else V6_VENDOR_FILES
+        body = {"files": {path if path.startswith((V5_DIR, V6_DIR)) else f"v4/{path}": jcs_sha256(show(path)) for path in paths}}
     elif kind == "morse-routes-v1":
         environment = statement.get("environment")
         if environment not in ROUTES_ENVIRONMENTS:

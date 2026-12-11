@@ -30,6 +30,7 @@ import (
 	"morse/backend/internal/lookup"
 	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/nitro"
+	"morse/backend/internal/phala"
 	"morse/backend/internal/plugins"
 	"morse/backend/internal/privacyveil"
 	"morse/backend/internal/routes"
@@ -69,6 +70,8 @@ type built struct {
 const (
 	privacyFilterKeyEnv   = "TINFOIL_PRIVACY_FILTER_API_KEY"
 	privacyFilterCallsEnv = "PROXY_PRIVACY_VEIL_FILTER_CALLS"
+	// why: measured into the enclave image, so the host cannot turn the check off or on at run time.
+	phalaServerCheckEnv   = "PROXY_PHALA_SERVER_CHECK"
 	privacyVeilCacheBytes = 64 << 20
 	privacyVeilCacheTTL   = time.Hour
 	privacyVeilLogEvery   = time.Minute
@@ -157,6 +160,10 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	if err != nil {
 		return built{}, fmt.Errorf("PROXY_VENDOR_PINS: %w", err)
 	}
+	serverCheck, err := phala.ParseServerCheck(getenv(phalaServerCheckEnv))
+	if err != nil {
+		return built{}, fmt.Errorf("%s: %w", phalaServerCheckEnv, err)
+	}
 	routesMode, err := routesdata.ParseMode(getenv(routesDataEnv))
 	if err != nil {
 		return built{}, fmt.Errorf("%s: %w", routesDataEnv, err)
@@ -174,6 +181,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 		return built{}, err
 	}
 	gates := vendors.NewGates(transport, client, attestation.NVIDIAPolicy(), log.attestation).WithLists(log.tinfoilList)
+	gates.CheckPhalaServers(tee.PhalaServers{Mode: serverCheck, OnJudged: log.phalaServerJudged, OnUnserved: log.phalaServersUnserved})
 	var checker *tee.PromptChecker
 	pins := vendorpins.New(vendorpins.Config{
 		Mode: mode, Client: client, Root: trust.Root, Identity: trust.Identity, Witnesses: trust.Witnesses, MaxAge: door.PinsMaxAge, Floor: floor,

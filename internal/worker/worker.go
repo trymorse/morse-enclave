@@ -266,6 +266,7 @@ type ChatGrant struct {
 	Figures      measure.RouteFigures
 	Sample       bool
 	CacheKeys    map[catalog.EndpointID]string `json:",omitempty"`
+	CacheSalt    string                        `json:",omitempty"`
 	KeyPrice     *money.Price                  `json:",omitempty"`
 	VeilPrice    money.VeilRate                `json:",omitempty"`
 	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post

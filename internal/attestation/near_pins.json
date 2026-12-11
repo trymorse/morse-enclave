@@ -121,6 +121,14 @@
       {
         "name": "dstack-0.5.12-2640b4af",
         "compose_hash": "2640b4afcba92334e554590fa5c282f94fa763736e41ec9d7083fc731ec851ad"
+      },
+      {
+        "name": "dstack-0.5.12-7417a63f",
+        "compose_hash": "7417a63fea58911acf39d3b390f99fa9b16295de7cb3fdd5c27e18b97be809ee"
+      },
+      {
+        "name": "dstack-0.5.15-df993ef7",
+        "compose_hash": "df993ef76aa11754b45b10daaba7129f086768b45a9607b59b953c43384bb92d"
       }
     ],
     "images": [
@@ -139,6 +147,14 @@
         "rtmr0": "d090162bff4b1d1dc74dc59dc548838efc4b811b173da8536efa8e2a9c045da70ee092301293ad90afebee448bcd0211",
         "rtmr1": "4ae609807c765916a31d724786ed74bcb97e168a9d937b04936aeef2015c907eba5ac352c6bcd749c246fd62ffb659ec",
         "rtmr2": "764489f277a8540189761e72b4238ba36d4d647e11bd958d8ab5522af2a4867b0ff63e06b0c4967f1857236244040a5d"
+      },
+      {
+        "name": "dstack-0.5.15",
+        "os_image_hash": "4597735f1a38ad8ec9f781356b88737fc052062deb7c9aaa4be89bf1b35643ca",
+        "mrtd": "20038376b145055508e1a8538a864857e8180f989ea8aac4954d432c494872aa48e6946b381fe6bb28d8b9e703ed65d3",
+        "rtmr0": "d090162bff4b1d1dc74dc59dc548838efc4b811b173da8536efa8e2a9c045da70ee092301293ad90afebee448bcd0211",
+        "rtmr1": "786417fa26b5d90d1289025506055e511ff09fd608f4727bb3cf159279a52af23117b6248024d0b186aceabebf6f86ec",
+        "rtmr2": "255b32bf5ea23ac7f1d2b94926a500abb532d6f640d26dd5c07eff7011bac2f271420a433a4c0041cad889009296ffae"
       }
     ]
   },

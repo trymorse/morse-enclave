@@ -25,6 +25,7 @@ type Host struct {
 	thinkingField  string
 	sendsCacheKey  bool
 	cacheKeyHeader string
+	sendsCacheSalt bool
 	force          map[string]json.RawMessage
 	usageEachChunk bool
 	reasoningKeys  []string
@@ -57,7 +58,7 @@ var (
 	// why: Phala's zero data retention is a field of the request body, so it is forced on every request as the
 	// attested Phala route forces it (internal/phala), with the usage on each chunk that route asks for.
 	PhalaZDR    = Host{Name: "phala-zdr", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"provider": json.RawMessage(phala.Constraint)}, usageEachChunk: true, reasoningKeys: replaysReasoningContent, pinsPhala: true}
-	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, refuse: hostedRefusal}
+	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, admit: openaicompat.SchemasWithinCaps, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, refuse: hostedRefusal, sendsCacheSalt: true}
 	Heabsy      = Host{Name: "heabsy", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
 	// why: Lyber is always sent a stream, and a whole reply is joined from it. It answers seed (Nov 29, 2026) and
 	// parallel_tool_calls, true or false (Dec 4, 2026), with 400 unsupported_parameter, so both are left out, not
@@ -112,6 +113,7 @@ func (h Host) NewChat(baseURL, key, model string, fixes catalog.Fixes, client *h
 		ReasoningKeys:   h.reasoningKeys,
 		SendsCacheKey:   h.sendsCacheKey,
 		CacheKeyHeader:  h.cacheKeyHeader,
+		SendsCacheSalt:  h.sendsCacheSalt,
 		StreamsOnly:     h.streamsOnly,
 		NoSeed:          h.noSeed,
 		NoParallel:      h.noParallel,

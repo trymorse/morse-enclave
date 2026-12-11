@@ -46,6 +46,7 @@ type Call struct {
 	// temperature; nil sends none.
 	Settings       []string
 	CacheKey       string
+	CacheSalt      string
 	CarryReasoning bool
 	AdmitsE2EEV21  bool
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	stdlog "log"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"morse/backend/internal/door"
 	"morse/backend/internal/health"
 	"morse/backend/internal/keypool"
+	"morse/backend/internal/phala"
 	"morse/backend/internal/routesdata"
 	"morse/backend/internal/tinfoil"
 	"morse/backend/internal/vendorpins"
@@ -71,6 +73,9 @@ const (
 	keyPoolLoaded
 	keyPoolFailover
 	keyPoolCircuit
+	phalaServerServes
+	phalaServerRefused
+	phalaServersUnserved
 )
 
 var messages = [...]struct {
@@ -122,6 +127,9 @@ var messages = [...]struct {
 	keyPoolLoaded:             {"key pool loaded", slog.LevelInfo},
 	keyPoolFailover:           {"key_pool_failover", slog.LevelWarn},
 	keyPoolCircuit:            {"key_pool_circuit", slog.LevelWarn},
+	phalaServerServes:         {"phala model server passed", slog.LevelInfo},
+	phalaServerRefused:        {"phala model server refused", slog.LevelWarn},
+	phalaServersUnserved:      {"phala model servers unserved", slog.LevelWarn},
 }
 
 type fields struct {
@@ -145,6 +153,7 @@ type fields struct {
 	Pins       []slog.Attr
 	Routes     []slog.Attr
 	List       []slog.Attr
+	Phala      []slog.Attr
 	Cut        *worker.CutEvent
 	BaseEnv    string
 	KeyEnv     string
@@ -249,6 +258,7 @@ func (l *logger) log(m message, f fields) {
 	attrs = append(attrs, f.Pins...)
 	attrs = append(attrs, f.Routes...)
 	attrs = append(attrs, f.List...)
+	attrs = append(attrs, f.Phala...)
 	l.out.LogAttrs(context.Background(), messages[m].level, messages[m].text, attrs...)
 }
 
@@ -268,6 +278,25 @@ func (l *logger) vendorPins(e vendorpins.Event) {
 		pins = append(pins, slog.String("err", e.Err.Error()))
 	}
 	l.log(m, fields{Pins: pins})
+}
+
+// why: Phala's gateway lists the model and session id to anyone, and the line comes from the background refresh,
+// never timed to a request.
+func (l *logger) phalaServerJudged(j phala.Judged) {
+	attrs := []slog.Attr{slog.String("mode", string(j.Mode)), slog.String("model", j.Model), slog.String("session", j.Session), slog.String("cause", string(j.Cause))}
+	m := phalaServerServes
+	if j.Cause != phala.Serves {
+		m = phalaServerRefused
+	}
+	l.log(m, fields{Phala: attrs})
+}
+
+func (l *logger) phalaServersUnserved(u phala.Unserved) {
+	causes := make([]string, 0, len(u.Causes))
+	for _, c := range slices.Sorted(maps.Keys(u.Causes)) {
+		causes = append(causes, fmt.Sprintf("%s=%d", c, u.Causes[c]))
+	}
+	l.log(phalaServersUnserved, fields{Count: u.Listed, Phala: []slog.Attr{slog.String("mode", string(u.Mode)), slog.String("model", u.Model), slog.String("causes", strings.Join(causes, ","))}})
 }
 
 func (l *logger) routesData(e routesdata.Event) {

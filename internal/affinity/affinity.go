@@ -138,6 +138,16 @@ func (k Key) Partition(day string, credential []byte) []byte {
 	return mac.Sum(nil)[:16]
 }
 
+func (k Key) CacheSalt(account []byte) string {
+	if !k.Set() || len(account) == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, k.secret)
+	mac.Write([]byte("morse/pod-cache-salt/v1\x00"))
+	mac.Write(account)
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
 func (k Key) CacheKey(now time.Time, vendor catalog.EndpointID, s Scope, d Digest) string {
 	if !k.Set() || d.IsZero() || vendor == "" {
 		return ""

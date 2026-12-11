@@ -70,6 +70,8 @@ func hostedRefusal(r upstream.Reply) error {
 			return apierr.Invalid(400, "invalid_request", "This model takes at most 512 tools in one request. Send fewer tools.").Naming("tools")
 		case "invalid_response_schema":
 			return apierr.Invalid(400, "invalid_request", "This model could not compile the response_format schema: it must be a JSON Schema object (draft 2020-12) whose references stay inside it.").Naming("response_format")
+		case "schema_over_limit":
+			return apierr.Invalid(400, "schema_over_limit", "A JSON schema in this request is past this model's limit of 64 KiB, 32 levels, 2,000 objects and arrays, or 1,000 characters in one pattern.")
 		case "unsupported_response_schema":
 			return apierr.Invalid(400, "unsupported_parameter", unenforcedSchema(r.Body)).Naming("response_format")
 		}
