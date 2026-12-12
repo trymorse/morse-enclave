@@ -209,6 +209,7 @@ type directReply struct {
 	outer     http.ResponseWriter
 	inner     http.Header
 	outerSent bool
+	waits     health.StreamWaits
 }
 
 func newDirectReply(sink *DirectSink, outer http.ResponseWriter) *directReply {
@@ -236,18 +237,26 @@ func (d *directReply) WriteHeader(code int) {
 }
 
 func (d *directReply) Write(p []byte) (int, error) {
+	began := d.waits.Begin()
 	n, err := d.sink.write(d.inner, p)
 	d.notifyOuter()
+	d.waits.End(began, n > 0)
 	return n, err
 }
 
-func (d *directReply) FlushError() error { return d.sink.flush() }
+func (d *directReply) FlushError() error {
+	began := d.waits.Begin()
+	err := d.sink.flush()
+	d.waits.End(began, false)
+	return err
+}
 
 func (d *directReply) finish(m *Measured) {
 	status, code := d.sink.finishStatus()
 	d.sink.MarkComplete()
 	d.notifyOuter()
 	m.SealedStatusClass = status / 100
+	m.Health.UpstreamWait, m.Health.CallerWait = d.waits.Upstream, d.waits.Caller
 	if status >= http.StatusInternalServerError {
 		m.SealedStatus, m.SealedCode = status, cmp.Or(code, sealedCodeOther)
 	}

@@ -138,10 +138,10 @@ type Observation struct {
 	Body     time.Duration `json:"-"`
 	OpenWait time.Duration `json:"-"`
 	PreOpen  time.Duration `json:"-"`
-	// why: MORS-5312. The proxy times these around its own writes to the caller after a stream's first byte, so a
-	// worker's Observation leaves them 0.
-	UpstreamWait time.Duration `json:"-"`
-	CallerWait   time.Duration `json:"-"`
+	// why: MORS-5312. The writer that sends a stream to its caller times these after its first byte: the proxy's own,
+	// or on a door-direct reply the worker's, whose Observation alone carries them across the link.
+	UpstreamWait time.Duration `json:",omitempty"`
+	CallerWait   time.Duration `json:",omitempty"`
 	// why: MORS-5350. Only a door open, made in the enclave, times its own processor time, so every other open leaves it
 	// 0 and its WorkerOpen less this is the time it waited for a processor.
 	WorkerOpenCPU time.Duration `json:"-"`
