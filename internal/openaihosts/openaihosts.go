@@ -10,6 +10,7 @@ import (
 	"morse/backend/internal/chat"
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/phala"
+	"morse/backend/internal/podstate"
 	"morse/backend/internal/upstream"
 )
 
@@ -57,8 +58,10 @@ var (
 	DeepInfra = Host{Name: "deepinfra", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent}
 	// why: Phala's zero data retention is a field of the request body, so it is forced on every request as the
 	// attested Phala route forces it (internal/phala), with the usage on each chunk that route asks for.
-	PhalaZDR    = Host{Name: "phala-zdr", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"provider": json.RawMessage(phala.Constraint)}, usageEachChunk: true, reasoningKeys: replaysReasoningContent, pinsPhala: true}
-	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, admit: openaicompat.SchemasWithinCaps, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, refuse: hostedRefusal, sendsCacheSalt: true}
+	PhalaZDR = Host{Name: "phala-zdr", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"provider": json.RawMessage(phala.Constraint)}, usageEachChunk: true, reasoningKeys: replaysReasoningContent, pinsPhala: true}
+	// why: RunPod's proxy answers 524 when the pod sends no byte for about two minutes, so the pod is always sent a
+	// stream; a whole reply is joined here (server/sim/hosted_long_whole_test.go).
+	MorseHosted = Host{Name: "morse-hosted", answerWait: 20 * time.Minute, admit: openaicompat.SchemasWithinCaps, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent, refuse: hostedRefusal, sendsCacheSalt: true, streamsOnly: true}
 	Heabsy      = Host{Name: "heabsy", limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
 	// why: Lyber is always sent a stream, and a whole reply is joined from it. It answers seed (Nov 29, 2026) and
 	// parallel_tool_calls, true or false (Dec 4, 2026), with 400 unsupported_parameter, so both are left out, not
@@ -83,7 +86,11 @@ func (h Host) Endpoint(baseURL, key string, client *http.Client) upstream.Endpoi
 		}
 		auth.Set(h.ZDRHeader, ZDRValue)
 	}
-	return upstream.Endpoint{BaseURL: baseURL, Auth: auth, HTTP: client, AnswerWait: h.answerWait, Refuse: h.refuse}
+	e := upstream.Endpoint{BaseURL: baseURL, Auth: auth, HTTP: client, AnswerWait: h.answerWait, Refuse: h.refuse}
+	if h.Name == MorseHosted.Name {
+		e.ObserveReply = podstate.SeeHeaders
+	}
+	return e
 }
 
 func (h Host) SwitchesThinking() bool { return h.thinkingField != "" }
@@ -93,6 +100,7 @@ func (h Host) TakesSeed() bool { return !h.noSeed }
 func (h Host) NewEHBPChat(baseURL, key, model string, to []byte, fixes catalog.Fixes, client *http.Client) *openaicompat.Provider {
 	p := h.NewChat(baseURL, key, model, fixes, client)
 	p.Sender = openaicompat.EHBPSender{Endpoint: h.Endpoint(baseURL, key, client), To: to}
+	p.SendsPodOnly = h.Name == MorseHosted.Name
 	return p
 }
 

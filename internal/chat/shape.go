@@ -433,13 +433,12 @@ const (
 	highBits = 0x8080808080808080
 )
 
-func specialBytes(v uint64) uint64 {
+func stringDelimiters(v uint64) uint64 {
 	quote := v ^ (lowBits * '"')
 	backslash := v ^ (lowBits * '\\')
 	special := (quote - lowBits) &^ quote
 	special |= (backslash - lowBits) &^ backslash
-	special |= (v - lowBits*0x20) &^ v
-	return (special | v) & highBits
+	return special | (v-lowBits*0x20)&^v
 }
 
 // why: encoding/json decodes each invalid UTF-8 byte and each unpaired surrogate escape as U+FFFD, three bytes, and
@@ -478,19 +477,47 @@ func (s *jsonScanner) scanText() (stringToken, error) {
 		default:
 			t.nonASCII = true
 			s.hasNonASCII = true
-			size, decoded := utf8At(b[i:])
-			i += size
-			t.decoded += decoded
+			end := textRunEnd(b, i)
+			t.decoded += decodedRunBytes(b[i:end])
+			i = end
 		}
 	}
 	return stringToken{}, errInvalidJSON
+}
+
+func textRunEnd(b []byte, i int) int {
+	for i+8 <= len(b) {
+		mask := stringDelimiters(binary.LittleEndian.Uint64(b[i:])) & highBits
+		if mask != 0 {
+			return i + (bits.TrailingZeros64(mask) >> 3)
+		}
+		i += 8
+	}
+	for i < len(b) && b[i] != '"' && b[i] != '\\' && b[i] >= 0x20 {
+		i++
+	}
+	return i
+}
+
+func decodedRunBytes(run []byte) int {
+	if utf8.Valid(run) {
+		return len(run)
+	}
+	decoded := 0
+	for len(run) > 0 {
+		size, bytes := utf8At(run)
+		decoded += bytes
+		run = run[size:]
+	}
+	return decoded
 }
 
 func plainRun(b []byte, i int) int {
 	if i+8 > len(b) {
 		return 0
 	}
-	mask := specialBytes(binary.LittleEndian.Uint64(b[i:]))
+	v := binary.LittleEndian.Uint64(b[i:])
+	mask := (stringDelimiters(v) | v) & highBits
 	if mask == 0 {
 		return 8
 	}

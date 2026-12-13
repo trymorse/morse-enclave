@@ -271,9 +271,6 @@ type sealer struct {
 }
 
 func (s sealer) Seal(call func(openaicompat.Sealing) error) error {
-	if s.keys == nil {
-		return fmt.Errorf("%w: no verified Phala keyset", apierr.ErrUnattested)
-	}
 	model, ok := s.keys.HeldX25519()
 	if !ok {
 		return fmt.Errorf("%w: no verified Phala keyset lists an X25519 key", apierr.ErrUnattested)
@@ -292,9 +289,6 @@ func (s sealer) Seal(call func(openaicompat.Sealing) error) error {
 // why: the quote does not cover the report's list of supported versions, so the attested keyset alone says whether
 // 2.1 is served (Phala private-ai-gateway spec/e2ee-v2.md §10.1).
 func (s sealer) SealV21(call func(openaicompat.Sealing) error) error {
-	if s.keys == nil {
-		return s.Seal(call)
-	}
 	service, ok := s.keys.HeldX25519V21()
 	if !ok {
 		return s.Seal(call)

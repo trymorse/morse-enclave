@@ -193,9 +193,8 @@ type ChatAdmission struct {
 	OnBehalf    bool
 	PromptSize  int
 	PromptBytes limits.Kibibytes
-	// TextMessages counts the messages of a chat whose prompt is text alone (chat.Request.PromptTexts) and whose body is
-	// in Unicode normal form C, which a smaller backup's window can be judged on (proxy Chat.carries). It is zero for
-	// any other chat.
+	// why: the proxy uses this NFC text-only message count to bound template overhead on unnamed hosts with
+	// narrower windows than their named endpoints. It is zero if no such candidate survives with room for the prompt.
 	TextMessages int
 	// PromptCounted is true when every part of every message is text, so PromptBytes counts all the model reads.
 	PromptCounted bool
@@ -257,20 +256,36 @@ func (LookupAdmission) kind() admissionKind { return admitsLookup }
 
 type Grant interface{ kind() grantKind }
 
+type ScheduledPod struct {
+	Endpoint         catalog.EndpointID
+	AcceptsWaitField bool
+}
+
+type PodGrant struct {
+	Supported []ScheduledPod
+	KeepOnPod bool
+	// why: MORS-5750. A pod hands a pod-only call back explicitly, after its wait or sooner when its fair queue is full,
+	// so that hand-back ends the call with no busy retry and no vendor; any other pod failure still fails over.
+	PodOnly bool `json:",omitempty"`
+}
+
+func (g PodGrant) IsZero() bool { return len(g.Supported) == 0 }
+
 type ChatGrant struct {
-	Endpoints    []catalog.EndpointID
-	PromptBound  int
-	OutputLimit  int
-	ReasoningCap int
-	Budgeted     bool
-	RetryAlone   bool `json:",omitempty"`
-	Figures      measure.RouteFigures
-	Sample       bool
-	CacheKeys    map[catalog.EndpointID]string `json:",omitempty"`
-	CacheSalt    string                        `json:",omitempty"`
-	PodDefaults  bool                          `json:",omitempty"`
-	KeyPrice     *money.Price                  `json:",omitempty"`
-	VeilPrice    money.VeilRate                `json:",omitempty"`
+	Endpoints     []catalog.EndpointID
+	PromptBound   int
+	OutputLimit   int
+	ReasoningCap  int
+	Budgeted      bool
+	RetryAlone    bool `json:",omitempty"`
+	Figures       measure.RouteFigures
+	Sample        bool
+	CacheKeys     map[catalog.EndpointID]string `json:",omitempty"`
+	CacheSalt     string                        `json:",omitempty"`
+	PodDefaults   bool                          `json:",omitempty"`
+	PodScheduling PodGrant                      `json:",omitzero"`
+	KeyPrice      *money.Price                  `json:",omitempty"`
+	VeilPrice     money.VeilRate                `json:",omitempty"`
 	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post
 	// reach a vendor at most once; a worker that does not allow it refuses the post rather than run it without the cap.
 	OneAttempt     bool `json:",omitempty"`
@@ -364,16 +379,24 @@ type Measured struct {
 	// refusal of the request, a prompt too long for its window among them, an unattested endpoint, and a cut before
 	// the first byte are not unserved. Endpoint then names only the last one tried, which its health and breaker still
 	// count.
-	Unserved     bool                `json:",omitempty"`
-	Deferred     bool                `json:",omitempty"`
-	FailedOver   []Try               `json:",omitempty"`
-	VendorWait   time.Duration       `json:",omitempty"`
-	PrivacyVeil  *VeilMeasure        `json:",omitempty"`
-	Late         <-chan Try          `json:"-"`
-	Lingers      bool                `json:",omitempty"`
-	Counted      <-chan Count        `json:"-"`
-	Timing       *RunTiming          `json:",omitempty"`
-	MorseReceipt *chat.ProvenReceipt `json:",omitempty"`
+	Unserved bool `json:",omitempty"`
+	Deferred bool `json:",omitempty"`
+	// why: a deferred refusal is the answer when no later model is left to run, so the gateway sends it as this call
+	// would have, with its retry wait.
+	DeferredRefusal *HeldRefusal        `json:",omitempty"`
+	FailedOver      []Try               `json:",omitempty"`
+	VendorWait      time.Duration       `json:",omitempty"`
+	PrivacyVeil     *VeilMeasure        `json:",omitempty"`
+	Late            <-chan Try          `json:"-"`
+	Lingers         bool                `json:",omitempty"`
+	Counted         <-chan Count        `json:"-"`
+	Timing          *RunTiming          `json:",omitempty"`
+	MorseReceipt    *chat.ProvenReceipt `json:",omitempty"`
+}
+
+type HeldRefusal struct {
+	Error apierr.Error
+	Wait  time.Duration `json:",omitempty"`
 }
 
 type RunTiming struct {

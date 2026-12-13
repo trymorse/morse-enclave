@@ -36,13 +36,16 @@ type pinned struct {
 type pool struct {
 	generation uint64
 	transport  *http.Transport
+	// why: a request that may wait longer for its headers than the base transport allows goes on a pool without
+	// that wait, pinned the same way.
+	patient *http.Transport
 }
 
 func NewTLSGate(c Config[aci.SPKI], host string, base *http.Transport) *TLSGate {
 	g := &TLSGate{host: host}
 	g.Gate = newGate(c, func(generation uint64) {
-		g.bound.transportFor(generation)
-		g.unbound.transportFor(generation)
+		g.bound.poolFor(generation)
+		g.unbound.poolFor(generation)
 	})
 	g.bound = g.pin(base, g.verifyConnection)
 	g.unbound = g.pin(base, g.noteConnection)
@@ -56,7 +59,7 @@ func (g *TLSGate) pin(base *http.Transport, verify func(tls.ConnectionState) err
 	}
 	p.base.TLSClientConfig.VerifyConnection = verify
 	p.base.TLSHandshakeTimeout = handshakeTimeout
-	p.pool = pool{transport: p.base.Clone()}
+	p.pool = p.newPool(0)
 	p.client = &http.Client{Transport: p}
 	return p
 }
@@ -67,27 +70,56 @@ func (g *TLSGate) Client() *http.Client { return g.bound.client }
 func (g *TLSGate) Unbound() *http.Client { return g.unbound.client }
 
 func (p *pinned) RoundTrip(req *http.Request) (*http.Response, error) {
-	if host := req.URL.Hostname(); host != p.g.host {
-		return nil, fmt.Errorf("attested: client is pinned to %s and cannot reach %s", p.g.host, host)
+	current, err := p.ready(req)
+	if err != nil {
+		return nil, err
 	}
-	if !p.g.Ready() {
-		return nil, apierr.ErrUnattested
-	}
-	return p.transportFor(p.g.Anchor().Generation).RoundTrip(req)
+	return current.transport.RoundTrip(req)
 }
 
-func (p *pinned) transportFor(generation uint64) *http.Transport {
+func (p *pinned) HeaderWait() time.Duration { return p.base.ResponseHeaderTimeout }
+
+func (p *pinned) WithoutHeaderWait() http.RoundTripper { return patientPin{p} }
+
+type patientPin struct{ p *pinned }
+
+func (w patientPin) RoundTrip(req *http.Request) (*http.Response, error) {
+	current, err := w.p.ready(req)
+	if err != nil {
+		return nil, err
+	}
+	return current.patient.RoundTrip(req)
+}
+
+func (p *pinned) ready(req *http.Request) (pool, error) {
+	if host := req.URL.Hostname(); host != p.g.host {
+		return pool{}, fmt.Errorf("attested: client is pinned to %s and cannot reach %s", p.g.host, host)
+	}
+	if !p.g.Ready() {
+		return pool{}, apierr.ErrUnattested
+	}
+	return p.poolFor(p.g.Anchor().Generation), nil
+}
+
+func (p *pinned) poolFor(generation uint64) pool {
 	p.mu.Lock()
 	prev := p.pool
 	if generation > prev.generation {
-		p.pool = pool{generation: generation, transport: p.base.Clone()}
+		p.pool = p.newPool(generation)
 	}
-	current := p.pool.transport
+	current := p.pool
 	p.mu.Unlock()
-	if current != prev.transport {
+	if current.transport != prev.transport {
 		prev.transport.CloseIdleConnections()
+		prev.patient.CloseIdleConnections()
 	}
 	return current
+}
+
+func (p *pinned) newPool(generation uint64) pool {
+	patient := p.base.Clone()
+	patient.ResponseHeaderTimeout = 0
+	return pool{generation: generation, transport: p.base.Clone(), patient: patient}
 }
 
 func (g *TLSGate) verifyConnection(cs tls.ConnectionState) error {

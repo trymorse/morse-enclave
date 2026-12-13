@@ -27,6 +27,7 @@ func indexChats(models map[string]Model) map[string]chatName {
 	plaintext := map[catalog.ModelID][]chatRoute{}
 	sealedName := map[catalog.ModelID]string{}
 	for name, m := range models {
+		terms, _ := m.Serves.(Chat)
 		for _, vendor := range append([]Model{m}, m.Beside...) {
 			c, chats := vendor.Serves.(Chat)
 			if !chats {
@@ -35,6 +36,7 @@ func indexChats(models map[string]Model) map[string]chatName {
 			r := c.route(m.ID, vendor)
 			switch vendor.Place {
 			case catalog.PlaceUnnamed:
+				r.smallerHost = r.ContextTokens != 0 && r.ContextTokens < terms.ContextTokens
 				plaintext[m.ID] = append(plaintext[m.ID], r)
 			default:
 				r.aliased = name != string(m.ID)
@@ -215,8 +217,4 @@ func endpointsOf(routes []chatRoute) []catalog.EndpointID {
 		ids[i] = r.endpoint
 	}
 	return ids
-}
-
-func (o *openedChat) granted(ids []catalog.EndpointID) ([]chatRoute, bool) {
-	return grantedFrom(o.routes, ids)
 }

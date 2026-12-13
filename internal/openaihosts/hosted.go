@@ -10,6 +10,7 @@ import (
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/health"
+	"morse/backend/internal/podstate"
 	"morse/backend/internal/upstream"
 )
 
@@ -48,7 +49,11 @@ func hostedRefusal(r upstream.Reply) error {
 		return hostedNotReady{apierr.SanitizedUpstreamError(r.Status, r.Body)}
 	}
 	if r.Status == http.StatusTooManyRequests {
-		return hostedBusy(r.Header)
+		busy := hostedBusy(r.Header)
+		if r.Header.Get("X-Modelhost-Hand-Back") == "1" && apierr.VendorCodeOf(r.Body) == "worker_busy" {
+			return podstate.HandBack{Cause: busy}
+		}
+		return busy
 	}
 	if r.Status == http.StatusBadRequest || r.Status == http.StatusUnprocessableEntity {
 		switch apierr.VendorCodeOf(r.Body) {

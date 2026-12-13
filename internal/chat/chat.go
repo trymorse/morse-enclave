@@ -47,6 +47,7 @@ type Call struct {
 	Settings       []string
 	CacheKey       string
 	CacheSalt      string
+	WaitOnPod      bool
 	CarryReasoning bool
 	AdmitsE2EEV21  bool
 }

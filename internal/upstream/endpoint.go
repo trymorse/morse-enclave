@@ -52,12 +52,13 @@ func refuseObject(r Reply) error {
 }
 
 type Endpoint struct {
-	BaseURL string
-	Auth    http.Header
-	HTTP    *http.Client
-	Refuse  func(Reply) error // nil: apierr.SanitizedUpstreamError
-	Failed  error             // wraps a transport failure and an unusable reply; nil: they pass through bare
-	Confirm func(get func(name string) string) error
+	BaseURL      string
+	Auth         http.Header
+	HTTP         *http.Client
+	Refuse       func(Reply) error // nil: apierr.SanitizedUpstreamError
+	Failed       error             // wraps a transport failure and an unusable reply; nil: they pass through bare
+	Confirm      func(get func(name string) string) error
+	ObserveReply func(context.Context, int, http.Header)
 	// why: a host that seals its answers under the request's key seals its refusals too, and Refuse reads the code
 	// in the body.
 	OpenRefusal func(Reply) []byte
@@ -72,7 +73,17 @@ type Request struct {
 	Header http.Header
 	Body   []byte
 	Parts  [][]byte
+	Reply  Arrival
 }
+
+// why: a vendor may hold back the headers of a reply it sends whole until it has written all of it, so such a
+// request waits WholeWait for them.
+type Arrival bool
+
+const (
+	ArrivesInParts Arrival = false
+	ArrivesWhole   Arrival = true
+)
 
 func (r Request) body() (int64, func() (io.ReadCloser, error)) {
 	chunks := append([][]byte{r.Body}, r.Parts...)
@@ -247,7 +258,18 @@ func (e Endpoint) send(ctx context.Context, r Request) (*http.Response, error) {
 		req.Body, _ = req.GetBody()
 	}
 	req.Header = h
-	return Do(awaiting(e.HTTP, e.AnswerWait), req)
+	resp, err := Do(awaiting(e.HTTP, e.answerWait(r)), req)
+	if err == nil && e.ObserveReply != nil {
+		e.ObserveReply(ctx, resp.StatusCode, resp.Header)
+	}
+	return resp, err
+}
+
+func (e Endpoint) answerWait(r Request) time.Duration {
+	if r.Reply == ArrivesWhole {
+		return max(e.AnswerWait, WholeWait)
+	}
+	return e.AnswerWait
 }
 
 func (e Endpoint) refusal(resp *http.Response) Reply {

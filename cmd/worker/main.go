@@ -295,6 +295,9 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	mux := http.NewServeMux()
 	mux.Handle("/", worker.NewServer(inner, digest))
 	gate.Register(mux)
+	if front != nil {
+		front.server.RegisterPrivateRefusals(mux)
+	}
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: readHeaderTimeout, ErrorLog: discarded()}
 	var vsockSrv *http.Server
 	if vsockPort != 0 {

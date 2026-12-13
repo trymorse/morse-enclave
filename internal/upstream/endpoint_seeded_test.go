@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -134,4 +135,77 @@ func timeTwoCalls(t *testing.T, vendor upstream.Endpoint) upstream.CallTimes {
 		resp.Body.Close()
 	}
 	return clock.Times()
+}
+
+// why: net/http calls WroteRequest only once the whole body has left, so a vendor that answers while the body is still
+// going out is heard first; the send then ends at the answer, and the head reads at least 1ns so the leg keeps its time
+// to first byte.
+func TestSeededCallClockEndsTheSendAtAnAnswerThatBeatsTheWriteCallback(t *testing.T) {
+	rng := rand.New(rand.NewPCG(4272, 87))
+	for range 8 {
+		held, lag := time.Duration(1+rng.IntN(50))*time.Millisecond, time.Duration(1+rng.IntN(500))*time.Millisecond
+		synctest.Test(t, func(t *testing.T) {
+			answered := make(chan struct{})
+			srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				rc := http.NewResponseController(w)
+				if err := rc.EnableFullDuplex(); err != nil {
+					t.Error(err)
+				}
+				time.Sleep(held)
+				w.WriteHeader(http.StatusOK)
+				if err := rc.Flush(); err != nil {
+					t.Error(err)
+				}
+				time.Sleep(lag)
+				close(answered)
+				_, _ = io.Copy(io.Discard, r.Body)
+			}))
+			vendor := upstream.Endpoint{BaseURL: "http://example.com", HTTP: uplinkHeldUntil(t, srv.Client(), answered)}
+			var clock upstream.CallClock
+			resp, err := vendor.Open(upstream.WithCallClock(context.Background(), &clock), upstream.Request{Method: http.MethodPost, Body: bytes.Repeat([]byte("x"), 1<<20)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			want := upstream.CallTimes{Sent: held, Head: time.Nanosecond}
+			if got := clock.Times(); got != want {
+				t.Errorf("an answer after %v whose body leaves %v later: %+v, want %+v", held, lag, got, want)
+			}
+		})
+	}
+}
+
+// why: the in-memory network takes any write at once, so the body's second write waits for the vendor's answer, as a
+// slow uplink still carries a large body after its first bytes have left.
+type heldConn struct {
+	net.Conn
+	release <-chan struct{}
+	writes  int
+}
+
+func (c *heldConn) Write(b []byte) (int, error) {
+	c.writes++
+	if c.writes == 2 {
+		<-c.release
+	}
+	return c.Conn.Write(b)
+}
+
+func uplinkHeldUntil(t *testing.T, client *http.Client, release <-chan struct{}) *http.Client {
+	t.Helper()
+	base, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("the test server's client goes through %T, want *http.Transport", client.Transport)
+	}
+	transport := base.Clone()
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &heldConn{Conn: conn, release: release}, nil
+	}
+	return &http.Client{Transport: transport}
 }

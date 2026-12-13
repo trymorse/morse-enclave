@@ -14,7 +14,6 @@ import (
 	"morse/backend/internal/media"
 	"morse/backend/internal/research"
 	"morse/backend/internal/speech"
-	"morse/backend/internal/tokenizer"
 	"morse/backend/internal/web"
 )
 
@@ -52,7 +51,11 @@ type Chat struct {
 	// and ends at the limit (limitCut).
 	IgnoresOutputLimit bool
 	UltraPod           bool
-	Counter            *tokenizer.Tokenizer
+	Counter            TokenCounter
+}
+
+type TokenCounter interface {
+	Count(ctx context.Context, text string) (int, error)
 }
 
 type ChatUpstream interface {

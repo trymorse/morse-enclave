@@ -30,7 +30,7 @@ import (
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/phala"
 	"morse/backend/internal/plans/limits"
-	"morse/backend/internal/tokenizer"
+	"morse/backend/internal/podstate"
 	"morse/backend/internal/upstream"
 )
 
@@ -50,7 +50,7 @@ type chatRoute struct {
 	SilentWhileReasoning bool
 	IgnoresOutputLimit   bool
 	UltraPod             bool
-	Counter              *tokenizer.Tokenizer
+	Counter              TokenCounter
 	model                catalog.ModelID
 	endpoint             catalog.EndpointID
 	attester             string
@@ -59,6 +59,7 @@ type chatRoute struct {
 	retention            catalog.Retention
 	order                int
 	aliased              bool
+	smallerHost          bool
 	// onBehalf marks a route derived from a sealed one for a key's plaintext chat, which the relay re-derives.
 	onBehalf bool
 }
@@ -133,6 +134,7 @@ type openedChat struct {
 	hasKeySeed        bool
 	successor         string
 	droppedParameters []string
+	setsSettings      bool
 	reqMethod         string
 	reqPath           string
 	// why: hashed only when a receipt is signed, so the open never waits on it. The door's fallback seals these bytes
@@ -177,7 +179,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		if err != nil {
 			return nil, contentRefusal(err)
 		}
-		sent, o.Body = read, bytes.NewReader(read)
+		sent = read
 	}
 	var rawBody []byte
 	if d.Native() {
@@ -189,9 +191,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		if err != nil {
 			return nil, err
 		}
-		rawBody, o.Body, reply = decoded.Body, bytes.NewReader(decoded.Body), decoded.Reply
+		rawBody, reply = decoded.Body, decoded.Reply
 	}
-	req, err := requestOfWithRaw(o.Body, rawBody, p)
+	req, err := requestOf(rawBody, p)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +249,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	reqTransport, reqNonce := receiptRequestMeta(o)
 	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, candidates: surviving, primaryModel: catalog.ModelID(primaryModel), activeRequested: firstCand.requested, activeRetiredJSON: firstCand.retiredJSONObject, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: firstCand.settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
 		relayNamed: o.inTheClear(ask), ownCacheKey: firstCand.ownCacheKey, keySeed: firstCand.keySeed, hasKeySeed: firstCand.hasKeySeed, successor: firstCand.successor, droppedParameters: firstCand.droppedParameters,
-		reqMethod: cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBody: sent, reqNonce: reqNonce, reqTransport: reqTransport}
+		setsSettings: o.KeyCaller && !compaction && p.scheme == nil && openaicompat.SetsSetting(req), reqMethod: cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBody: sent, reqNonce: reqNonce, reqTransport: reqTransport}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):
 		err = phala.ErrSessionsRequired
@@ -277,11 +279,10 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		sealedNonce = params.Nonce()
 	}
 	attachments, attachmentBytes, _ := oc.call.Attachments()
-	h := w.keep(o, oc)
-	oc.record.kept(h)
+	promptSize := oc.call.Size()
 	admission := ChatAdmission{
-		admitted: admitted{h}, Model: firstCand.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
-		PromptSize: oc.call.Size(), PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, anySmallerWindow(surviving, oc.call.Size())), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
+		Model: firstCand.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
+		PromptSize: promptSize, PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, fitsSmallerHost(surviving, promptSize)), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
 		Stream: req.Stream, Compaction: compaction, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
 		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly,
 	}
@@ -291,6 +292,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	if oc.veil != nil {
 		admission.PrivacyVeil = oc.veil.admission()
 	}
+	// why: keep hands oc to the expiry timer, whose forget drops its veil, so the admission reads oc before it.
+	admission.admitted = admitted{w.keep(o, oc)}
+	oc.record.kept(admission.Handle())
 	return admission, nil
 }
 
@@ -415,21 +419,9 @@ func readingImages(req *chat.Request) narrowing {
 
 // requestOf reads a request from its body, or, when its scheme seals the body whole, from its clear headers:
 // the body is then ciphertext the worker relays unread.
-func requestOf(body io.Reader, p protocol) (*chat.Request, error) {
-	return requestOfWithRaw(body, nil, p)
-}
-
-func requestOfWithRaw(body io.Reader, rawBody []byte, p protocol) (*chat.Request, error) {
+func requestOf(raw []byte, p protocol) (*chat.Request, error) {
 	if p.scheme == nil || !p.scheme.SealsBody {
-		var (
-			req *chat.Request
-			err error
-		)
-		if rawBody != nil {
-			req, err = chat.ParseRequestBytes(rawBody)
-		} else {
-			req, err = chat.ParseRequest(body)
-		}
+		req, err := chat.ParseRequestBytes(raw)
 		if err != nil {
 			return nil, contentRefusal(err)
 		}
@@ -437,14 +429,6 @@ func requestOfWithRaw(body io.Reader, rawBody []byte, p protocol) (*chat.Request
 	}
 	if p.err != nil {
 		return nil, protocolRefusal(p.err)
-	}
-	raw := rawBody
-	if raw == nil {
-		var err error
-		raw, err = io.ReadAll(body)
-		if err != nil {
-			return nil, contentRefusal(err)
-		}
 	}
 	if !ehbp.Framed(raw) {
 		return nil, protocolRefusal(ehbp.ErrNotFramed)
@@ -463,32 +447,12 @@ type attempt struct {
 	// hedgeAfter is how long the call may stay silent before a second call to the same endpoint races it, and
 	// stallAfter before it is given up as stalled. Zero is never.
 	hedgeAfter, stallAfter time.Duration
+	skipHandBack           bool
+	endsOnHandBack         bool
 	// veil restores this call's reply. The attempt takes it when the walk starts the try, so a try that outlives the
 	// run never reads the chat's veil after the run drops it.
 	veil      *replyVeil
 	usageCost *keyBill
-}
-
-// attempt is the call on r. Only the last endpoint waits out a busy refusal, and only one whose hedge has no next
-// endpoint to go to hedges in place.
-func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool) attempt {
-	c := o.call
-	if o.protocol.scheme == nil {
-		c.Request = o.candidateRequest()
-	}
-	c.RouteEffort, c.Efforts, c.OutputLimit = r.DefaultReasoningEffort, r.ReasoningEfforts, r.clamp(g.OutputLimit, o.asked)
-	c.CacheKey, c.CacheSalt = o.cacheKey(r, g), g.CacheSalt
-	c = o.withPodDefaults(r, g, c)
-	a := attempt{route: r, call: c, promptBound: g.PromptBound, veil: o.veil.reply(), usageCost: o.usageCost(g)}
-	if last {
-		a.waits = r.Upstream.busyWaits()
-	}
-	h := r.hedge(c)
-	a.stallAfter = h.Stall(o.promptTokens())
-	if hedgesInPlace {
-		a.hedgeAfter = h.Wait(o.promptTokens())
-	}
-	return a
 }
 
 func (o *openedChat) cacheKey(r chatRoute, g ChatGrant) string {
@@ -612,8 +576,11 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		o.keepReply(w, a.veil)
 	}
 	m.Unserved = unservedReply && m.Cut == measure.NotCut && m.Health.Outcome.FailsOver() && m.Health.Outcome != health.Unattested && m.Health.Outcome != health.ContextOverflow
-	if m.Unserved && cg.DeferRefusal {
+	if m.Unserved && cg.DeferRefusal && !a.handedBack(got.callErr) {
 		m.Deferred = true
+		if refusal, wait, send := mappedRefusal(ctx, got.callErr); send {
+			m.DeferredRefusal = &HeldRefusal{Error: refusal, Wait: wait}
+		}
 		return m
 	}
 	if cg.DeferRefusal {
@@ -650,6 +617,7 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGrant, rw *replyWriter) (served, measure.Evidence, Measured) {
 	ctx, usedKey := keypool.TrackKeyEnv(ctx)
 	opened := time.Now()
+	ctx, pressure := pressureOfAttempt(ctx, a)
 	got := a.route.Upstream.serve(ctx, w, o, a, rw)
 	returned := time.Now()
 	if got.callErr == nil {
@@ -664,13 +632,15 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	e := got.evidence(end, a, g)
 	m := Measured{Measurement: e.Measure(), Cut: end.cut(), Served: got.callErr == nil, Refusal: end.refusal(got.callErr), Endpoint: a.route.endpoint}
 	m.Health = rw.observed(ctx, got.callErr, false, opened, returned)
+	m.Health.PodPressure = pressure()
+	m.Health.HandedBack = a.route.UltraPod && (!a.call.WaitOnPod || a.endsOnHandBack) && podstate.HandedBack(got.callErr)
 	m.Health.Malformed = got.malformed && m.Health.Outcome == health.OK
 	m.Health.Retries, m.Health.Hedges, m.Health.OutputTokens = got.attempts.Retries, got.attempts.Hedges, a.route.tokensAfterFirstByte(got.reported)
 	if !got.firstAnswer.IsZero() {
 		m.Timing = &RunTiming{FirstAnswer: got.firstAnswer.Sub(opened)}
 	}
 	refused, isRefusal := errors.AsType[upstream.Refused](got.callErr)
-	if isRefusal && vendorFaults[m.Health.Outcome] {
+	if isRefusal && vendorFaults[m.Health.Recorded()] {
 		reportVendorRefused(w.reports, string(a.route.model), refused.Host, refused.Status, refused.PlainCode, usedKey())
 	}
 	if m.Health.Outcome == health.Unreachable || m.Health.Outcome == health.Stalled {
@@ -790,7 +760,7 @@ func (u Plain) serve(ctx context.Context, w *InProcess, o *openedChat, a attempt
 		clock = &thinkingClock{now: w.now, summarized: a.route.ReasoningView.Summarizes()}
 	}
 	var got served
-	retry := chat.BusyRetry{Provider: u.Provider, Waits: a.waits, HedgeAfter: a.hedgeAfter, StallAfter: a.stallAfter}
+	retry := chat.BusyRetry{Provider: u.Provider, Waits: a.waits, HedgeAfter: a.hedgeAfter, StallAfter: a.stallAfter, SkipHandBack: a.skipHandBack}
 	rv := a.veil
 	cut := newLimitCut(ctx, a.route, a.call)
 	encoder := o.reply()

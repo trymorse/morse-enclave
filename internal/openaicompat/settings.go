@@ -143,8 +143,8 @@ func SettingsOf(req *chat.Request, forward bool, console string) ([]string, erro
 	}
 	var set []string
 	for _, name := range Settings {
-		raw, ok := req.Field(name)
-		if noOp := changesNothing[name]; !ok || isNull(raw) || noOp != nil && noOp(raw) {
+		raw, ok := settingValue(req, name)
+		if !ok {
 			continue
 		}
 		if err := checkSetting(name, raw); err != nil {
@@ -156,6 +156,19 @@ func SettingsOf(req *chat.Request, forward bool, console string) ([]string, erro
 		set = append(set, name)
 	}
 	return set, nil
+}
+
+func settingValue(req *chat.Request, name string) (json.RawMessage, bool) {
+	raw, ok := req.Field(name)
+	noOp := changesNothing[name]
+	return raw, ok && !isNull(raw) && (noOp == nil || !noOp(raw))
+}
+
+func SetsSetting(req *chat.Request) bool {
+	return slices.ContainsFunc(Settings, func(name string) bool {
+		_, set := settingValue(req, name)
+		return set
+	})
 }
 
 // SettingsRefusal answers a chat whose Settings no host of its model takes.

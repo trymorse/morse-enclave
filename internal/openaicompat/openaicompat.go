@@ -82,6 +82,7 @@ type Provider struct {
 	// why: SGLang puts cache_salt at the front of every prefix-cache key, so calls with different salts share no
 	// cached prompt tokens (MORS-5262).
 	SendsCacheSalt bool
+	SendsPodOnly   bool
 	Admit          func(chat.Call) error
 	StreamsOnly    bool
 	NoSeed         bool
@@ -595,6 +596,9 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	if p.SendsCacheKey && c.CacheKey != "" {
 		set["prompt_cache_key"], _ = json.Marshal(c.CacheKey)
 	}
+	if p.SendsPodOnly && c.WaitOnPod {
+		set["pod_only"] = json.RawMessage("true")
+	}
 	if p.SendsCacheSalt && c.CacheSalt != "" {
 		set["cache_salt"], _ = json.Marshal(c.CacheSalt)
 	}
@@ -671,7 +675,7 @@ func (s HTTPSender) Stream(ctx context.Context, body []byte, header http.Header,
 }
 
 func (s HTTPSender) Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error) {
-	resp, err := s.Open(ctx, upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: accepting(header, "application/json"), Body: body})
+	resp, err := s.Open(ctx, upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: accepting(header, "application/json"), Body: body, Reply: upstream.ArrivesWhole})
 	if err != nil {
 		return nil, err
 	}

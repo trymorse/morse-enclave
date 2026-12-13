@@ -317,8 +317,6 @@ func (c cuts) cut(reason measure.Cut, endsWithCaller bool) {
 type runStartKey struct{}
 
 func runStartOf(ctx context.Context) time.Time {
-	if at, ok := ctx.Value(runStartKey{}).(time.Time); ok {
-		return at
-	}
-	return time.Now()
+	at, _ := ctx.Value(runStartKey{}).(time.Time)
+	return at
 }

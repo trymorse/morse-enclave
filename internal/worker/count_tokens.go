@@ -13,7 +13,6 @@ import (
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/dialect/messages"
-	"morse/backend/internal/tokenizer"
 )
 
 const TokenCountPattern = "POST /v1/messages/count_tokens"
@@ -33,7 +32,7 @@ func (TokenCountGrant) kind() grantKind { return grantsTokenCount }
 type openedTokenCount struct {
 	cuts
 	request *chat.Request
-	counter *tokenizer.Tokenizer
+	counter TokenCounter
 }
 
 func (w *InProcess) openTokenCount(o Opening) (Admission, error) {

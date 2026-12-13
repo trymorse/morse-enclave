@@ -27,6 +27,11 @@ func (s *Server) useDirect() bool {
 func (s *Server) heardSwitches(h http.Header) {
 	storeSwitch(&s.directOn, h.Get(seal.DoorDirect))
 	storeSwitch(&s.v21On, h.Get(seal.DoorPhalaV21))
+	// why: a relay from before Door-Key-Settings takes any opening with a key's settings as covering the key, so a sealed
+	// reply naming Door-Direct alone, as a relay put back to one would send, turns opening with them off.
+	if h.Get(seal.DoorDirect) != "" {
+		s.settings.Store(h.Get(seal.DoorKeySettings) == "on")
+	}
 }
 
 func storeSwitch(to *atomic.Bool, v string) {
@@ -80,6 +85,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 		VeilPartition: head.PrivacyVeilPartition,
 		ClipKey:       r.Header.Get(clip.KeyHeader),
 		PhalaE2EEV21:  s.v21On.Load(),
+		KeySettings:   s.settings.Load(),
 	}, sink)
 	took := worker.DoorOpenTook{CPU: cpu(), Work: time.Since(began), Bytes: int64(len(body))}
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/podstate"
 	"morse/backend/internal/upstream"
 )
 
@@ -27,9 +28,10 @@ type Reroutable interface {
 // StallAfter, hedge and all, is cut and ends upstream.ErrStalled, which no busy wait retries. Zero waits on.
 type BusyRetry struct {
 	Provider
-	Waits      []time.Duration
-	HedgeAfter time.Duration
-	StallAfter time.Duration
+	Waits        []time.Duration
+	HedgeAfter   time.Duration
+	StallAfter   time.Duration
+	SkipHandBack bool
 }
 
 // Attempts is what the retries left behind. Hedges counts the second calls the hedge made. Refused is set when the
@@ -94,7 +96,7 @@ func (t *tries) ended(err error) Attempts {
 }
 
 func (t *tries) next(ctx context.Context, err error) Provider {
-	if !busy(err) || upstream.Lost(ctx) {
+	if !busy(err) || t.SkipHandBack && podstate.HandedBack(err) || upstream.Lost(ctx) {
 		return nil
 	}
 	if re, ok := errors.AsType[Reroutable](err); ok && t.rerouted < max(len(t.Waits), 1) {

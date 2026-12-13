@@ -16,21 +16,12 @@ func sendsImage(req *chat.Request) bool { return req.HasImage() }
 
 func promptCounted(c chat.Call) bool { return c.AllTextPartsCounted() }
 
-func couldFitSmallerWindow(routes []chatRoute, promptSize int) bool {
-	for _, r := range routes {
-		if r.ContextTokens == 0 || promptSize < r.ContextTokens {
-			return true
-		}
-	}
-	return false
-}
-
-func textMessages(c chat.Call, mayFitSmallerWindow bool) int {
-	n, ok := c.PlainTextMessageCount()
-	if !ok {
+func textMessages(c chat.Call, fitsSmallerHost bool) int {
+	if !fitsSmallerHost {
 		return 0
 	}
-	if c.HasNonASCII() && (!mayFitSmallerWindow || !norm.NFC.IsNormal(c.Verbatim())) {
+	n, ok := c.PlainTextMessageCount()
+	if !ok || c.HasNonASCII() && !norm.NFC.IsNormal(c.Verbatim()) {
 		return 0
 	}
 	return n

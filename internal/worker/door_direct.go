@@ -37,6 +37,7 @@ type DoorOpening struct {
 	VeilPartition string
 	ClipKey       string
 	PhalaE2EEV21  bool
+	KeySettings   bool
 }
 
 type DoorRefusal struct {
@@ -278,16 +279,20 @@ type DoorOpened struct {
 	KeyFloor      catalog.Tier `json:"key_floor,omitempty"`
 	KeySettings   bool         `json:"key_settings,omitempty"`
 	PhalaE2EEV21  bool         `json:"phala_e2ee_v21,omitempty"`
+	// why: an opening without a key's settings refuses a chat that sets one, and the door never opens with an Ultra
+	// pod's sampling, so the relay reopens an admitted chat that sets one only for a key that forwards none or a caller
+	// allowed the pod's sampling.
+	SetsSettings bool `json:"sets_settings,omitempty"`
 }
 
 // why: the proxy runs the Veil for every key caller and holds every key to at least the anon tier, so the door opens
-// with both, and a chat asking for the Veil is veiled in the enclave rather than refused and opened again. Its 2.1 is
-// the relay's last word on the switch, and the proxy opens again any chat opened under another version than it chose.
+// with both, and a chat asking for the Veil is veiled in the enclave rather than refused and opened again. Its 2.1 and
+// key settings are the relay's last word, and the proxy opens again any chat opened under another than it chose.
 func (w *InProcess) OpenDoor(ctx context.Context, o DoorOpening, sink *DirectSink) (SealedAdmission, DoorOpened, error) {
 	opening := Opening{
 		Method: o.Method, Path: o.Path, Query: o.Query, Header: ContentHeaders(o.Header),
 		Body: bytes.NewReader(o.Body), rawBody: o.Body,
-		KeyCaller: true, KeyFloor: catalog.Anon, KeySettings: false, CallerHost: o.CallerHost,
+		KeyCaller: true, KeyFloor: catalog.Anon, KeySettings: o.KeySettings, CallerHost: o.CallerHost,
 		PrivacyVeil: VeilOpening{Enabled: true}, PhalaE2EEV21: o.PhalaE2EEV21,
 		veilHead: o.VeilHead, veilPartition: o.VeilPartition, clipKey: o.ClipKey,
 	}
@@ -320,7 +325,15 @@ func (w *InProcess) OpenDoor(ctx context.Context, o DoorOpening, sink *DirectSin
 		reopenHandle := w.keepReopen(reopen)
 		return SealedAdmission{}, opened, DoorRefusal{Status: refusal.Status, Body: refusal.Envelope(), ReopenHandle: reopenHandle}
 	}
+	opened.SetsSettings = w.setsSettings(admitted.Handle())
 	return SealedAdmission{Pattern: pattern, Admission: admitted}, opened, nil
+}
+
+func (w *InProcess) setsSettings(h Handle) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c, chat := w.opened[h].opened.(*openedChat)
+	return chat && c.setsSettings
 }
 
 type doorHandoffWire struct {

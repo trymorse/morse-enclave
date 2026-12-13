@@ -366,12 +366,14 @@ type Server struct {
 	now      func() time.Time
 	budget   budget
 	requests requestGate
+	refusals ownRefusals
 	entrance *entrance
 	closed   chan struct{}
 	once     sync.Once
 	worker   *worker.InProcess
 	directOn atomic.Bool
 	v21On    atomic.Bool
+	settings atomic.Bool
 }
 
 func NewServer(c Config) (*Server, error) {
@@ -669,6 +671,7 @@ func (s *Server) refuseOwn(w http.ResponseWriter, r *http.Request, e apierr.Erro
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
 	s.ensureRequestID(w.Header(), r, "")
+	s.countRefusal(r, e)
 	apierr.WriteError(w, e)
 }
 

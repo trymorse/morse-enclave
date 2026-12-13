@@ -95,7 +95,7 @@ func (s SealedSender) open(ctx context.Context, body []byte, header http.Header,
 		return nil, nil, err
 	}
 	seal.Forward(header.Set)
-	resp, err := s.Endpoint.Open(upstream.WithoutEgress(ctx), upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: sealed})
+	resp, err := s.Open(upstream.WithoutEgress(ctx), upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: sealed, Reply: upstream.Arrival(header.Get("Accept") == answerJSON)})
 	if errors.Is(err, upstream.ErrNotSent) {
 		return nil, nil, err
 	}

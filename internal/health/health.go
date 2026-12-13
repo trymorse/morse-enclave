@@ -9,6 +9,7 @@ import (
 
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/enum"
+	"morse/backend/internal/podstate"
 )
 
 type Key struct {
@@ -71,6 +72,7 @@ const (
 	// malformed-reply rate that routing gate 3 demotes on.
 	Malformed
 	UpstreamQuota
+	PodHandBack
 	outcomeCount
 )
 
@@ -80,7 +82,7 @@ var outcomeNames = enum.Names[Outcome]{
 	Unattested: "unattested", Retention: "retention", Deadline: "deadline", ClientCancel: "client_cancel",
 	Throttled: "throttled", Shutdown: "shutdown", ContentFilter: "content_filter", UpstreamRefused: "upstream_refused",
 	Stalled: "stalled", ContextOverflow: "context_overflow",
-	Malformed: "malformed", UpstreamQuota: "upstream_quota",
+	Malformed: "malformed", UpstreamQuota: "upstream_quota", PodHandBack: "pod_hand_back",
 }
 
 func (o Outcome) String() string { return outcomeNames.String(o) }
@@ -116,7 +118,9 @@ type Observation struct {
 	// It travels as this flag, not as an outcome, so a relay that names no Malformed outcome still reads the trailer.
 	Malformed bool `json:",omitempty"`
 	// why: travels as a flag beside UpstreamUnavailable so an older relay reading the trailer still records the refusal.
-	QuotaRefused bool `json:",omitempty"`
+	QuotaRefused bool               `json:",omitempty"`
+	HandedBack   bool               `json:",omitempty"`
+	PodPressure  *podstate.Pressure `json:",omitempty"`
 	// Window is the context window the host stated when it refused the prompt as too long (ContextOverflow), or 0
 	// when it stated none.
 	Window        int           `json:",omitempty"`
@@ -154,6 +158,8 @@ func (o Observation) Recorded() Outcome {
 	switch {
 	case o.Outcome == OK && o.Malformed:
 		return Malformed
+	case o.Outcome == UpstreamBusy && o.HandedBack:
+		return PodHandBack
 	case o.Outcome == UpstreamUnavailable && o.QuotaRefused:
 		return UpstreamQuota
 	}
@@ -175,9 +181,11 @@ type CallEvent struct {
 }
 
 type Recorder struct {
-	mu     sync.Mutex
-	meters map[Key]*Meter
-	clock  func() time.Time
+	ultraCalls    []UltraCall
+	ultraPressure []UltraPressure
+	mu            sync.Mutex
+	meters        map[Key]*Meter
+	clock         func() time.Time
 }
 
 func NewRecorder() *Recorder { return &Recorder{meters: map[Key]*Meter{}} }

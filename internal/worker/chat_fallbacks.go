@@ -207,10 +207,12 @@ func (o *openedChat) candidateRequest() *chat.Request {
 	return req
 }
 
-func anySmallerWindow(cands []openedCandidate, promptSize int) bool {
+func fitsSmallerHost(cands []openedCandidate, promptSize int) bool {
 	for _, c := range cands {
-		if couldFitSmallerWindow(c.routes, promptSize) {
-			return true
+		for _, r := range c.routes {
+			if r.smallerHost && promptSize < r.ContextTokens {
+				return true
+			}
 		}
 	}
 	return false

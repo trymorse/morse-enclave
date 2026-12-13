@@ -14,6 +14,7 @@ import (
 	"morse/backend/internal/chat"
 	"morse/backend/internal/health"
 	"morse/backend/internal/morsereceipt"
+	"morse/backend/internal/podstate"
 	"morse/backend/internal/upstream"
 )
 
@@ -74,7 +75,9 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	var failed []legEnd
 	next, retries, hedges := 0, 0, 0
 	retriedAlone := false
-	races := func(i int) bool { return i < len(granted) && granted[i].hedge(o.call).Races() }
+	races := func(i int) bool {
+		return g.PodScheduling.IsZero() && i < len(granted) && granted[i].hedge(o.call).Races()
+	}
 	oneTier := singleTier(granted)
 	if oneTier {
 		rw.Header().Set(HeaderTier, granted[0].tier.String())
@@ -95,7 +98,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	}
 	stopPrefill := func() {}
 	// why: pause prefill keepalives while a backup model could still take over, so a slow-failing candidate does not commit its X-Tier or receipt headers before failover.
-	if oneTier && !g.DeferRefusal && o.call.Stream && o.protocol.scheme == nil && w.keepaliveEvery > 0 {
+	if oneTier && !g.DeferRefusal && !g.PodScheduling.PodOnly && o.call.Stream && o.protocol.scheme == nil && w.keepaliveEvery > 0 {
 		stopPrefill = startPrefillKeepAlive(ctx, rw, &claim, w.keepaliveEvery)
 	}
 	defer stopPrefill()
@@ -214,8 +217,11 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 }
 
 func (e legEnd) failedOver() bool {
-	return e.m.Health.Outcome.FailsOver() && !brokeSeal(e.got.callErr) && !errors.Is(e.got.callErr, chat.ErrSentOnce)
+	return e.m.Health.Outcome.FailsOver() && !brokeSeal(e.got.callErr) && !errors.Is(e.got.callErr, chat.ErrSentOnce) &&
+		!e.a.handedBack(e.got.callErr)
 }
+
+func (a attempt) handedBack(err error) bool { return a.endsOnHandBack && podstate.HandedBack(err) }
 
 func singleTier(granted []chatRoute) bool {
 	if len(granted) == 0 {
