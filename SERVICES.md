@@ -15,6 +15,7 @@ Model and media vendors that serve the developer API, and the Morse Chat app too
 - Novita AI, `api.novita.ai`
 - OpenUncensored, `api.openuncensored.com`
 - Phala, `inference.phala.com`
+- Relace, `models.relace.ai`
 - Tinfoil, `inference.tinfoil.sh`
 - Tinfoil's privacy filter, `pii-filter.tinfoil.sh`, which reads the text of a chat that asks for the Privacy Veil, over TLS pinned to the key its attested report binds
 - Tinfoil's decision model, at `inference.tinfoil.sh`, which scores the prompt of an image or video asked of an uncensored model while the prompt check is on, and always the prompt of an image whose request asks for the check itself, as the Morse app's typed outfit does, sealed to the key its attested report binds, and never sees an uploaded picture

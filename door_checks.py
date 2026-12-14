@@ -7,6 +7,10 @@ import rekor
 from revocation import Revocation
 
 RECORDS_REPO_URL = "https://api.github.com/repos/trymorse/morse-records"
+# morse-records takes commits from two bots alone: its pointers workflow, as github-actions[bot], and Morse's publisher,
+# which lands its README.md and .github as morse-publisher[bot]. By the commits' emails, which carry each bot's account
+# number.
+RECORDS_WRITERS = ("41898282+github-actions[bot]@users.noreply.github.com", "349512475+morse-publisher[bot]@users.noreply.github.com")
 LIVE_GRACE = timedelta(hours=2)
 RUN_GAP = timedelta(minutes=7)
 MAX_KEY_AGE = timedelta(days=60)
@@ -95,6 +99,7 @@ class Evidence:
     signer: list = field(default_factory=list)
     signer_state: object = None
     acked_boots: list = field(default_factory=list)
+    foreign: list = field(default_factory=list)
 
     def recorded(self):
         return {v.spki_sha256 for v in self.verified}
@@ -191,6 +196,8 @@ def check_records(ev):
     failures = list(ev.notes)
     for repo, (seen, tip) in sorted(ev.rewound.items()):
         failures.append(f"{repo} at {tip} does not descend from {seen}, which an earlier run saw, so its history was rewritten")
+    for commit in ev.foreign:
+        failures.append(f"morse-records gained {commit}, and only github-actions[bot] and morse-publisher[bot] write there")
     return failures
 
 

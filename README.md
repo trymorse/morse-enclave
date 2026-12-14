@@ -27,7 +27,7 @@ This repository does not take pull requests. To report a bug, open an issue. To 
 - **Vendor releases on `tee` and `e2ee` routes.** The proxy serves a Phala gateway release before a person reviews it, as long as it runs a pinned launcher image from a compose that the proxy can read and that lets the deployer choose nothing that runs. It serves a Phala compose it refuses only once the pins name that exact file and source. It also serves a NEAR gateway or model compose under NEAR's pinned app and KMS. Until the review, such a release could run code beside the gateway that reads a `tee` prompt, or beside a NEAR model that reads an `e2ee` one. NEAR's pins also admit a host whose TCB Intel marks `OutOfDate`.
 - **Character framing.** The relay picks a chat's character prompt and the hashes the worker checks it against, so it could add system text, or the character writer's example turns, to a sealed chat. Receipts would not show it. Binding the character inside the seal is planned.
 - **The JavaScript Morse serves.** The web app's check runs in code Morse serves, and a different build could skip it. Run `npx @askmorse/verify` yourself.
-- **Pin changes.** Every check here trusts the images morse-pins lists. No second person reviews a change to that list. Morse's changes go through a pull request that must pass automated checks. Only Morse's publisher app pushes image approvals to its main branch. Changes to the signing code land only as pull requests an admin merges, and the watcher checks both.
+- **Pin changes.** Every check here trusts the images morse-pins lists. No second person reviews a change to that list. Morse's changes go through a pull request that must pass automated checks. Only Morse's publisher app pushes image approvals to its main branch. Changes to the signing code land only as pushes by Morse's code publisher app, once the signer's checks pass on them, and the watcher checks both.
 
 ## What is here
 
@@ -71,11 +71,10 @@ git clone https://github.com/trymorse/morse-records
 git clone https://github.com/trymorse/morse-enclave
 uv run check-door.py --pins morse-pins --records morse-records --enclave morse-enclave \
   --caa-history caa.jsonl --sequence-state state.json \
-  --caa-account letsencrypt.org=<account URI> --caa-account pki.goog=<account URI> \
-  --pins-admin <account number>
+  --caa-account letsencrypt.org=<account URI> --caa-account pki.goog=<account URI>
 ```
 
-Give `--pins-admin` once for each morse-pins admin you trust to merge to its `main`, by GitHub account number. To watch both names, add `--name inference.trymorse.ai --name api.morseinference.com`. A `--name` replaces the default, so give `inference.trymorse.ai` too.
+To watch both names, add `--name inference.trymorse.ai --name api.morseinference.com`. A `--name` replaces the default, so give `inference.trymorse.ai` too.
 
 ## License
 

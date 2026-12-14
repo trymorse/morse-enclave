@@ -76,12 +76,16 @@ var (
 	// another model (https://openuncensored.com/docs, Routing), so every body keeps it to its own GPUs, this model and
 	// zero retention (https://openuncensored.com/privacy), as PhalaZDR's does.
 	OpenUncensored = Host{Name: "openuncensored", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"routing": json.RawMessage(openUncensoredOwnGPUs)}, reasoningKeys: replaysReasoningContent}
+	// why: Relace documents prompt_cache_key (up to 512 chars) for session affinity
+	// (https://docs.relace.ai/docs/open-models/quickstart) and omits seed from supported_parameters on
+	// deepseek-ai/DeepSeek-V4.1-Flash-1214 in GET https://models.relace.ai/v1/models (checked 2026-12-14).
+	Relace = Host{Name: "relace", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent, noSeed: true}
 )
 
 const openUncensoredOwnGPUs = `{"only":["openuncensored"],"allow_fallbacks":false,"compliance":["zdr"]}`
 
 func Hosts() []Host {
-	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration, OpenUncensored, Bedrock, MorseHosted}
+	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration, OpenUncensored, Relace, Bedrock, MorseHosted}
 }
 
 func (h Host) Endpoint(baseURL, key string, client *http.Client) upstream.Endpoint {

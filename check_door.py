@@ -157,6 +157,13 @@ def read_pins_history(pins_dir):
     return history
 
 
+def foreign_records(records_dir, seen):
+    """Each commit morse-records gained since seen whose author or committer is not one of its two bots, by its email."""
+    log = git(records_dir, "log", "--format=%H%x00%ae%x00%ce", f"{seen}..HEAD").splitlines()
+    return [f"{commit} by {author}, committed by {committer}" for commit, author, committer in (line.split("\0") for line in log)
+            if author not in checks.RECORDS_WRITERS or committer not in checks.RECORDS_WRITERS]
+
+
 def read_pointers(records_dir, environment):
     path = records_dir / f"{environment}.jsonl"
     if not path.exists():
@@ -311,7 +318,7 @@ def read_trust(enclave_dir, history, environment):
 
 CHECKS = [
     (1, "Every certificate in CT for each of the door's names holds a key a verified record attests", checks.check_certificates),
-    (2, "Every pointer's entry verifies, and morse-pins and morse-records keep their history", checks.check_records),
+    (2, "Every pointer's entry verifies, morse-pins and morse-records keep their history, and only its bots write morse-records", checks.check_records),
     (3, "Every record's custody ends at a born record, with one origin per key and a floor that never falls", checks.check_custody),
     (4, "Each Rekor shard's checkpoint verifies and extends the last one this watcher accepted", checks.check_logs),
     (5, "CAA names only Morse's ACME accounts and dns-01", checks.check_caa),
@@ -402,6 +409,8 @@ def gather(args):
         if seen_tip is not None and not descends(directory, seen_tip):
             rewound[repo] = (seen_tip, tip)
         tips[repo] = seen_tip if repo in rewound else tip
+    seen_records = saved["tips"].get("morse-records")
+    foreign = [] if seen_records is None or "morse-records" in rewound else foreign_records(records_dir, seen_records)
 
     policy = rekor.make_policy(WITNESS_K, WITNESSES)
     shard_failures, checkpoints, witnesses = [], {}, {}
@@ -490,6 +499,7 @@ def gather(args):
     ev = checks.Evidence(names, args.environment, certificates, ct_counts, pointers, list(verified_.values()), notes, shard_failures, caa_history, accounts,
                          live, tips, rewound, witnesses, trust, records_visibility(), policy, now, boots, last_run, ct_unread=ct_unread, caa_unread=caa_unread, ct_malformed=ct_malformed, ct_inventory=ct_inventory, checkpoints=checkpoints, acked_boots=args.ack_boot)
     ev.revocations = {c.der: revocation.revocation(c.der, fetch) for c in checks.failing(ev)}
+    ev.foreign = foreign
 
     ev.signer, ev.signer_state = signer_watch.watch(pins_dir, args, saved["signer"], now, trusted_root, shards, policy)
     return ev

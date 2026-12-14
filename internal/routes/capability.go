@@ -221,6 +221,20 @@ var capabilities = map[Provider]capability{
 		refusesDryAccount: true,
 		openAIHost:        true,
 	},
+	// why: Relace's Zero Data Retention Policy (https://relace.ai/legal/zero-data-retention-policy, eff. 2026-09-21)
+	// keeps prompts, outputs, and KV caches transient in memory with no logging or training, and requires ZDR on
+	// subprocessors; a dry credit account answers 402 (https://docs.relace.ai/api-reference/errors).
+	ProviderRelace: {
+		kinds:             servedAt{catalog.KindChat: privateOnly},
+		zdrAt:             privateOnly,
+		zdrWhy:            "because Relace's Zero Data Retention Policy (https://relace.ai/legal/zero-data-retention-policy, effective 2026-09-21) processes prompts and outputs transiently in memory, keeps KV caches volatile only, never logs or trains on content, and requires ZDR on subprocessors, which is zero data retention per Relace's terms; no per-request header",
+		zdrLink:           "https://relace.ai/legal/zero-data-retention-policy",
+		zdrLinkChecked:    "2026-12-14",
+		zdrHeld:           HeldPublishedTerms,
+		needsKey:          true,
+		refusesDryAccount: true,
+		openAIHost:        true,
+	},
 	// why: Lyber's zero retention covers only the models it serves through Inference.net with ZDR on (Kimi, DeepSeek and
 	// HY4; HY4 Flash is not confirmed), so a route may name only a model lyberZDRModels in cmd/proxy lists. It answers
 	// a dry account with 402 insufficient_credit (https://lyber.ai/docs/api/errors).

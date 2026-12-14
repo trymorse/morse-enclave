@@ -26,10 +26,12 @@ from github_read import read_github
 # 3228c05e, which makes sign.yml also sign a morse-routes-v1 statement for each routes/<environment>/ (trymorse/morse-pins#2).
 # e7b5724b is the tree of the change that adds allowlist.yml, on 25bbc95a. 71ae547f is the tree of de424ae2, which makes
 # sign.yml also sign a morse-vendor-pins-v5 statement (trymorse/morse-pins#4). 7ef5ee9b is the tree of 87c140bc, which
-# makes sign.yml also sign a morse-pods-v1 statement for each pods/<environment>/ (trymorse/morse-pins#5).
+# makes sign.yml also sign a morse-pods-v1 statement for each pods/<environment>/ (trymorse/morse-pins#5). 8f2fea22 also
+# runs check.yml and allowlist.yml on a push to the publish branch, where morse-publisher[bot] tests a change to .github
+# before it moves main.
 SIGNER_TREES = {"b06ce985178151ac41cc22a84b2b8a7d033b2f80", "9871adfbf1660c9419281712f79b48081537095f",
                 "e7b5724b3044e990652981f9ec450a58b19bf42b", "71ae547f1d2348880fcef71d2f1e6e10d5c15019",
-                "7ef5ee9b57fa06adc58d795745ddbb3732e11941"}
+                "7ef5ee9b57fa06adc58d795745ddbb3732e11941", "8f2fea22e3d4ac8c3073af1e554bc7b7da9d54ac"}
 SIGNER_WORKFLOW = ".github/workflows/sign.yml"
 STATEMENTS_REF = "origin/statements/images"
 GITHUB_API = "https://api.github.com/"
@@ -38,8 +40,10 @@ RUNS_URL = GITHUB_API + "repos/trymorse/morse-pins/actions/workflows/sign.yml/ru
 RUN_URL = GITHUB_API + "repos/trymorse/morse-pins/actions/runs/"
 RUNS_OVERLAP = timedelta(hours=1)
 FIRST_LOOKBACK = timedelta(days=14)
-# Data reaches main only as the publisher app's push, and a person's change only as a pull request an admin merged.
+# Data reaches main only as the data publisher app's push, and the signer's code only as the code publisher app's, which
+# moves main only to a commit whose checks passed on the publish branch. No person's account moves main.
 PUBLISHER = "morse-pins-publisher[bot]"
+CODE_PUBLISHER = "morse-publisher[bot]"
 # The activity list can lag a push, and a run can sign a commit pushed after the checkout.
 ACTIVITY_LAG = 30
 SIGNER_LATE = timedelta(hours=1)
@@ -50,9 +54,6 @@ def add_arguments(parser):
     parser.add_argument("--statements", default=STATEMENTS_REF, help=f"the ref of the --pins checkout that holds the signer's statements, {STATEMENTS_REF} if omitted")
     parser.add_argument("--ack-refused", action="append", default=[], metavar="SHA", help="the commit a refused push to morse-pins main ends at, once it has been read; check 7 fails every run until it is named")
     parser.add_argument("--ack-run", action="append", default=[], type=int, metavar="NUMBER", help="the number of a refused or missing sign.yml run, once it has been read; check 7 fails every run until it is named")
-    parser.add_argument("--pins-admin", action="append", default=[], type=int, metavar="ID",
-                        help="the GitHub account number of a morse-pins admin whose merged pull requests may move main; by number, "
-                             "which a login change leaves alone. A merge by any other account fails check 7")
     parser.add_argument("--signer-tree", action="append", default=[], metavar="TREE", help="a .github tree of morse-pins to allow beside the ones signer_watch.py lists, once its change has been read")
 
 
@@ -107,25 +108,26 @@ def changed_paths(pins_dir, before, after):
     return r.stdout.split() if r.returncode == 0 else None
 
 
-def push_refusal(pins_dir, admins, event):
+def push_refusal(pins_dir, event):
     who = event.get("actor") or {}
     actor, kind = who.get("login"), event.get("activity_type")
     what = f"the {kind} by {actor} at {event.get('timestamp')}, from {event['before']} to {event['after']},"
-    if kind == "push" and actor == PUBLISHER:
-        allowed, why = (lambda path: not path.startswith(".github/")), "the signer's code, which only an admin's merged pull request may change"
-    elif kind == "pr_merge" and who.get("id") in admins:
-        allowed, why = (lambda path: not signer.signs(path)), f"a file the signer signs, which only {PUBLISHER} pushes"
-    else:
-        return f"morse-pins main had a {kind} by {actor} at {event.get('timestamp')}, and only a push by {PUBLISHER} or a pull request an admin merged may move it"
+    if kind != "push" or actor not in (PUBLISHER, CODE_PUBLISHER):
+        return f"morse-pins main had a {kind} by {actor} at {event.get('timestamp')}, and only a push by {PUBLISHER} or {CODE_PUBLISHER} may move it"
     changed = changed_paths(pins_dir, event["before"], event["after"])
     if changed is None:
         return f"{what} cannot be compared in this checkout"
-    if any(not allowed(path) for path in changed):
-        return f"{what} changes {', '.join(p for p in changed if not allowed(p))}: {why}"
-    return None
+    code = actor == CODE_PUBLISHER
+    off = [path for path in changed if path.startswith(".github/") != code]
+    if not off:
+        return None
+    if not code:
+        return f"{what} changes {', '.join(off)}: the signer's code, which only {CODE_PUBLISHER} pushes"
+    held = "a file the signer signs" if any(signer.signs(path) for path in off) else "a file outside .github"
+    return f"{what} changes {', '.join(off)}: {held}, which only {PUBLISHER} pushes"
 
 
-def check_pushes(pins_dir, admins, head, last, added, unlisted_since, now):
+def check_pushes(pins_dir, head, last, added, unlisted_since, now):
     """The failures of the pushes to morse-pins main since last, the event this watcher last judged, through the last
     one that ends at head, each starting where the one before it ended, the refused pushes by the commit each ends at,
     the event the next run starts from, and since when this watcher has seen head unlisted, if it is."""
@@ -148,7 +150,7 @@ def check_pushes(pins_dir, admins, head, last, added, unlisted_since, now):
     refused, tip = {}, events[0]["after"]
     for event in events[1:ends[-1] + 1]:
         found = [] if event.get("before") == tip else [f"morse-pins main moved from {tip} to {event.get('before')} with no push listed"]
-        found += [r for r in [push_refusal(pins_dir, admins, event)] if r]
+        found += [r for r in [push_refusal(pins_dir, event)] if r]
         if found:
             refused[event["after"]] = found
         tip = event["after"]
@@ -300,7 +302,7 @@ class SignerState:
                 "refused_pushes": self.refused, "unlisted_since": self.unlisted_since and self.unlisted_since.isoformat()}
 
 
-def read_signer(pins_dir, ref, trees, admins, kept, acked, acked_runs, now, verify):
+def read_signer(pins_dir, ref, trees, kept, acked, acked_runs, now, verify):
     """Check 7's failures and the state the next run starts from. A read of GitHub that fails leaves its part
     unenforced and its state where it was. A refused push fails every run until acked names the commit it ends at,
     and a refused or missing run until acked_runs names its number. An acknowledgement also clears what this run
@@ -311,14 +313,11 @@ def read_signer(pins_dir, ref, trees, admins, kept, acked, acked_runs, now, veri
                         set(kept.verified), dict(kept.refused), kept.unlisted_since)
     head = git(pins_dir, "rev-parse", "HEAD").strip()
     added = git(pins_dir, "log", "--first-parent", "--diff-filter=A", "--format=%H", "HEAD", "--", SIGNER_WORKFLOW).split()
-    if not admins:
-        failures.append("no --pins-admin names a morse-pins admin, so the pushes to its main cannot be judged; "
-                        "this run judges none of them and keeps where it stopped")
-    elif state.last is None and not added:
+    if state.last is None and not added:
         failures.append(f"morse-pins main never held {SIGNER_WORKFLOW}, so the pushes since it was added cannot be checked")
     else:
         try:
-            pushed, refused, state.last, state.unlisted_since = check_pushes(pins_dir, admins, head, state.last, added[-1] if added else None, state.unlisted_since, now)
+            pushed, refused, state.last, state.unlisted_since = check_pushes(pins_dir, head, state.last, added[-1] if added else None, state.unlisted_since, now)
             failures += pushed
             state.refused |= refused
         except (OSError, ValueError, KeyError, TypeError) as e:
@@ -356,7 +355,7 @@ def read_signer(pins_dir, ref, trees, admins, kept, acked, acked_runs, now, veri
 
 def watch(pins_dir, args, kept, now, trusted_root, shards, policy):
     """Check 7's failures and the state the next run starts from, under check-door.py's --statements, --signer-tree,
-    --pins-admin, --ack-refused and --ack-run, verifying each statement against trusted_root's authorities and Rekor shards."""
+    --ack-refused and --ack-run, verifying each statement against trusted_root's authorities and Rekor shards."""
     authorities = []
 
     def verify(statement, bundle):
@@ -366,6 +365,6 @@ def watch(pins_dir, args, kept, now, trusted_root, shards, policy):
         return signer.verify_statement(statement, bundle, shards, authorities, policy, rekor)
 
     try:
-        return read_signer(pins_dir, args.statements, SIGNER_TREES | set(args.signer_tree), set(args.pins_admin), kept, set(args.ack_refused), set(args.ack_run), now, verify)
+        return read_signer(pins_dir, args.statements, SIGNER_TREES | set(args.signer_tree), kept, set(args.ack_refused), set(args.ack_run), now, verify)
     except (subprocess.CalledProcessError, OSError, ValueError) as e:
         return [f"check 7 could not read the morse-pins checkout: {e!r}"], kept

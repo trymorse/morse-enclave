@@ -1047,7 +1047,69 @@
       ]
     },
     {
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "DeepSeek",
+      "label": "DeepSeek V4.1 Flash 1214",
+      "open_weights": true,
+      "picks": [
+        "private"
+      ],
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ],
+      "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 300000,
+          "cached_prompt_micros_per_mtok": 6000,
+          "completion_micros_per_mtok": 1200000
+        }
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "relace",
+          "api_key_env": "RELACE_API_KEY",
+          "base_url": "https://models.relace.ai",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 1048576,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider": "relace",
+          "provider_name": "relace",
+          "quantization": "fp4",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "logit_bias",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "tier": "private",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+        }
+      ]
+    },
+    {
       "id": "deepseek/deepseek-v4.1-flash-1214-uncensored",
+      "base_model": "deepseek/deepseek-v4.1-flash-1214",
       "input_modalities": [
         "text",
         "image"
@@ -10225,6 +10287,11 @@
       "name": "deepseek-v4.1-flash-1017",
       "model": "deepseek/deepseek-v4.1-flash-1017",
       "endpoint": "deepinfra"
+    },
+    {
+      "name": "deepseek-v4.1-flash-1214",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
+      "endpoint": "relace"
     },
     {
       "name": "deepseek-v4.1-flash-1214-uncensored",

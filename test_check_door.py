@@ -393,6 +393,21 @@ class RecordsTest(Fixture):
         self.passes("morse-records has 3 prod pointers, and 3 of their entries verify")
         self.assertEqual(self.door.state()["tips"]["morse-records"], git(self.door.root / "records", "rev-parse", "HEAD").strip())
 
+    # why: no person's account writes morse-records. Its pointers workflow and Morse's publisher are its only writers.
+    def test_a_morse_records_commit_by_a_person_fails_and_one_by_the_code_publisher_passes(self):
+        self.passes()
+        records = self.door.root / "records"
+        (records / "README.md").write_text("# morse-records\n")
+        git(records, "add", "-A")
+        git(records, "-c", "user.name=morse-publisher[bot]", "-c", "user.email=349512475+morse-publisher[bot]@users.noreply.github.com", "commit", "-q", "-m", "Update README.md")
+        self.passes()
+        (records / "README.md").write_text("# morse-records, edited on github.com\n")
+        git(records, "add", "-A")
+        git(records, "-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", "commit", "-q", "-m", "Update README.md")
+        merged = git(records, "rev-parse", "HEAD").strip()
+        self.fails(f"morse-records gained {merged} by noreply@github.com, committed by noreply@github.com, and only github-actions[bot] and morse-publisher[bot] write there")
+        self.assertEqual(self.door.state()["tips"]["morse-records"], merged)
+
     def test_a_dev_image_with_prod_user_data_fails(self):
         tls = self.door.needed(ec.generate_private_key(ec.SECP256R1()))
         index = self.door.add(self.door.record(document(self.door.hpke[2], tls, pcrs=DEV_PCRS), None, 8))

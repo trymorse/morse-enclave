@@ -402,7 +402,9 @@ def legacy_trust_go(witnesses, k):
 
 
 def git(directory, *args, committed=None, authored=None):
-    env = {**os.environ}
+    # why: the environment's GIT_AUTHOR_* and GIT_COMMITTER_* outrank -c user.*, and check 2 reads who wrote each commit
+    # of morse-records.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
     if committed:
         env["GIT_COMMITTER_DATE"] = committed.isoformat()
         env["GIT_AUTHOR_DATE"] = (authored or committed).isoformat()
@@ -440,9 +442,10 @@ def fake_verify(statement, bundle_json, shards, authorities, policy, rekor_modul
     return signer.Signed(b["commit"], b["run"])
 
 
-ACTOR_IDS = {"an-admin": 1001, "another-admin": 1002, "morse-pins-publisher[bot]": 352727102, "github-actions[bot]": 41898282}
+ACTOR_IDS = {"an-admin": 1001, "another-admin": 1002, "morse-pins-publisher[bot]": 352727102, "morse-publisher[bot]": 349512475, "github-actions[bot]": 41898282}
 ADMIN = {"login": "an-admin", "id": ACTOR_IDS["an-admin"]}
 OTHER_ADMIN = {"login": "another-admin", "id": ACTOR_IDS["another-admin"]}
+CODE_BOT = {"login": "morse-publisher[bot]", "id": ACTOR_IDS["morse-publisher[bot]"]}
 
 
 def push(before, after, actor="morse-pins-publisher[bot]", kind="push"):
@@ -637,7 +640,7 @@ class Door:
             (records / "leaves" / log / f"{index}.json").write_bytes(raw)
         git(records, "add", "-A")
         if git(records, "status", "--porcelain"):
-            git(records, "commit", "-q", "-m", "pointers")
+            git(records, "-c", "user.name=github-actions[bot]", "-c", f"user.email={check_door.checks.RECORDS_WRITERS[0]}", "commit", "-q", "-m", "pointers")
         self.committed = (pointers, dict(self.archive), git(records, "rev-parse", "HEAD"))
 
     def build_enclave(self):
@@ -717,7 +720,7 @@ class Door:
         if page:
             self.certspotter[f"{url}&after={page[-1]['id']}"] = b"[]"
 
-    def run(self, *extra, sample=False, trusted_root=True, default_ct=False, pins_admins=(ADMIN["id"], OTHER_ADMIN["id"])):
+    def run(self, *extra, sample=False, trusted_root=True, default_ct=False):
         self.build_pins()
         self.commit_statements()
         self.commit_records()
@@ -733,7 +736,6 @@ class Door:
         if not sample:
             argv.append("--no-caa-sample")
         argv += [a for ca, uri in (LE, GTS) for a in ("--caa-account", f"{ca}={uri}")]
-        argv += [a for admin in pins_admins for a in ("--pins-admin", str(admin))]
         out = io.StringIO()
         root = unittest.mock.patch.object(check_door, "read_trusted_root", lambda cache: self.trusted_root()) if trusted_root else contextlib.nullcontext()
         github = [unittest.mock.patch.object(check_door.signer_watch, "fetch_github", self.fetch_github), unittest.mock.patch.object(check_door.signer_watch, "ACTIVITY_LAG", 0)]
