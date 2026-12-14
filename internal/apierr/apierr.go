@@ -222,6 +222,8 @@ func Refusal(err error, fallback Error) (refusal Error, carried bool) {
 	return fallback, false
 }
 
+// why: policy_violation is Abliteration's 403 for a matched safety policy; the same input is refused again, so it is the
+// prompt's refusal, not the endpoint's.
 var vendorCodes = map[string]Error{
 	"context_length_exceeded":        ErrContextLengthExceeded,
 	"content_filter":                 ErrContentFilter,
@@ -231,6 +233,7 @@ var vendorCodes = map[string]Error{
 	"misalignment_policy_violation":  ErrContentFilter,
 	"image_content_policy_violation": ErrContentFilter,
 	"moderation_blocked":             ErrContentFilter,
+	"policy_violation":               ErrContentFilter,
 	"rate_limit_exceeded":            ErrUpstreamBusy,
 	"rate_limit_error":               ErrUpstreamBusy,
 	"server_is_overloaded":           ErrUpstreamBusy,

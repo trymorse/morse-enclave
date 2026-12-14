@@ -48,6 +48,12 @@ func hostedRefusal(r upstream.Reply) error {
 	if r.Status == http.StatusServiceUnavailable {
 		return hostedNotReady{apierr.SanitizedUpstreamError(r.Status, r.Body)}
 	}
+	// why: modelhost names a code in every 404 it writes, so a 404 without one came from the proxy in front of the
+	// gateway, as RunPod's empty 404s did while the pod was out of its reach. The gateway never saw the chat, so it is
+	// an upstream_error, which fails over and counts against the gateway's circuit, not a refusal of the chat.
+	if r.Status == http.StatusNotFound && apierr.VendorCodeOf(r.Body) == "" {
+		return apierr.ErrUpstream
+	}
 	if r.Status == http.StatusTooManyRequests {
 		busy := hostedBusy(r.Header)
 		if r.Header.Get("X-Modelhost-Hand-Back") == "1" && apierr.VendorCodeOf(r.Body) == "worker_busy" {
