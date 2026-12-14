@@ -1047,6 +1047,59 @@
       ]
     },
     {
+      "id": "deepseek/deepseek-v4.1-flash-1214-uncensored",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "DeepSeek",
+      "label": "DeepSeek V4.1 Flash 1214 Uncensored",
+      "open_weights": true,
+      "picks": [
+        "private"
+      ],
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ],
+      "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 500000,
+          "cached_prompt_micros_per_mtok": 50000,
+          "completion_micros_per_mtok": 1500000
+        }
+      },
+      "uncensored": true,
+      "endpoints": [
+        {
+          "id": "openuncensored",
+          "api_key_env": "OPENUNCENSORED_API_KEY",
+          "base_url": "https://api.openuncensored.com",
+          "context_tokens": 1000000,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 131072,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider": "openuncensored",
+          "provider_name": "openuncensored",
+          "quantization": "fp8",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "tier": "private",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "deepseek-v4.1-flash-1214-uncensored"
+        }
+      ]
+    },
+    {
       "id": "abliteration/abliterated-model",
       "input_modalities": [
         "text",
@@ -10172,6 +10225,11 @@
       "name": "deepseek-v4.1-flash-1017",
       "model": "deepseek/deepseek-v4.1-flash-1017",
       "endpoint": "deepinfra"
+    },
+    {
+      "name": "deepseek-v4.1-flash-1214-uncensored",
+      "model": "deepseek/deepseek-v4.1-flash-1214-uncensored",
+      "endpoint": "openuncensored"
     },
     {
       "name": "deepseek-v4-1-flash",

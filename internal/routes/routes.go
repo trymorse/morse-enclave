@@ -34,6 +34,7 @@ const (
 	ProviderHeabsy
 	ProviderLyber
 	ProviderAbliteration
+	ProviderOpenUncensored
 	ProviderBedrock
 	ProviderOpenAIImages
 	ProviderMorseHosted
@@ -58,6 +59,7 @@ var providerNames = enum.Names[Provider]{
 	ProviderHeabsy:          "heabsy",
 	ProviderLyber:           "lyber",
 	ProviderAbliteration:    "abliteration",
+	ProviderOpenUncensored:  "openuncensored",
 	ProviderBedrock:         "bedrock",
 	ProviderOpenAIImages:    "openai-images",
 	ProviderMorseHosted:     "morse-hosted",

@@ -440,9 +440,9 @@ def fake_verify(statement, bundle_json, shards, authorities, policy, rekor_modul
     return signer.Signed(b["commit"], b["run"])
 
 
-ACTOR_IDS = {"an-admin": 39450656, "justinyshen": 36602652, "morse-pins-publisher[bot]": 352727102, "github-actions[bot]": 41898282}
+ACTOR_IDS = {"an-admin": 1001, "another-admin": 1002, "morse-pins-publisher[bot]": 352727102, "github-actions[bot]": 41898282}
 ADMIN = {"login": "an-admin", "id": ACTOR_IDS["an-admin"]}
-OTHER_ADMIN = {"login": "justinyshen", "id": ACTOR_IDS["justinyshen"]}
+OTHER_ADMIN = {"login": "another-admin", "id": ACTOR_IDS["another-admin"]}
 
 
 def push(before, after, actor="morse-pins-publisher[bot]", kind="push"):
@@ -717,7 +717,7 @@ class Door:
         if page:
             self.certspotter[f"{url}&after={page[-1]['id']}"] = b"[]"
 
-    def run(self, *extra, sample=False, trusted_root=True, default_ct=False):
+    def run(self, *extra, sample=False, trusted_root=True, default_ct=False, pins_admins=(ADMIN["id"], OTHER_ADMIN["id"])):
         self.build_pins()
         self.commit_statements()
         self.commit_records()
@@ -733,6 +733,7 @@ class Door:
         if not sample:
             argv.append("--no-caa-sample")
         argv += [a for ca, uri in (LE, GTS) for a in ("--caa-account", f"{ca}={uri}")]
+        argv += [a for admin in pins_admins for a in ("--pins-admin", str(admin))]
         out = io.StringIO()
         root = unittest.mock.patch.object(check_door, "read_trusted_root", lambda cache: self.trusted_root()) if trusted_root else contextlib.nullcontext()
         github = [unittest.mock.patch.object(check_door.signer_watch, "fetch_github", self.fetch_github), unittest.mock.patch.object(check_door.signer_watch, "ACTIVITY_LAG", 0)]

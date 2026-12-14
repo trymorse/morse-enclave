@@ -72,10 +72,16 @@ var (
 	// why: Abliteration documents prompt_cache_key as the routing hint that keeps a conversation's requests on a warm
 	// cache (https://docs.abliteration.ai/capabilities/prompt-caching.md).
 	Abliteration = Host{Name: "abliteration", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent}
+	// why: by default OpenUncensored may pass a request to a partner's build at the partner's price, or answer with
+	// another model (https://openuncensored.com/docs, Routing), so every body keeps it to its own GPUs, this model and
+	// zero retention (https://openuncensored.com/privacy), as PhalaZDR's does.
+	OpenUncensored = Host{Name: "openuncensored", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"routing": json.RawMessage(openUncensoredOwnGPUs)}, reasoningKeys: replaysReasoningContent}
 )
 
+const openUncensoredOwnGPUs = `{"only":["openuncensored"],"allow_fallbacks":false,"compliance":["zdr"]}`
+
 func Hosts() []Host {
-	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration, Bedrock, MorseHosted}
+	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration, OpenUncensored, Bedrock, MorseHosted}
 }
 
 func (h Host) Endpoint(baseURL, key string, client *http.Client) upstream.Endpoint {

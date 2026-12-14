@@ -6,6 +6,8 @@ package responses
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,92 +15,65 @@ import (
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/dialect"
-	"morse/backend/internal/strictjson"
 )
 
 // Dialect leaves Envelope nil: a Responses client reads refusals in the OpenAI envelope the relay and the worker
 // already write.
 var Dialect = dialect.Dialect{Decode: Decode}
 
-type request struct {
-	Model             string          `json:"model"`
-	Input             json.RawMessage `json:"input"`
-	Instructions      json.RawMessage `json:"instructions"`
-	Stream            bool            `json:"stream"`
-	MaxOutputTokens   json.RawMessage `json:"max_output_tokens"`
-	Tools             json.RawMessage `json:"tools"`
-	ToolChoice        json.RawMessage `json:"tool_choice"`
-	ParallelToolCalls *bool           `json:"parallel_tool_calls"`
-	Reasoning         json.RawMessage `json:"reasoning"`
-	Text              json.RawMessage `json:"text"`
-	Temperature       *float64        `json:"temperature"`
-	TopP              *float64        `json:"top_p"`
-	Metadata          json.RawMessage `json:"metadata"`
-}
-
-var privacyPassthroughFields = []string{"provider", "privacy_veil"}
-
-var stateful = []string{"previous_response_id", "conversation", "prompt", "context_management"}
-
 func Decode(body []byte, _ func(string) bool) (dialect.Decoded, error) {
-	if err := strictjson.UniqueKeys(body); err != nil {
-		return dialect.Decoded{}, err
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) != nil || fields == nil {
-		return dialect.Decoded{}, invalid("", "The request body must be a JSON object.")
-	}
-	if err := refuseState(fields); err != nil {
-		return dialect.Decoded{}, err
-	}
 	var req request
-	if err := json.Unmarshal(body, &req); err != nil {
-		return dialect.Decoded{}, invalid("", "The request body does not match the Responses API: "+err.Error())
+	if _, err := dialect.ReadBody(body, req.member); err != nil {
+		if errors.Is(err, dialect.ErrNotObject) {
+			return dialect.Decoded{}, invalid("", "The request body must be a JSON object.")
+		}
+		return dialect.Decoded{}, err
+	}
+	if err := refuseState(req); err != nil {
+		return dialect.Decoded{}, err
+	}
+	if req.unfit != "" {
+		return dialect.Decoded{}, invalid("", "The request body does not match the Responses API: "+req.unfit+" is not "+kinds[req.unfit]+".")
 	}
 	if req.Model == "" {
 		return dialect.Decoded{}, invalid("model", "Missing required parameter: 'model'.")
 	}
-	out := map[string]any{"stream": req.Stream, "model": req.Model}
-	for _, name := range privacyPassthroughFields {
-		if raw, ok := fields[name]; ok {
-			out[name] = raw
-		}
-	}
+	out := dialect.ChatBody{Settings: dialect.Settings{Stream: req.Stream, Model: req.Model, Provider: req.Provider, PrivacyVeil: req.PrivacyVeil}}
 	if !null(req.MaxOutputTokens) {
 		var n int
 		if json.Unmarshal(req.MaxOutputTokens, &n) != nil || n <= 0 {
 			return dialect.Decoded{}, invalid("max_output_tokens", "max_output_tokens must be a positive integer.")
 		}
-		out["max_completion_tokens"] = n
+		out.MaxCompletionTokens = n
 	}
 	messages, err := conversationOf(req.Instructions, req.Input)
 	if err != nil {
 		return dialect.Decoded{}, err
 	}
-	out["messages"] = messages
-	t, err := toolsOf(req.Tools, req.ToolChoice, out)
+	out.Messages = messages
+	t, err := toolsOf(req.Tools, req.ToolChoice, &out)
 	if err != nil {
 		return dialect.Decoded{}, err
 	}
-	if req.ParallelToolCalls != nil {
-		out["parallel_tool_calls"] = *req.ParallelToolCalls
-	}
-	r, err := reasoningOf(req.Reasoning, out)
+	out.ParallelToolCalls = req.ParallelToolCalls
+	r, err := reasoningOf(req.Reasoning, &out)
 	if err != nil {
 		return dialect.Decoded{}, err
 	}
-	format, err := responseFormatOf(req.Text, out)
+	format, err := responseFormatOf(req.Text, &out)
 	if err != nil {
 		return dialect.Decoded{}, err
 	}
-	samplingOf(req, out)
-	chatBody, err := json.Marshal(out)
+	samplingOf(req, &out)
+	chatBody, err := out.Marshal()
 	if err != nil {
 		return dialect.Decoded{}, err
 	}
 	echo := echoOf(req, t, r, format)
 	return dialect.Decoded{Body: chatBody, Reply: func() dialect.Encoder { return newEncoder(echo) }}, nil
 }
+
+var kinds = map[string]string{"model": "a string", "stream": "a boolean", "parallel_tool_calls": "a boolean", "temperature": "a number", "top_p": "a number"}
 
 func invalid(param, message string) apierr.Error {
 	return apierr.InvalidParameter(message).Naming(param)
@@ -108,19 +83,17 @@ func unsupported(param, message string) apierr.Error {
 	return apierr.Invalid(400, "unsupported_parameter", message).Naming(param)
 }
 
-func null(raw json.RawMessage) bool {
+func null(raw []byte) bool {
 	raw = bytes.TrimSpace(raw)
 	return len(raw) == 0 || string(raw) == "null"
 }
 
-func refuseState(fields map[string]json.RawMessage) error {
-	for _, name := range stateful {
-		if raw, ok := fields[name]; ok && !null(raw) {
-			return unsupported(name, fmt.Sprintf("%s is not supported: Morse keeps no responses or conversations. Send the whole conversation in input, with store false or absent.", name))
-		}
+func refuseState(req request) error {
+	if err := refuseStateful(req); err != nil {
+		return err
 	}
 	var on bool
-	if raw, ok := fields["store"]; ok && !null(raw) {
+	if raw := req.Store; !null(raw) {
 		if json.Unmarshal(raw, &on) != nil {
 			return invalid("store", "store must be a boolean.")
 		}
@@ -128,7 +101,7 @@ func refuseState(fields map[string]json.RawMessage) error {
 			return unsupported("store", "store: true is not supported: Morse keeps no responses. Send store: false, or leave it out.")
 		}
 	}
-	if raw, ok := fields["background"]; ok && !null(raw) {
+	if raw := req.Background; !null(raw) {
 		if json.Unmarshal(raw, &on) != nil {
 			return invalid("background", "background must be a boolean.")
 		}
@@ -137,8 +110,20 @@ func refuseState(fields map[string]json.RawMessage) error {
 		}
 	}
 	var truncation string
-	if raw, ok := fields["truncation"]; ok && !null(raw) && (json.Unmarshal(raw, &truncation) != nil || truncation != "disabled") {
+	if raw := req.Truncation; !null(raw) && (json.Unmarshal(raw, &truncation) != nil || truncation != "disabled") {
 		return unsupported("truncation", `truncation is supported only as "disabled": Morse does not cut a conversation to fit.`)
+	}
+	return nil
+}
+
+func refuseStateful(req request) error {
+	for _, field := range []struct {
+		name string
+		raw  json.RawMessage
+	}{{"previous_response_id", req.PreviousResponseID}, {"conversation", req.Conversation}, {"prompt", req.Prompt}, {"context_management", req.ContextManagement}} {
+		if !null(field.raw) {
+			return unsupported(field.name, fmt.Sprintf("%s is not supported: Morse keeps no responses or conversations. Send the whole conversation in input, with store false or absent.", field.name))
+		}
 	}
 	return nil
 }
@@ -181,9 +166,9 @@ func (def tool) description() string {
 	return def.Description + "\n\n" + grammar
 }
 
-var customParameters = json.RawMessage(`{"type":"object","properties":{"input":{"type":"string","description":"The tool's whole input, as freeform text."}},"required":["input"],"additionalProperties":false}`)
+var customParameters = jsontext.Value(`{"type":"object","properties":{"input":{"type":"string","description":"The tool's whole input, as freeform text."}},"required":["input"],"additionalProperties":false}`)
 
-func (t *tools) functions(raw json.RawMessage, at, namespace string) ([]any, error) {
+func (t *tools) functions(raw json.RawMessage, at, namespace string) ([]dialect.Tool, error) {
 	var def tool
 	if json.Unmarshal(raw, &def) != nil {
 		return nil, invalid(at, "Each tool must be an object with a type.")
@@ -208,28 +193,25 @@ func (t *tools) functions(raw json.RawMessage, at, namespace string) ([]any, err
 		name = q.flat()
 		t.namespaced[name] = q
 	}
-	function := map[string]any{"name": name}
-	if description := def.description(); description != "" {
-		function["description"] = description
-	}
+	function := dialect.Function{Name: name, Description: def.description()}
 	switch {
 	case def.Type == "custom":
 		t.custom[name] = true
-		function["parameters"] = customParameters
+		function.Parameters = customParameters
 	case !null(def.Parameters):
-		function["parameters"] = def.Parameters
+		function.Parameters = jsontext.Value(def.Parameters)
 	}
 	if def.Type == "function" && !null(def.Strict) {
-		function["strict"] = def.Strict
+		function.Strict = jsontext.Value(def.Strict)
 	}
-	return []any{map[string]any{"type": "function", "function": function}}, nil
+	return []dialect.Tool{dialect.FunctionTool(function)}, nil
 }
 
-func (t *tools) namespace(def tool, at string) ([]any, error) {
+func (t *tools) namespace(def tool, at string) ([]dialect.Tool, error) {
 	if def.Name == "" {
 		return nil, invalid(at+".name", "Missing required parameter: 'tools[].name'.")
 	}
-	var functions []any
+	var functions []dialect.Tool
 	for i, raw := range def.Tools {
 		fs, err := t.functions(raw, fmt.Sprintf("%s.tools[%d]", at, i), def.Name)
 		if err != nil {
@@ -240,14 +222,14 @@ func (t *tools) namespace(def tool, at string) ([]any, error) {
 	return functions, nil
 }
 
-func toolsOf(rawTools, rawChoice json.RawMessage, out map[string]any) (tools, error) {
+func toolsOf(rawTools, rawChoice json.RawMessage, out *dialect.ChatBody) (tools, error) {
 	t := tools{custom: map[string]bool{}, namespaced: map[string]qualified{}, choice: rawChoice}
 	if !null(rawTools) {
 		var list []json.RawMessage
 		if json.Unmarshal(rawTools, &list) != nil {
 			return t, invalid("tools", "tools must be an array of tools.")
 		}
-		var functions []any
+		var functions []dialect.Tool
 		for i, raw := range list {
 			fs, err := t.functions(raw, fmt.Sprintf("tools[%d]", i), "")
 			if err != nil {
@@ -257,38 +239,42 @@ func toolsOf(rawTools, rawChoice json.RawMessage, out map[string]any) (tools, er
 			t.echo = append(t.echo, raw)
 		}
 		if len(functions) > 0 {
-			out["tools"] = functions
+			out.Tools = functions
 		}
 	}
 	if null(rawChoice) {
 		return t, nil
 	}
+	return t, toolChoiceOf(rawChoice, out)
+}
+
+func toolChoiceOf(rawChoice json.RawMessage, out *dialect.ChatBody) error {
 	var mode string
 	if json.Unmarshal(rawChoice, &mode) == nil {
 		if !slices.Contains([]string{"auto", "none", "required"}, mode) {
-			return t, invalid("tool_choice", `tool_choice must be "auto", "none", "required", or a function or custom tool by name.`)
+			return invalid("tool_choice", `tool_choice must be "auto", "none", "required", or a function or custom tool by name.`)
 		}
-		out["tool_choice"] = mode
-		return t, nil
+		out.ToolChoice = dialect.ToolMode(mode)
+		return nil
 	}
 	var named struct{ Type, Name, Namespace string }
 	if json.Unmarshal(rawChoice, &named) != nil {
-		return t, invalid("tool_choice", "tool_choice must be a string or an object with a type.")
+		return invalid("tool_choice", "tool_choice must be a string or an object with a type.")
 	}
 	switch named.Type {
 	case "function", "custom":
 		if named.Name == "" {
-			return t, invalid("tool_choice.name", "Missing required parameter: 'tool_choice.name'.")
+			return invalid("tool_choice.name", "Missing required parameter: 'tool_choice.name'.")
 		}
 		name := named.Name
 		if named.Namespace != "" {
 			name = qualified{namespace: named.Namespace, name: named.Name}.flat()
 		}
-		out["tool_choice"] = map[string]any{"type": "function", "function": map[string]string{"name": name}}
+		out.ToolChoice = dialect.NamedFunction(name)
 	default:
-		return t, unsupported("tool_choice", fmt.Sprintf("A tool_choice of type %s is not supported: Morse takes \"auto\", \"none\", \"required\", or a function or custom tool by name.", named.Type))
+		return unsupported("tool_choice", fmt.Sprintf("A tool_choice of type %s is not supported: Morse takes \"auto\", \"none\", \"required\", or a function or custom tool by name.", named.Type))
 	}
-	return t, nil
+	return nil
 }
 
 type reasoning struct {
@@ -301,7 +287,7 @@ func (r reasoning) summarized() bool {
 	return r.Summary != nil && *r.Summary != "none" || r.GenerateSummary != nil && *r.GenerateSummary != "none"
 }
 
-func reasoningOf(raw json.RawMessage, out map[string]any) (reasoning, error) {
+func reasoningOf(raw json.RawMessage, out *dialect.ChatBody) (reasoning, error) {
 	var r reasoning
 	if null(raw) {
 		return r, nil
@@ -313,7 +299,7 @@ func reasoningOf(raw json.RawMessage, out map[string]any) (reasoning, error) {
 		if !slices.Contains(chat.EffortLadder, *r.Effort) {
 			return r, invalid("reasoning.effort", fmt.Sprintf("reasoning.effort must be one of %s.", strings.Join(chat.EffortLadder, ", ")))
 		}
-		out["reasoning_effort"] = *r.Effort
+		out.ReasoningEffort = *r.Effort
 	}
 	return r, nil
 }
@@ -328,10 +314,10 @@ type format struct {
 	Strict      json.RawMessage `json:"strict"`
 }
 
-func (f format) responseFormat() (map[string]any, error) {
+func (f format) responseFormat() (dialect.ResponseFormat, error) {
 	switch f.Type {
 	case "json_object":
-		return map[string]any{"type": "json_object"}, nil
+		return dialect.JSONObjectFormat{}, nil
 	case "json_schema":
 	default:
 		return nil, unsupported("text.format", fmt.Sprintf("A text.format of type %s is not supported: Morse takes text, json_object, and json_schema.", f.Type))
@@ -342,17 +328,14 @@ func (f format) responseFormat() (map[string]any, error) {
 	if null(f.Schema) {
 		return nil, invalid("text.format.schema", "Missing required parameter: 'text.format.schema'.")
 	}
-	schema := map[string]any{"name": f.Name, "schema": f.Schema}
-	if f.Description != "" {
-		schema["description"] = f.Description
-	}
+	schema := dialect.JSONSchemaFormat{Name: f.Name, Description: f.Description, Schema: jsontext.Value(f.Schema)}
 	if !null(f.Strict) {
-		schema["strict"] = f.Strict
+		schema.Strict = jsontext.Value(f.Strict)
 	}
-	return map[string]any{"type": "json_schema", "json_schema": schema}, nil
+	return schema, nil
 }
 
-func responseFormatOf(raw json.RawMessage, out map[string]any) (json.RawMessage, error) {
+func responseFormatOf(raw json.RawMessage, out *dialect.ChatBody) (json.RawMessage, error) {
 	if null(raw) {
 		return textFormat, nil
 	}
@@ -376,17 +359,17 @@ func responseFormatOf(raw json.RawMessage, out map[string]any) (json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
-	out["response_format"] = responseFormat
+	out.ResponseFormat = responseFormat
 	return text.Format, nil
 }
 
 const openAIDefaultSampling = 1.0
 
-func samplingOf(req request, out map[string]any) {
+func samplingOf(req request, out *dialect.ChatBody) {
 	if req.Temperature != nil && *req.Temperature != openAIDefaultSampling {
-		out["temperature"] = *req.Temperature
+		out.Temperature = req.Temperature
 	}
 	if req.TopP != nil && *req.TopP != openAIDefaultSampling {
-		out["top_p"] = *req.TopP
+		out.TopP = req.TopP
 	}
 }

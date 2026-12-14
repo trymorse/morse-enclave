@@ -207,6 +207,20 @@ var capabilities = map[Provider]capability{
 		refusesDryAccount: true,
 		openAIHost:        true,
 	},
+	// why: this provider keeps every request on OpenUncensored's own GPUs with zero retention (internal/openaihosts), so a
+	// route may name only a model openUncensoredZDRModels in cmd/proxy lists. It answers a dry key with 402
+	// insufficient_quota (https://openuncensored.com/docs, Credits and balance).
+	ProviderOpenUncensored: {
+		kinds:             servedAt{catalog.KindChat: privateOnly},
+		zdrAt:             privateOnly,
+		zdrWhy:            "because OpenUncensored's privacy policy (https://openuncensored.com/privacy, updated 2026-12-10) says its own GPUs keep no record of a request, and runs a request that asks for zero retention only where nothing is kept; this provider sends routing.compliance [\"zdr\"] and routing.only [\"openuncensored\"] in every request's body, which keeps it on OpenUncensored's own GPUs; no account setting replaces them",
+		zdrLink:           "https://openuncensored.com/privacy",
+		zdrLinkChecked:    "2026-12-14",
+		zdrHeld:           HeldRequestHeader,
+		needsKey:          true,
+		refusesDryAccount: true,
+		openAIHost:        true,
+	},
 	// why: Lyber's zero retention covers only the models it serves through Inference.net with ZDR on (Kimi, DeepSeek and
 	// HY4; HY4 Flash is not confirmed), so a route may name only a model lyberZDRModels in cmd/proxy lists. It answers
 	// a dry account with 402 insufficient_credit (https://lyber.ai/docs/api/errors).

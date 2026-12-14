@@ -441,6 +441,30 @@ class SignerTest(Fixture):
         self.last_push(activity_type="pr_merge", actor={"login": ADMIN["login"], "id": 1})
         self.fails(f"FAIL: morse-pins main had a pr_merge by {ADMIN['login']}")
 
+    def test_only_an_account_named_with_pins_admin_is_an_admin(self):
+        # why: the admins' account numbers come from the watcher's own configuration, and a merge by an account it
+        # was not given is refused.
+        self.commit("README", "x")
+        self.last_push(activity_type="pr_merge", actor=ADMIN)
+        code, out = self.door.run(pins_admins=(OTHER_ADMIN["id"],))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"FAIL: morse-pins main had a pr_merge by {ADMIN['login']}", out)
+
+    def test_a_run_given_no_pins_admin_fails_judges_no_push_and_keeps_where_it_stopped(self):
+        # why: a watcher whose configuration lost its admins must say so, not turn each admin's merge into a refused
+        # push that outlives the fix to its configuration.
+        self.passes()
+        judged = self.door.state()["last_push"]
+        self.commit("README", "x")
+        self.last_push(activity_type="pr_merge", actor=ADMIN)
+        code, out = self.door.run(pins_admins=())
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: no --pins-admin names a morse-pins admin, so the pushes to its main cannot be judged", out)
+        self.assertEqual(self.door.state()["last_push"], judged)
+        self.assertEqual(self.door.state()["refused_pushes"], {})
+        self.passes()
+        self.assertNotEqual(self.door.state()["last_push"], judged)
+
     def test_an_admins_direct_push_fails(self):
         self.commit("README", "x")
         self.last_push(actor=ADMIN)
@@ -471,7 +495,7 @@ class SignerTest(Fixture):
         self.passes()
         self.commit("README", "y")
         self.door.activity_edit = lambda events: events[:-1] + [{**events[-1], "activity_type": "force_push", "actor": OTHER_ADMIN}]
-        self.fails("FAIL: morse-pins main had a force_push by justinyshen")
+        self.fails("FAIL: morse-pins main had a force_push by another-admin")
         code, out = self.door.run("--ack-refused", refused)
         self.assertEqual(code, 1, out)
         self.assertIn(f"until --ack-refused {self.door.head()}", out)

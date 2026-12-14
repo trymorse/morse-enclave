@@ -13,6 +13,7 @@ Model and media vendors that serve the developer API, and the Morse Chat app too
 - Morph, `api.morphllm.com`
 - NEAR AI, `cloud-api.near.ai`
 - Novita AI, `api.novita.ai`
+- OpenUncensored, `api.openuncensored.com`
 - Phala, `inference.phala.com`
 - Tinfoil, `inference.tinfoil.sh`
 - Tinfoil's privacy filter, `pii-filter.tinfoil.sh`, which reads the text of a chat that asks for the Privacy Veil, over TLS pinned to the key its attested report binds

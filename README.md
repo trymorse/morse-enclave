@@ -71,10 +71,11 @@ git clone https://github.com/trymorse/morse-records
 git clone https://github.com/trymorse/morse-enclave
 uv run check-door.py --pins morse-pins --records morse-records --enclave morse-enclave \
   --caa-history caa.jsonl --sequence-state state.json \
-  --caa-account letsencrypt.org=<account URI> --caa-account pki.goog=<account URI>
+  --caa-account letsencrypt.org=<account URI> --caa-account pki.goog=<account URI> \
+  --pins-admin <account number>
 ```
 
-To watch both names, add `--name inference.trymorse.ai --name api.morseinference.com`. A `--name` replaces the default, so give `inference.trymorse.ai` too.
+Give `--pins-admin` once for each morse-pins admin you trust to merge to its `main`, by GitHub account number. To watch both names, add `--name inference.trymorse.ai --name api.morseinference.com`. A `--name` replaces the default, so give `inference.trymorse.ai` too.
 
 ## License
 
