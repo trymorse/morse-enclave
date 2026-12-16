@@ -10,7 +10,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"maps"
+	"math"
 	"math/bits"
+	"slices"
 	"time"
 
 	"morse/backend/internal/catalog"
@@ -122,6 +125,28 @@ func (c Conversation) Rendezvous(ids []catalog.EndpointID) catalog.EndpointID {
 	}
 	return winner
 }
+
+// why: each endpoint scores -w/ln(u), u from SHA-256(c, "/weighted/", id) in (0, 1): the draw follows the weights,
+// and one endpoint leaving moves only the conversations it held.
+func (c Conversation) WeightedRendezvous(weights map[catalog.EndpointID]float64) catalog.EndpointID {
+	var winner catalog.EndpointID
+	best := math.Inf(-1)
+	for _, id := range slices.Sorted(maps.Keys(weights)) {
+		w := weights[id]
+		if w <= 0 {
+			continue
+		}
+		sum := sha256.Sum256(slices.Concat(c[:], []byte("/weighted/"), []byte(id)))
+		u := (float64(binary.BigEndian.Uint64(sum[0:8])>>11) + 0.5) / (1 << 53)
+		if score := -w / math.Log(u); score > best {
+			winner, best = id, score
+		}
+	}
+	return winner
+}
+
+// why: a hash of c no draw reads, so the stored key cannot be replayed into one.
+func (c Conversation) Home() [32]byte { return sha256.Sum256(append(c[:], "/ultra-home"...)) }
 
 // Short is bytes 24..32 of c in hex, for logs. No draw reads that slice, so the log names the conversation without
 // giving away where it was placed.

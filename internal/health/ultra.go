@@ -11,8 +11,31 @@ type UltraCall struct {
 	At                    time.Time
 	Model, Endpoint, Exit string
 	VendorCost            money.Micros
-	PodAttempt            string
+	PodAttempt, Pod       string
 	MovableHandBack       bool
+}
+
+// why: the exits ultra_pod_calls admits beside the empty one, for a call that left no pod; enumsql generates
+// is_ultra_pod_exit from UltraPodExitNames.
+const (
+	UltraExitOverflowShare = "overflow_share"
+	UltraExitOutputCap     = "output_cap"
+	UltraExitUnlisted      = "unlisted"
+	UltraExitBreakerOpen   = "breaker_open"
+	UltraExitHandedBack    = "handed_back"
+	UltraExitBusy          = "busy"
+	UltraExitStalled       = "stalled"
+	UltraExitUpstreamFault = "upstream_fault"
+	// why: the worker's slot guard refused the call unsent because its own pod list no longer authorizes the pod
+	// granted, whether lapsed, drained or replaced; a signing outage then reads apart from a pod that fails.
+	UltraExitSlotNotAuthorized = "slot_not_authorized"
+)
+
+func UltraPodExitNames() []string {
+	return []string{
+		UltraExitOverflowShare, UltraExitOutputCap, UltraExitUnlisted, UltraExitBreakerOpen, UltraExitHandedBack,
+		UltraExitBusy, UltraExitStalled, UltraExitUpstreamFault, UltraExitSlotNotAuthorized,
+	}
 }
 
 type UltraPressure struct {

@@ -44,9 +44,12 @@ type Call struct {
 	Efforts []string
 	// Settings are the request fields an API key lets reach the host beside the ones every chat sends, such as
 	// temperature; nil sends none.
-	Settings       []string
-	CacheKey       string
-	CacheSalt      string
+	Settings  []string
+	CacheKey  string
+	CacheSalt string
+	// why: a pod slot's pod changes with the signed pod list, so the worker sends a slot call only to the pod the relay
+	// granted (podpins.Pod.ID); a slot the worker sees holding another pod, or draining, refuses before sending.
+	Pod            string
 	WaitOnPod      bool
 	CarryReasoning bool
 	AdmitsE2EEV21  bool

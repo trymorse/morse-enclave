@@ -45,11 +45,15 @@ V6_VENDOR_FILES = (*V5_VENDOR_FILES, V6_DIR + "phala_server_images.json")
 ROUTES_DIR = "routes/"
 ROUTES_ENVIRONMENTS = ("dev", "prod")
 ROUTES_BASE = re.compile(r"[0-9a-f]{64}\n")
+# sign.yml signs pods/<environment>/pods.json, the list of Ultra pods filling the pod slots an image's routes declare,
+# as a morse-pods-v1 statement over its RFC 8785 bytes, as the enclave's pinsig.VerifyPods reads it. Every path under
+# pods/ is the signer's, as under routes/.
+PODS_DIR = "pods/"
 
 
 def signs(path):
     """Whether sign.yml reads the morse-pins file at path, so that only the publisher may push it."""
-    return path in SIGNED_FILES or path.startswith((ROUTES_DIR, V5_DIR, V6_DIR))
+    return path in SIGNED_FILES or path.startswith((ROUTES_DIR, PODS_DIR, V5_DIR, V6_DIR))
 
 OID = "1.3.6.1.4.1.57264.1."
 ISSUER_V1, ISSUER_V2, BUILD_SIGNER, RUNNER, SOURCE_URI, SOURCE_DIGEST, SOURCE_REF, SOURCE_ID, OWNER, CONFIG_URI, CONFIG_DIGEST, TRIGGER, RUN = (
@@ -213,7 +217,8 @@ def verify_statement(statement, bundle, shards, authorities, policy, rekor):
 
 
 def jcs_sha256(raw):
-    """The sha256 of a vendor pins file's RFC 8785 bytes, as sign.yml's jq -cS writes them for the subset it admits."""
+    """The sha256 of a vendor pins file's or pod list's RFC 8785 bytes, as sign.yml's jq -cS writes them for the subset
+    it admits."""
     canonical = json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -241,6 +246,12 @@ def expected_statement(statement, show, count):
             raise ValueError(f"{ROUTES_DIR}{environment}/base is not 64 lowercase hex digits and a newline")
         routes = f"{ROUTES_DIR}{environment}/routes.json"
         body = {"environment": environment, "base": base[:-1], "files": {routes: hashlib.sha256(show(routes)).hexdigest()}}
+    elif kind == "morse-pods-v1":
+        environment = statement.get("environment")
+        if environment not in ROUTES_ENVIRONMENTS:
+            raise ValueError(f"the pods statement's environment is {environment!r}")
+        pods = f"{PODS_DIR}{environment}/pods.json"
+        body = {"environment": environment, "files": {pods: jcs_sha256(show(pods))}}
     else:
         raise ValueError(f"the statement's type is {kind!r}")
     return {"type": kind, "sequence": count(), "pins_commit": statement.get("pins_commit"), "time": statement.get("time"), **body}

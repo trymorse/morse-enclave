@@ -102,10 +102,12 @@ func (e endpoint) sealed() bool {
 }
 
 type modelsFile struct {
-	Models      []json.RawMessage `json:"models"`
-	Aliases     []Alias           `json:"aliases"`
-	Retired     []Retirement      `json:"retired"`
-	PrivacyVeil json.RawMessage   `json:"privacy_veil"`
+	Models            []json.RawMessage  `json:"models"`
+	Aliases           []Alias            `json:"aliases"`
+	Retired           []Retirement       `json:"retired"`
+	PrivacyVeil       json.RawMessage    `json:"privacy_veil"`
+	Menus             json.RawMessage    `json:"menus"`
+	ModelIDExceptions []ModelIDException `json:"model_id_exceptions"`
 }
 
 type served struct {
@@ -148,6 +150,9 @@ func flatten(data []byte) ([]served, error) {
 	}
 	names, err := aliasNames(file.Aliases, models)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkModelIDs(models, file.Aliases, file.ModelIDExceptions); err != nil {
 		return nil, err
 	}
 	var rts []served

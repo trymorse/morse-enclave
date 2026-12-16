@@ -111,10 +111,24 @@ type Route struct {
 	Flag          string `json:",omitempty"`
 	RebateShare   money.RebateShare
 	EHBPKey       []byte `json:",omitempty"`
+	PodSlot       bool   `json:",omitempty"`
 }
 
 func (rt Route) Upstreams() []Route {
 	return append([]Route{rt}, rt.At(catalog.PlaceFallback, catalog.PlaceUnnamed)...)
+}
+
+// why: podpins takes the slots as a built set, since the routes file is read at the edge.
+func PodSlots(rts []Route) map[catalog.EndpointID]struct{} {
+	slots := map[catalog.EndpointID]struct{}{}
+	for _, rt := range rts {
+		for _, at := range append([]Route{rt}, rt.Beside...) {
+			if at.PodSlot {
+				slots[at.Endpoint] = struct{}{}
+			}
+		}
+	}
+	return slots
 }
 
 func (rt Route) At(places ...catalog.Place) []Route {
@@ -147,8 +161,35 @@ func VideoUploaders(rts []Route) []string {
 	return slices.Compact(names)
 }
 
+// why: each pod slot reaches its pods with its own ingress key, one per origin (MORS-6309's rule), which a release
+// may name before the key is kept: a slot whose key is unset sends nothing, and the rest of the routes still load.
+func SlotKeyEnvs(rts []Route) []string {
+	slot, other := map[string]bool{}, map[string]bool{}
+	for _, served := range rts {
+		for _, rt := range served.Upstreams() {
+			if rt.APIKeyEnv == "" {
+				continue
+			}
+			if rt.PodSlot {
+				slot[rt.APIKeyEnv] = true
+				continue
+			}
+			other[rt.APIKeyEnv] = true
+		}
+	}
+	var names []string
+	for name := range slot {
+		if !other[name] {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 func RequiredEnvs(rts []Route) []string {
-	names := KeyEnvs(rts)
+	optional := SlotKeyEnvs(rts)
+	names := slices.DeleteFunc(KeyEnvs(rts), func(name string) bool { return slices.Contains(optional, name) })
 	if len(VideoUploaders(rts)) > 0 {
 		names = append(names, VideoStoreEnvs...)
 	}

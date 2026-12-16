@@ -2,10 +2,12 @@ package worker
 
 import (
 	"cmp"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"slices"
 
+	"morse/backend/internal/affinity"
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
@@ -124,6 +126,22 @@ func askOf(p protocol, keyCaller bool, req *chat.Request) chatAsk {
 // nothing new. A sealed body (cek) or one the vendor seals is never digested.
 func (o Opening) inTheClear(ask chatAsk) bool { return !o.inEnclave() && ask == askOnBehalf }
 
+// why: MORS-5968. The relay keys an Ultra pod's home by this hash of the head's privacy_veil_partition, so the relay
+// learns which calls share a chat only for a chat a pod could serve.
+func appChat(o Opening, candidates []openedCandidate) affinity.Digest {
+	onPod := func(c openedCandidate) bool {
+		return slices.ContainsFunc(c.routes, func(r chatRoute) bool { return r.UltraPod })
+	}
+	if !o.inEnclave() || o.KeyCaller || !slices.ContainsFunc(candidates, onPod) {
+		return affinity.Digest{}
+	}
+	id, err := base64.RawURLEncoding.DecodeString(o.veilPartition)
+	if err != nil {
+		return affinity.Digest{}
+	}
+	return affinity.AppChat(id)
+}
+
 func (n chatName) reach(p protocol, ask chatAsk, compaction bool, want providerAsk, keyFloor catalog.Tier) ([]chatRoute, error) {
 	if ask == askSealed && n.idOnly {
 		return nil, n.sealedElsewhere()
@@ -196,6 +214,16 @@ func atTier(routes []chatRoute, tier catalog.Tier) []chatRoute {
 }
 
 func (n chatName) sealedOnly() bool { return len(n.plaintext) == 0 && len(n.onBehalf) == 0 }
+
+// why: a key never seals, so its request naming an e2ee-only alias, such as phala/qwen4-35b-a3b-uncensored after
+// MORS-6479's rename, is served as the alias's model id; a login's keeps the alias, which takes only a sealed chat.
+func (w *InProcess) chatFor(model string, keyCaller bool) (chatName, bool) {
+	n, known := w.chats[model]
+	if !known || !keyCaller || !n.alias || !n.sealedOnly() {
+		return n, known
+	}
+	return w.chats[string(n.model)], true
+}
 
 func (n chatName) sealable() bool {
 	return !n.alias && slices.ContainsFunc(n.named, func(r chatRoute) bool { return r.tier.Sealed() })

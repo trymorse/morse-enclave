@@ -71,7 +71,8 @@ func ParseFile(data []byte, defaultMarkup money.Markup) (File, error) {
 		return File{}, err
 	}
 	var file struct {
-		Retired []Retirement `json:"retired"`
+		Retired []Retirement    `json:"retired"`
+		Menus   json.RawMessage `json:"menus"`
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		return File{}, fmt.Errorf("routes file: %w", err)
@@ -80,7 +81,11 @@ func ParseFile(data []byte, defaultMarkup money.Markup) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	return File{Routes: rts, Retired: retired}, nil
+	menus, err := menusOf(file.Menus, rts)
+	if err != nil {
+		return File{}, err
+	}
+	return File{Routes: rts, Retired: retired, Menus: menus}, nil
 }
 
 func parseRoutes(data []byte, defaultMarkup money.Markup) ([]Route, error) {
@@ -144,6 +149,9 @@ func parseRoute(f flatEndpoint, defaultMarkup money.Markup) (Route, error) {
 		return Route{}, fmt.Errorf("model %s endpoint %s: %w", f.model, f.id, err)
 	}
 	rt.ID, rt.Endpoint, rt.Order, rt.Place = f.model, f.id, f.fileOrder, f.place
+	if rt.PodSlot && rt.BaseURL != catalog.PodSlotBase(rt.Endpoint) {
+		return Route{}, fmt.Errorf("model %s endpoint %s: is a pod slot, so its base_url is %s", f.model, f.id, catalog.PodSlotBase(rt.Endpoint))
+	}
 	return rt, nil
 }
 
@@ -216,6 +224,9 @@ func (c common) route(serves Serves) (Route, error) {
 	if err != nil {
 		return Route{}, err
 	}
+	if c.PodSlot != (catalog.IsPodSlotHost(base.Hostname())) || c.PodSlot && up != (Vendor{Provider: ProviderMorseHosted}) {
+		return Route{}, fmt.Errorf("must name pod_slot exactly when it is a %s endpoint whose base_url is a pod slot placeholder", ProviderMorseHosted)
+	}
 	retention, err := parseRetention(c.Retention)
 	if err != nil {
 		return Route{}, err
@@ -249,6 +260,7 @@ func (c common) route(serves Serves) (Route, error) {
 		Upstream:      up,
 		BaseURL:       strings.TrimRight(c.BaseURL, "/"),
 		EHBPKey:       ehbpKey,
+		PodSlot:       c.PodSlot,
 		Host:          base.Hostname(),
 		UpstreamModel: c.UpstreamModel,
 		APIKeyEnv:     c.APIKeyEnv,

@@ -37,6 +37,7 @@ func attachFallbacks(admission *ChatAdmission, surviving []openedCandidate, prim
 		admission.Fallbacks[i] = ChatFallback{
 			Model:       c.model,
 			Candidates:  endpointsOf(c.routes),
+			LastResort:  lastResorts(c.routes),
 			OnBehalf:    c.routes[0].onBehalf,
 			RequestedAt: c.requestedAt,
 		}
@@ -110,7 +111,7 @@ func (w *InProcess) narrowCandidates(modelIDs []string, c candidateOpenCtx) (sur
 }
 
 func (w *InProcess) narrowOneCandidate(idx int, rawModel string, c candidateOpenCtx) (openedCandidate, error) {
-	name, known := w.chats[rawModel]
+	name, known := w.chatFor(rawModel, c.o.KeyCaller)
 	if !known {
 		return openedCandidate{}, apierr.ErrModelNotFound
 	}

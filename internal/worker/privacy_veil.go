@@ -46,6 +46,7 @@ type PrivacyVeil struct {
 	mu         sync.Mutex
 	scanning   int
 	failures   map[VeilFailure]int
+	heldIn     map[string]int
 	unknown    int
 	backlog    int
 	replyScans ReplyScans
@@ -109,6 +110,23 @@ func (p *PrivacyVeil) failed(f VeilFailure) {
 		p.failures = map[VeilFailure]int{}
 	}
 	p.failures[f]++
+}
+
+func (p *PrivacyVeil) selfCheckIn(field string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.heldIn == nil {
+		p.heldIn = map[string]int{}
+	}
+	p.heldIn[field]++
+}
+
+func (p *PrivacyVeil) SelfChecks() map[string]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	counts := p.heldIn
+	p.heldIn = nil
+	return counts
 }
 
 // Failures takes the counts of Veils that failed since it last ran, by reason: the chats the Veil could not serve. The
@@ -448,7 +466,8 @@ func (o *openedChat) applyVeil(ctx context.Context, w *InProcess, rw http.Respon
 	if err != nil {
 		return fail(VeilMalformed)
 	}
-	if veil.HoldsJSON(veiled.Forwarded()) {
+	if field, held := veil.HoldsJSON(veiled.Forwarded()); held {
+		pv.selfCheckIn(field)
 		return fail(VeilSelfCheck)
 	}
 	o.call.Request, v.veil, m.Millis = veiled, veil, w.now().Sub(started).Milliseconds()
@@ -483,8 +502,13 @@ func (o *openedChat) keepReply(w *InProcess, rv *replyVeil) {
 
 // egressRefused ends a run whose sender's final body still held a detail, so nothing was sent. The Veil failed on
 // Morse's side, and the vendor's health is not judged by it.
-func (o *openedChat) egressRefused(w *InProcess, rw *replyWriter, ran Measured) Measured {
+func (o *openedChat) egressRefused(w *InProcess, rw *replyWriter, ran Measured, refused error) Measured {
 	w.privacyVeil.failed(VeilSelfCheck)
+	field := privacyveil.HeldInOther
+	if leak, ok := errors.AsType[*privacyveil.Leak](refused); ok {
+		field = leak.Field
+	}
+	w.privacyVeil.selfCheckIn(field)
 	if rw.phase() == keptAlive {
 		es := &eventStream{w: rw, rc: http.NewResponseController(rw)}
 		_ = es.events(o.reply().Failed(errVeilUnavailable))

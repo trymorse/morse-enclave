@@ -175,20 +175,24 @@ func (a *admitted) take(h Handle) { a.handle = h }
 type ChatFallback struct {
 	Model       catalog.ModelID
 	Candidates  []catalog.EndpointID
-	OnBehalf    bool `json:",omitempty"`
-	RequestedAt int  `json:",omitempty"`
+	LastResort  []catalog.EndpointID `json:",omitempty"`
+	OnBehalf    bool                 `json:",omitempty"`
+	RequestedAt int                  `json:",omitempty"`
 }
 
 type ChatAdmission struct {
 	admitted
 	Model          catalog.ModelID
 	Candidates     []catalog.EndpointID
-	Fallbacks      []ChatFallback `json:",omitempty"`
-	PrimaryRefusal *apierr.Error  `json:",omitempty"`
+	LastResort     []catalog.EndpointID `json:",omitempty"`
+	Fallbacks      []ChatFallback       `json:",omitempty"`
+	PrimaryRefusal *apierr.Error        `json:",omitempty"`
 	// Affinity is the conversation digest of an unsealed sk_ request (affinity.DigestOf), and zero for every other
 	// request.
-	Affinity    affinity.Digest `json:",omitzero"`
-	ByOpening   bool            `json:",omitempty"`
+	Affinity  affinity.Digest `json:",omitzero"`
+	ByOpening bool            `json:",omitempty"`
+	// why: MORS-5968. AppChat is affinity.AppChat of a sealed app chat's random id, which only Ultra pod placement reads.
+	AppChat     affinity.Digest `json:",omitzero"`
 	MaxPrice    money.PriceCap  `json:",omitzero"`
 	OnBehalf    bool
 	PromptSize  int
@@ -272,7 +276,10 @@ type PodGrant struct {
 func (g PodGrant) IsZero() bool { return len(g.Supported) == 0 }
 
 type ChatGrant struct {
-	Endpoints     []catalog.EndpointID
+	Endpoints []catalog.EndpointID
+	// why: tried after Endpoints only when every try there was a pod slot refusing the call unsent, so a sent busy or
+	// failed call keeps its ordinary retries and these carriers' circuits keep their cooldown.
+	SlotBackups   []catalog.EndpointID `json:",omitempty"`
 	PromptBound   int
 	OutputLimit   int
 	ReasoningCap  int
@@ -282,6 +289,7 @@ type ChatGrant struct {
 	Sample        bool
 	CacheKeys     map[catalog.EndpointID]string `json:",omitempty"`
 	CacheSalt     string                        `json:",omitempty"`
+	Pods          map[catalog.EndpointID]string `json:",omitempty"`
 	PodDefaults   bool                          `json:",omitempty"`
 	PodScheduling PodGrant                      `json:",omitzero"`
 	KeyPrice      *money.Price                  `json:",omitempty"`

@@ -82,6 +82,31 @@
       "name": "confidential-model-router v0.0.184",
       "digest": "949157686c08473b45b4120a8913a8fbdb9791298034deeea50c1e4aeef3fa9a",
       "measurement": "20311ea83553d4c04ad1c4e546da4134253c4b250eae002300e0c4d55a0702df90daa14e8735a46c91a6531a8806f4a8"
+    },
+    {
+      "name": "confidential-model-router v0.0.186",
+      "digest": "c02416cc053d3922efaf370d5af6eb3627e62be364b00c3107315e5b28b4f1aa",
+      "measurement": "5a6d42dc08b9550d10a7598da27b8e685615f0016bf74b2999998fffb999ef10893f03bec9dbb8536a9a9b1e55aca1fb"
+    },
+    {
+      "name": "confidential-model-router v0.0.187",
+      "digest": "a05d30a7f06d1e0603f3e03e4ef6f57c48ae92b328e586ccb971f110bcbd9bbc",
+      "measurement": "e1473e0289be2318f88da49d4112c826a0a820c415951816c90274a62286e81a1090ec40ae964a063d9eb3aeafbe48fc"
+    },
+    {
+      "name": "confidential-model-router v0.0.188",
+      "digest": "3e39cabdaeab8006793bc65ea748bdd97f024580bd2e5b199f36e0734d3a60fd",
+      "measurement": "0ba56fa52406b4d505ba3d161e217659b93f28b3b4378329e76cd993abd920b47cd5ba37a67ce201465f3c5bfa16e676"
+    },
+    {
+      "name": "confidential-model-router v0.0.189",
+      "digest": "ddfc92c76ad042c6de726d9f85246ab3d3e61240c76fc47167f05896d7fc9bc4",
+      "measurement": "b3fb47894c7533eb822925b8cfb448b17c507761f85eb7de761a0c00b4d752baa99d73bca87dbaff099f16b4bce6881a"
+    },
+    {
+      "name": "confidential-model-router v0.0.190",
+      "digest": "153e5155df8a8c0718fa13ec653530f995c7813e1d6b6d10760cde36204649b8",
+      "measurement": "baa27c58adc1ae38cb8c940e6a74637b9e261df70279df74a422f6505b4f36c1458ffacc4634cc28bb1ffa5738a45507"
     }
   ],
   "policy": "0x30000",

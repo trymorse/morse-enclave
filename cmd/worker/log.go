@@ -20,6 +20,7 @@ import (
 	"morse/backend/internal/health"
 	"morse/backend/internal/keypool"
 	"morse/backend/internal/phala"
+	"morse/backend/internal/podpins"
 	"morse/backend/internal/routesdata"
 	"morse/backend/internal/tinfoil"
 	"morse/backend/internal/vendorpins"
@@ -59,6 +60,8 @@ const (
 	vendorPinsFailed
 	vendorPinsWouldSwap
 	vendorPinsSwapped
+	podPinsFailed
+	podPinsSwapped
 	routesDataNothingOffered
 	routesDataRefused
 	routesDataWouldLoad
@@ -112,6 +115,8 @@ var messages = [...]struct {
 	vendorPinsFailed:          {"vendor pins release refused, active set kept", slog.LevelWarn},
 	vendorPinsWouldSwap:       {"vendor pins would swap (log mode, nothing swapped)", slog.LevelInfo},
 	vendorPinsSwapped:         {"vendor pins swapped", slog.LevelInfo},
+	podPinsFailed:             {"pod list refused, active pods kept", slog.LevelWarn},
+	podPinsSwapped:            {"pod list swapped", slog.LevelInfo},
 	routesDataNothingOffered:  {"routes data: the host offered no routes file (log mode), serving the image's own", slog.LevelInfo},
 	routesDataRefused:         {"routes file refused (log mode), serving the image's own", slog.LevelWarn},
 	routesDataWouldLoad:       {"routes would load (log mode, nothing loaded)", slog.LevelInfo},
@@ -278,6 +283,20 @@ func (l *logger) vendorPins(e vendorpins.Event) {
 		pins = append(pins, slog.String("err", e.Err.Error()))
 	}
 	l.log(m, fields{Pins: pins})
+}
+
+// why: a list's sequence and pod addresses are on the public statements branch, so they may leave the enclave as
+// they are.
+func (l *logger) podPins(e podpins.Event) {
+	pins := []slog.Attr{slog.Uint64("active", e.From)}
+	switch e.Kind {
+	case podpins.Swapped:
+		l.log(podPinsSwapped, fields{Pins: append(pins, slog.Uint64("list", e.To), slog.String("diff", e.Diff))})
+	case podpins.Failed:
+		l.log(podPinsFailed, fields{Pins: append(pins, slog.String("err", e.Err.Error()))})
+	default:
+		panic(fmt.Sprintf("podpins event kind %d", e.Kind))
+	}
 }
 
 // why: Phala's gateway lists the model and session id to anyone, and the line comes from the background refresh,

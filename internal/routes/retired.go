@@ -16,6 +16,7 @@ type Retirement struct {
 type File struct {
 	Routes  []Route
 	Retired map[string]string
+	Menus   Menus
 }
 
 func retiredNames(list []Retirement, rts []Route) (map[string]string, error) {

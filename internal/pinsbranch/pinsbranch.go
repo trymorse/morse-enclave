@@ -31,6 +31,9 @@ const (
 	RawURL = "https://raw.githubusercontent.com/trymorse/morse-pins"
 	// Branch is the one branch sign.yml writes.
 	Branch = "refs/heads/statements/images"
+	// why: the branch the signer signs from; a statement whose pins_commit is no longer its head was signed for a
+	// past state of the pins.
+	Main = "refs/heads/main"
 	// MaxCandidates is how many index entries a reader walks.
 	MaxCandidates = 10
 
@@ -64,38 +67,72 @@ type Candidate struct {
 
 // Tip returns the commit Branch points at, from the git smart-HTTP ref advertisement.
 func (r Reader) Tip(ctx context.Context) (string, error) {
-	git := r.Git
-	if git == "" {
-		git = GitURL
+	tips, err := r.Heads(ctx, Branch)
+	if err != nil {
+		return "", err
 	}
+	return tips[0], nil
+}
+
+// why: one advertisement names every head at one moment, so a reader that compares the statements branch with Main
+// reads both from the same answer.
+func (r Reader) Heads(ctx context.Context, names ...string) ([]string, error) {
+	advertised, err := r.Refs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return pick(r.git(), advertised, names)
+}
+
+func (r Reader) git() string {
+	if r.Git == "" {
+		return GitURL
+	}
+	return r.Git
+}
+
+// why: a reader learns where Main is from an advertisement even when it lacks another head.
+func (r Reader) Refs(ctx context.Context) (map[string]string, error) {
+	git := r.git()
 	body, err := r.get(ctx, git+"/info/refs?service=git-upload-pack", maxRefs)
 	if err != nil {
-		return "", fmt.Errorf("read the tip of %s: %w", Branch, err)
+		return nil, fmt.Errorf("read the tip of %s: %w", Branch, err)
 	}
 	lines := bufio.NewReader(bytes.NewReader(body))
 	if first, err := readPkt(lines); err != nil || string(first) != "# service=git-upload-pack\n" {
-		return "", fmt.Errorf("read the tip of %s: %s does not speak git smart HTTP", Branch, git)
+		return nil, fmt.Errorf("read the tip of %s: %s does not speak git smart HTTP", Branch, git)
 	}
 	if flush, err := readPkt(lines); err != nil || flush != nil {
-		return "", fmt.Errorf("read the tip of %s: %s sent no flush after its service line", Branch, git)
+		return nil, fmt.Errorf("read the tip of %s: %s sent no flush after its service line", Branch, git)
 	}
+	advertised := map[string]string{}
 	for {
 		line, err := readPkt(lines)
 		if err != nil {
-			return "", fmt.Errorf("read the tip of %s: %w", Branch, err)
+			return nil, fmt.Errorf("read the tip of %s: %w", Branch, err)
 		}
 		if line == nil {
-			return "", fmt.Errorf("%s advertises no %s", git, Branch)
+			return advertised, nil
 		}
 		line, _, _ = bytes.Cut(bytes.TrimSuffix(line, []byte("\n")), []byte{0})
 		sha, name, ok := strings.Cut(string(line), " ")
 		if !ok || !commitPattern.MatchString(sha) {
-			return "", fmt.Errorf("read the tip of %s: a ref line reads %q", Branch, line)
+			return nil, fmt.Errorf("read the tip of %s: a ref line reads %q", Branch, line)
 		}
-		if name == Branch {
-			return sha, nil
-		}
+		advertised[name] = sha
 	}
+}
+
+func pick(git string, advertised map[string]string, names []string) ([]string, error) {
+	tips := make([]string, len(names))
+	for i, name := range names {
+		sha, ok := advertised[name]
+		if !ok {
+			return nil, fmt.Errorf("%s advertises no %s", git, name)
+		}
+		tips[i] = sha
+	}
+	return tips, nil
 }
 
 // Index reads <dir>/index.json at commit, the order a reader offers candidates in. The format is the one
@@ -132,9 +169,18 @@ func ParseIndex(raw []byte, dir string) ([]Candidate, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s/index.json: entry %d: %w", dir, i, err)
 		}
+		if i > 0 && !before(c, candidates[i-1]) {
+			return nil, fmt.Errorf("%s/index.json: entry %d has sequence %d, not below the %d before it", dir, i, c.Sequence, candidates[i-1].Sequence)
+		}
 		candidates = append(candidates, c)
 	}
 	return candidates[:min(len(candidates), MaxCandidates)], nil
+}
+
+// why: a list signed again with nothing changed keeps its sequence and is listed before its earlier signing; one
+// sequence's names differ only in their fixed-width UTC stamp, so the earlier name is the earlier signing.
+func before(c, prev Candidate) bool {
+	return c.Sequence < prev.Sequence || c.Sequence == prev.Sequence && c.Name < prev.Name
 }
 
 func parseEntry(raw json.RawMessage, dir string) (Candidate, error) {

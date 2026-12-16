@@ -28,10 +28,12 @@ from github_read import read_github
 # sign.yml also sign a morse-vendor-pins-v5 statement (trymorse/morse-pins#4). 7ef5ee9b is the tree of 87c140bc, which
 # makes sign.yml also sign a morse-pods-v1 statement for each pods/<environment>/ (trymorse/morse-pins#5). 8f2fea22 also
 # runs check.yml and allowlist.yml on a push to the publish branch, where morse-publisher[bot] tests a change to .github
-# before it moves main.
+# before it moves main. 13e6c109 makes sign.yml run on every push to main and every 15 minutes, sign only the statements
+# not already current, and sign a pod list again for each new commit of main and once its newest signing is an hour old.
 SIGNER_TREES = {"b06ce985178151ac41cc22a84b2b8a7d033b2f80", "9871adfbf1660c9419281712f79b48081537095f",
                 "e7b5724b3044e990652981f9ec450a58b19bf42b", "71ae547f1d2348880fcef71d2f1e6e10d5c15019",
-                "7ef5ee9b57fa06adc58d795745ddbb3732e11941", "8f2fea22e3d4ac8c3073af1e554bc7b7da9d54ac"}
+                "7ef5ee9b57fa06adc58d795745ddbb3732e11941", "8f2fea22e3d4ac8c3073af1e554bc7b7da9d54ac",
+                "13e6c109c4c2281e6cf2fe713d6fd4f7b6c6fca2"}
 SIGNER_WORKFLOW = ".github/workflows/sign.yml"
 STATEMENTS_REF = "origin/statements/images"
 GITHUB_API = "https://api.github.com/"
@@ -199,7 +201,7 @@ def statement_refusals(pins_dir, path, raw, signed):
         if key == "sequence":
             failures.append(f"{path} has sequence {statement.get(key)}, not the commit count {expected.get(key)} of {commit}")
         elif key in ("images", "files"):
-            source = "enclave_pins.json" if key == "images" else "the routes file" if statement.get("type") == "morse-routes-v1" else "the vendor pins files"
+            source = "enclave_pins.json" if key == "images" else {"morse-routes-v1": "the routes file", "morse-pods-v1": "the pod list"}.get(statement.get("type"), "the vendor pins files")
             failures.append(f"{path} lists other {key} than {source} at {commit} give it")
         else:
             failures.append(f"{path} has {key} {statement.get(key)!r}, not {expected.get(key)!r}")

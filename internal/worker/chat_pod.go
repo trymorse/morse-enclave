@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"slices"
 
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/podstate"
@@ -15,10 +16,13 @@ func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool)
 		c.Request = o.candidateRequest()
 	}
 	c.RouteEffort, c.Efforts, c.OutputLimit = r.DefaultReasoningEffort, r.ReasoningEfforts, r.clamp(g.OutputLimit, o.asked)
-	c.CacheKey, c.CacheSalt = o.cacheKey(r, g), g.CacheSalt
+	c.CacheKey, c.CacheSalt, c.Pod = o.cacheKey(r, g), g.CacheSalt, g.Pods[r.endpoint]
 	support, schedules := g.PodScheduling.supportFor(r.endpoint)
 	c.WaitOnPod = schedules && support.AcceptsWaitField && (last || g.PodScheduling.KeepOnPod)
 	c = o.withPodDefaults(r, g, c)
+	if r.lastResort() {
+		c.Settings = slices.DeleteFunc(slices.Clone(c.Settings), func(name string) bool { return slices.Contains(r.sentWithout, name) })
+	}
 	a := attempt{route: r, call: c, promptBound: g.PromptBound, veil: o.veil.reply(), usageCost: o.usageCost(g)}
 	a.endsOnHandBack = g.PodScheduling.PodOnly && c.WaitOnPod
 	a.skipHandBack = schedules && (!last && !g.PodScheduling.KeepOnPod || a.endsOnHandBack)

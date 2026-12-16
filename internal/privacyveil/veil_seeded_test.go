@@ -227,3 +227,79 @@ func TestSeededPrivacyVeilWildcardReleaseNeverRevealsCardOrSecret(t *testing.T) 
 		t.Fatal("wildcard release must never allow Card or Secret")
 	}
 }
+
+// why: #3119 and #3120 refused chats with self_check when a detail was also a setting the sender forwards as written.
+func settingsVeil() *Veil {
+	return seededVeilOf([]string{"Jane Doe was born in 2000"}, map[string]Type{"Jane Doe": Name, "2000": Date})
+}
+
+const veiledMessages = `"messages":[{"role":"user","content":"[NAME_1] was born in [DATE_1]"}]`
+
+func TestSeededPrivacyVeilChecksSkipEachSettingTheSenderForwardsAsWritten(t *testing.T) {
+	v := settingsVeil()
+	for _, setting := range []string{
+		`"max_tokens":2000`, `"max_completion_tokens":2000`, `"max_output_tokens":2000`, `"n":2000`, `"seed":2000`,
+		`"temperature":2000`, `"top_p":2000`, `"top_k":2000`, `"min_p":2000`, `"frequency_penalty":2000`,
+		`"presence_penalty":2000`, `"repetition_penalty":2000`, `"logit_bias":{"2000":-100}`, `"reasoning_effort":"2000"`,
+		`"parallel_tool_calls":2000`, `"stream":2000`, `"stream_options":{"include_usage":2000}`, `"store":2000`,
+		`"pod_only":2000`, `"provider":{"order":["Jane Doe"],"max_price":{"prompt":2000}}`,
+		`"prompt_cache_key":"Jane Doe 2000"`, `"cache_salt":"Jane Doe"`,
+		`"generationConfig":{"maxOutputTokens":2000,"candidateCount":2000,"seed":2000,"temperature":2000,"topP":2000,"topK":2000,"presencePenalty":2000,"frequencyPenalty":2000,"thinkingConfig":{"thinkingBudget":2000}}`,
+	} {
+		body := []byte("{" + veiledMessages + "," + setting + "}")
+		if field, held := v.HoldsJSON(body); held {
+			t.Errorf("HoldsJSON(%s) = %q, want no detail held: the setting is forwarded as written", setting, field)
+		}
+		if err := v.Egress(body); err != nil {
+			t.Errorf("Egress(%s) = %v, want it sent", setting, err)
+		}
+	}
+}
+
+func TestSeededPrivacyVeilChecksNameOnlyAFieldMorseWrites(t *testing.T) {
+	v := settingsVeil()
+	for body, want := range map[string]string{
+		`{"messages":[{"role":"user","content":"Jane Doe"}],"max_tokens":2000}`:                         "messages",
+		`{` + veiledMessages + `,"tool_choice":{"type":"function","note":"Jane Doe"}}`:                  "tool_choice",
+		`{` + veiledMessages + `,"stop":["2000"]}`:                                                      "stop",
+		`{` + veiledMessages + `,"generationConfig":{"maxOutputTokens":2000,"stopSequences":["2000"]}}`: "generationConfig",
+		`{` + veiledMessages + `,"Jane Doe":"2000"}`:                                                    HeldInOther,
+		`{` + veiledMessages + `,"user":"Jane Doe"}`:                                                    HeldInOther,
+		`["Jane Doe"]`:      HeldInBody,
+		`not json Jane Doe`: HeldInBody,
+	} {
+		field, held := v.HoldsJSON([]byte(body))
+		if !held || field != want {
+			t.Errorf("HoldsJSON(%s) = %q, %t, want %q", body, field, held, want)
+		}
+		var leak *Leak
+		if err := v.Egress([]byte(body)); !errors.As(err, &leak) || !errors.Is(err, ErrLeak) || leak.Field != want {
+			t.Errorf("Egress(%s) = %v, want a leak in %q", body, err, want)
+		}
+	}
+}
+
+func TestSeededPrivacyVeilChecksReadTheMessagesButNeverTheSettings(t *testing.T) {
+	v := settingsVeil()
+	settings := []string{`"max_tokens":2000`, `"max_completion_tokens":2000`, `"seed":2000`, `"n":2000`,
+		`"temperature":2000`, `"top_p":2000`, `"prompt_cache_key":"Jane Doe"`, `"cache_salt":"2000"`,
+		`"logit_bias":{"2000":1}`, `"generationConfig":{"maxOutputTokens":2000}`}
+	said := []string{"[NAME_1] was born in [DATE_1]", "Jane Doe was born in [DATE_1]", "[NAME_1] was born in 2000", "Jane Doe"}
+	for seed := range uint64(200) {
+		r := rand.New(rand.NewPCG(seed, seed^0x5e771))
+		fields := []string{}
+		for _, i := range r.Perm(len(settings))[:r.IntN(len(settings)+1)] {
+			fields = append(fields, settings[i])
+		}
+		text := said[r.IntN(len(said))]
+		content, _ := json.Marshal(text)
+		fields = append(fields, `"messages":[{"role":"user","content":`+string(content)+`}]`)
+		r.Shuffle(len(fields), func(i, j int) { fields[i], fields[j] = fields[j], fields[i] })
+		body := "{" + strings.Join(fields, ",") + "}"
+		field, held := v.HoldsJSON([]byte(body))
+		wantHeld := text != said[0]
+		if held != wantHeld || held && field != "messages" {
+			t.Fatalf("seed %d: HoldsJSON(%s) = %q, %t, want held %t in messages", seed, body, field, held, wantHeld)
+		}
+	}
+}

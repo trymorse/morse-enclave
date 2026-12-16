@@ -67,16 +67,19 @@ type legEnd struct {
 // (upstream.WithRace), so the vendor is not paid for a call the client can never see.
 func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute, g ChatGrant, rw *replyWriter, receiptID string) legEnd {
 	var claim atomic.Pointer[leg]
-	silent := make(chan *leg, len(granted))
-	ended := make(chan legEnd, len(granted))
+	silent := make(chan *leg, len(granted)+len(o.slotBackups))
+	ended := make(chan legEnd, len(granted)+len(o.slotBackups))
 	opened := time.Now()
 	var flying []*leg
 	var won, stood, panicked *legEnd
 	var failed []legEnd
 	next, retries, hedges := 0, 0, 0
 	retriedAlone := false
+	slotRefusedOnly := true
+	// why: a last resort drops a setting the chat asked for, so it waits for the routes before it to fail and never
+	// races one that is only silent.
 	races := func(i int) bool {
-		return g.PodScheduling.IsZero() && i < len(granted) && granted[i].hedge(o.call).Races()
+		return g.PodScheduling.IsZero() && i < len(granted) && !granted[i].lastResort() && granted[i].hedge(o.call).Races()
 	}
 	oneTier := singleTier(granted)
 	if oneTier {
@@ -117,6 +120,9 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			tryCtx = upstream.WithCallClock(tryCtx, l.clock)
 		}
 		l.rw.Header().Set(HeaderTier, l.a.route.tier.String())
+		if l.a.route.lastResort() {
+			l.rw.Header().Set(HeaderDroppedParameters, strings.Join(slices.Concat(o.droppedParameters, l.a.route.sentWithout), ", "))
+		}
 		if receiptID != "" {
 			tryCtx = upstream.WithPeerSPKI(tryCtx, func(spki string) {
 				l.tlsSPKI.Store(&spki)
@@ -165,6 +171,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			case end.rw.phase() == lost:
 			case end.failedOver():
 				failed = append(failed, end)
+				slotRefusedOnly = slotRefusedOnly && errors.Is(end.got.callErr, podstate.ErrSlotRefused)
 				if g.RetryAlone && !isV21(o.protocol.params) && len(granted) == 1 && !retriedAlone && retriesAlone[health.RetryOutcome(end.got.callErr, end.m.Health.Outcome)] && time.Since(end.opened) < aloneRetryWithin {
 					retriedAlone = true
 					select {
@@ -178,6 +185,10 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			}
 		}
 		switch {
+		case claim.Load() == nil && stood == nil && panicked == nil && len(flying) == 0 && next == len(granted) && slotRefusedOnly && len(o.slotBackups) > 0:
+			granted, o.slotBackups = append(slices.Clip(granted), o.slotBackups...), nil
+			retries++
+			start(RoleFailover)
 		case claim.Load() != nil, stood != nil, panicked != nil, next == len(granted):
 		case len(flying) == 0:
 			retries++

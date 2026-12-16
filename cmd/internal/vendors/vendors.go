@@ -1,8 +1,10 @@
 package vendors
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"morse/backend/internal/anthropic"
@@ -21,6 +23,7 @@ import (
 	"morse/backend/internal/openairesponses"
 	"morse/backend/internal/parallel"
 	"morse/backend/internal/phala"
+	"morse/backend/internal/podpins"
 	"morse/backend/internal/productimage"
 	"morse/backend/internal/routes"
 	"morse/backend/internal/runware"
@@ -59,6 +62,7 @@ type Deps struct {
 	Gates               *Gates
 	Pools               map[string]*keypool.Pool
 	OnResearchUnwrapped func()
+	Pods                *podpins.Table
 }
 
 func (d Deps) poolFor(rt routes.Route) *keypool.Pool {
@@ -228,8 +232,12 @@ type Keys map[string]string
 
 func ReadKeys(rts []routes.Route, getenv func(string) string) (Keys, error) {
 	keys := Keys{}
+	optional := routes.SlotKeyEnvs(rts)
 	for _, name := range routes.KeyEnvs(rts) {
 		key := getenv(name)
+		if key == "" && slices.Contains(optional, name) {
+			continue
+		}
 		if key == "" {
 			return nil, fmt.Errorf("routes.json names api_key_env %s, which is unset", name)
 		}
@@ -243,7 +251,11 @@ func ReadKeys(rts []routes.Route, getenv func(string) string) (Keys, error) {
 
 func ReadPools(rts []routes.Route, getenv func(string) string, opts ...keypool.Option) (map[string]*keypool.Pool, error) {
 	pools := map[string]*keypool.Pool{}
+	optional := routes.SlotKeyEnvs(rts)
 	for _, name := range routes.KeyEnvs(rts) {
+		if getenv(name) == "" && slices.Contains(optional, name) {
+			continue
+		}
 		if getenv(name) == "" {
 			return nil, fmt.Errorf("routes.json names api_key_env %s, which is unset", name)
 		}
@@ -258,8 +270,12 @@ func ReadPools(rts []routes.Route, getenv func(string) string, opts ...keypool.O
 
 func ReadPoolsEnviron(rts []routes.Route, environ []string, opts ...keypool.Option) (map[string]*keypool.Pool, error) {
 	pools := map[string]*keypool.Pool{}
+	optional := routes.SlotKeyEnvs(rts)
 	for _, name := range routes.KeyEnvs(rts) {
 		slots, err := keypool.LoadEnviron(environ, name)
+		if errors.Is(err, keypool.ErrUnset) && slices.Contains(optional, name) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("routes.json api_key_env %s: %w", name, err)
 		}
@@ -378,6 +394,14 @@ func xaiProvider(rt routes.Route, _ routes.Chat, key string, d Deps) chat.Provid
 
 func openAIHostProvider(rt routes.Route, c routes.Chat, key string, d Deps) chat.Provider {
 	host := openAIHosts[rt.Upstream.(routes.Vendor).Provider]
+	if rt.PodSlot && key == "" {
+		return podpins.UnkeyedSlot{Endpoint: rt.Endpoint, KeyEnv: rt.APIKeyEnv}
+	}
+	if rt.PodSlot {
+		return podpins.NewSlotChat(rt.Endpoint, d.Pods, func(base string, to []byte) chat.Provider {
+			return host.NewEHBPChat(base, key, rt.UpstreamModel, to, c.Fixes, d.Client)
+		})
+	}
 	if rt.EHBPKey != nil {
 		return host.NewEHBPChat(rt.BaseURL, key, rt.UpstreamModel, rt.EHBPKey, c.Fixes, d.Client)
 	}

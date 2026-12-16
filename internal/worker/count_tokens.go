@@ -52,7 +52,7 @@ func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
-	name, known := w.chats[req.Model]
+	name, known := w.chatFor(req.Model, o.KeyCaller)
 	if !known {
 		return nil, apierr.ErrModelNotFound
 	}

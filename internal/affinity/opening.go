@@ -29,6 +29,15 @@ func DigestOf(req *chat.Request) (Digest, bool) {
 	return d, !d.IsZero()
 }
 
+// why: MORS-5968. A sealed app chat is named by the random id its app keeps for it, never by what it says; the tag
+// keeps it apart from every digest DigestOf gives.
+func AppChat(id []byte) Digest {
+	if len(id) < minPartition {
+		return Digest{}
+	}
+	return tagged("app-chat", string(id))
+}
+
 func OptedOut(req *chat.Request) bool {
 	key, ok := stringField(req, "prompt_cache_key")
 	return ok && key == ""

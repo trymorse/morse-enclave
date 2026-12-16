@@ -61,7 +61,8 @@ type chatRoute struct {
 	aliased              bool
 	smallerHost          bool
 	// onBehalf marks a route derived from a sealed one for a key's plaintext chat, which the relay re-derives.
-	onBehalf bool
+	onBehalf    bool
+	sentWithout []string
 }
 
 func (c Chat) route(model catalog.ModelID, vendor Model) chatRoute {
@@ -103,6 +104,7 @@ type openedChat struct {
 	cuts
 	routes            []chatRoute
 	first             chatRoute
+	slotBackups       []chatRoute
 	candidates        []openedCandidate
 	primaryModel      catalog.ModelID
 	fallbackFrom      string
@@ -281,10 +283,10 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	attachments, attachmentBytes, _ := oc.call.Attachments()
 	promptSize := oc.call.Size()
 	admission := ChatAdmission{
-		Model: firstCand.model, Candidates: endpointsOf(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
+		Model: firstCand.model, Candidates: endpointsOf(routes), LastResort: lastResorts(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
 		PromptSize: promptSize, PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, fitsSmallerHost(surviving, promptSize)), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
 		Stream: req.Stream, Compaction: compaction, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
-		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly,
+		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly, AppChat: appChat(o, surviving),
 	}
 	if multiModel {
 		attachFallbacks(&admission, surviving, primaryErr)
@@ -515,7 +517,11 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	if !ok {
 		return unrunnable(reply)
 	}
-	granted, ok := grantedFrom(cand.routes, cg.Endpoints)
+	granted, ok := grantedFrom(cand.routes, slices.Concat(cg.Endpoints, cg.SlotBackups))
+	ok = ok && len(cg.Endpoints) > 0
+	if ok {
+		granted, o.slotBackups = granted[:len(cg.Endpoints)], granted[len(cg.Endpoints):]
+	}
 	if !ok || cg.PromptBound <= 0 || cg.OneAttempt && !w.oneAttempt {
 		return unrunnable(reply)
 	}
@@ -570,7 +576,7 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		if cg.DeferRefusal {
 			o.record.finish()
 		}
-		return o.egressRefused(w, rw, m)
+		return o.egressRefused(w, rw, m, got.callErr)
 	}
 	if !unservedReply && e.Outcome == measure.Completed {
 		o.keepReply(w, a.veil)
@@ -634,6 +640,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	m.Health = rw.observed(ctx, got.callErr, false, opened, returned)
 	m.Health.PodPressure = pressure()
 	m.Health.HandedBack = a.route.UltraPod && (!a.call.WaitOnPod || a.endsOnHandBack) && podstate.HandedBack(got.callErr)
+	m.Health.SlotRefused = errors.Is(got.callErr, podstate.ErrSlotRefused)
 	m.Health.Malformed = got.malformed && m.Health.Outcome == health.OK
 	m.Health.Retries, m.Health.Hedges, m.Health.OutputTokens = got.attempts.Retries, got.attempts.Hedges, a.route.tokensAfterFirstByte(got.reported)
 	if !got.firstAnswer.IsZero() {

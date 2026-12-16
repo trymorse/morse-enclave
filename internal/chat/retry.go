@@ -56,6 +56,7 @@ func (r BusyRetry) Stream(ctx context.Context, c Call, emit func(Chunk) error) (
 			return u, t.attempts(), err
 		}
 		if p = t.next(ctx, err); p == nil {
+			err = t.sent(err)
 			return u, t.ended(err), err
 		}
 	}
@@ -66,6 +67,7 @@ func (r BusyRetry) Complete(ctx context.Context, c Call) (Chunk, Usage, Attempts
 	for p := r.Provider; ; {
 		ch, u, err := p.Complete(ctx, c)
 		if p = t.next(ctx, err); p == nil {
+			err = t.sent(err)
 			return ch, u, t.ended(err), err
 		}
 	}
@@ -74,6 +76,7 @@ func (r BusyRetry) Complete(ctx context.Context, c Call) (Chunk, Usage, Attempts
 type tries struct {
 	BusyRetry
 	retries, rerouted, waited, hedges int
+	busied                            error
 }
 
 func (t *tries) stream(ctx context.Context, p Provider, c Call, emit func(Chunk) error) (Usage, error) {
@@ -95,7 +98,19 @@ func (t *tries) ended(err error) Attempts {
 	return a
 }
 
+// why: a pod slot refuses unsent only a call it never sent; once an earlier try reached the pod and was refused busy,
+// the call was sent, so that refusal stands for it.
+func (t *tries) sent(err error) error {
+	if t.busied != nil && errors.Is(err, podstate.ErrSlotRefused) {
+		return t.busied
+	}
+	return err
+}
+
 func (t *tries) next(ctx context.Context, err error) Provider {
+	if busy(err) {
+		t.busied = err
+	}
 	if !busy(err) || t.SkipHandBack && podstate.HandedBack(err) || upstream.Lost(ctx) {
 		return nil
 	}

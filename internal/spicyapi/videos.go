@@ -237,7 +237,7 @@ func (p *Videos) result(rec record) (link, why string) {
 	return "", why
 }
 
-// why: a result link lasts about 20 minutes and Morse keeps a video for an hour, so each download reads the task
+// why: a result link lasts about 20 minutes and Morse keeps a video for a day, so each download reads the task
 // again for a fresh link (https://docs.spicyapi.ai/docs/tasks#deadlines).
 func (p *Videos) OpenVideo(ctx context.Context, out media.Output) (io.ReadCloser, int64, error) {
 	rec, err := p.record(ctx, out.VendorID)

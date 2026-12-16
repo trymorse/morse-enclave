@@ -287,11 +287,53 @@ class SignerTest(Fixture):
             self.assertEqual(code, 1, out)
             self.assertIn(f"FAIL: the push by morse-publisher[bot] at {PUSHED}, from {before} to {self.door.head()}, changes {file}: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
 
+    PODS = '{"pods": [{"endpoint": "ultra-2", "state": "serving", "base_url": "https://pod-two.example.test", "ehbp_key": "00"}]}\n'
+
+    def pods(self, environment="prod", pods=PODS):
+        """Commits pods/<environment>/pods.json as the publisher pushes it, and returns the statement sign.yml writes for it."""
+        head = self.commit(f"pods/{environment}/pods.json", pods)
+        return {"type": "morse-pods-v1", "environment": environment, "sequence": int(git(self.door.root / "pins", "rev-list", "--count", "HEAD")),
+                "pins_commit": head, "time": "2026-12-12T00:00:00Z", "files": {f"pods/{environment}/pods.json": signer.jcs_sha256(pods)}}
+
+    def pods_statement(self, name, statement):
+        path = f"pods-{statement['environment']}/{name}.statement.json"
+        self.door.statements.append((path, json.dumps(statement).encode(), fake_bundle(statement["pins_commit"])))
+        return path
+
+    # why: MORS-5750's pod-registry part: a signed pod list moves an Ultra pod with no release, so the door checks its
+    # statement against the pod list at the commit it names, as the enclave's pinsig.VerifyPods does.
+    def test_a_pods_statement_hashes_the_jcs_bytes_of_the_pod_list(self):
+        statement = self.pods()
+        head, file = statement["pins_commit"], "pods/prod/pods.json"
+        self.pods_statement("1", statement)
+        self.assertEqual(self.check7(self.passes()), "  OK")
+        raw = hashlib.sha256(self.PODS.encode()).hexdigest()
+        path = self.pods_statement("2", {**statement, "files": {file: raw}})
+        self.fails(f"FAIL: {path} lists other files than the pod list at {head} give it")
+        self.door.statements.pop()
+        path = self.pods_statement("3", {**statement, "files": {**statement["files"], "pods/dev/pods.json": "0" * 64}})
+        self.fails(f"FAIL: {path} lists other files than the pod list at {head} give it")
+        self.door.statements.pop()
+        path = self.pods_statement("4", {**statement, "environment": "staging"})
+        self.fails(f"FAIL: {path} or its bundle cannot be read: ValueError(\"the pods statement's environment is 'staging'\")")
+
+    def test_the_publisher_pushes_pod_lists_and_the_code_publisher_does_not(self):
+        self.pods()
+        self.assertEqual(self.check7(self.passes()), "  OK")
+        for file in ("pods/prod/pods.json", "pods/dev/pods.json", "pods/README"):
+            before = self.door.head()
+            self.door.edit_state(lambda s: s["tips"].update({"morse-pins": before}))
+            self.commit(file, "changed by the code publisher\n")
+            self.last_push(actor=CODE_BOT)
+            code, out = self.door.run("--ack-refused", before)
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"FAIL: the push by morse-publisher[bot] at {PUSHED}, from {before} to {self.door.head()}, changes {file}: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
+
     def test_the_signer_signs_its_pins_files_and_every_path_under_routes_v5_and_v6(self):
         for path in ("enclave_pins.json", *signer.VENDOR_FILES, "routes/prod/routes.json", "routes/prod/base", "routes/dev/routes.json", "routes/staging/x", "routes/README",
-                     "v5/phala_pins.json", "v5/near_pins.json", "v5/README", "v6/phala_server_images.json", "v6/README"):
+                     "pods/prod/pods.json", "pods/README", "v5/phala_pins.json", "v5/near_pins.json", "v5/README", "v6/phala_server_images.json", "v6/README"):
             self.assertTrue(signer.signs(path), path)
-        for path in ("README.md", "composes/a.yml", "routes", "routes.json", "v4/routes/prod/routes.json", "v5", "v6", "v4/v5/phala_pins.json", "v4/v6/phala_server_images.json", ".github/workflows/sign.yml", "sigstore_trusted_root.json"):
+        for path in ("README.md", "composes/a.yml", "routes", "routes.json", "pods", "pods.json", "v4/routes/prod/routes.json", "v5", "v6", "v4/v5/phala_pins.json", "v4/v6/phala_server_images.json", ".github/workflows/sign.yml", "sigstore_trusted_root.json"):
             self.assertFalse(signer.signs(path), path)
 
     def runs_bound(self):

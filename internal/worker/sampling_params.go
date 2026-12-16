@@ -86,10 +86,17 @@ func narrowSamplingAndSettings(routes []chatRoute, req *chat.Request, want provi
 	if len(set) == 0 {
 		return routes, nil
 	}
+	narrow := narrowStrictSettings
 	if want.dropUnsupportedParams {
-		return narrowDroppingUnsupported(routes, req, set, settings, dropped)
+		narrow = func(routes []chatRoute, req *chat.Request, set []string, settings *[]string) ([]chatRoute, error) {
+			return narrowDroppingUnsupported(routes, req, set, settings, dropped)
+		}
 	}
-	return narrowStrictSettings(routes, req, set, settings)
+	narrowed, err := narrow(routes, req, set, settings)
+	if err != nil || len(narrowed) == 0 {
+		return narrowed, err
+	}
+	return withLastResorts(narrowed, routes, req, *settings), nil
 }
 
 func withoutPodSampling(routes []chatRoute) []chatRoute {
@@ -155,6 +162,38 @@ func narrowDroppingUnsupported(routes []chatRoute, req *chat.Request, set []stri
 	}
 	*settings = stripNoOpTemperature(kept, req, cur)
 	return cur, nil
+}
+
+// why: alarm #3194. A route taking no penalty follows every route that takes it, sent without it: a penalty only
+// discourages repeats, and while the one host taking them for 1017 Uncensored was busy every such key chat was refused.
+var lastResortSettings = []string{"frequency_penalty", "presence_penalty"}
+
+func withLastResorts(narrowed, routes []chatRoute, req *chat.Request, applied []string) []chatRoute {
+	out := narrowed
+	for _, r := range routes {
+		if slices.ContainsFunc(narrowed, func(n chatRoute) bool { return n.endpoint == r.endpoint }) {
+			continue
+		}
+		missing := slices.DeleteFunc(slices.Clone(applied), func(name string) bool { return routeSupportsSetting(r, name, req) })
+		if len(missing) == 0 || slices.ContainsFunc(missing, func(name string) bool { return !slices.Contains(lastResortSettings, name) }) {
+			continue
+		}
+		r.sentWithout = missing
+		out = append(slices.Clip(out), r)
+	}
+	return out
+}
+
+func (r chatRoute) lastResort() bool { return len(r.sentWithout) > 0 }
+
+func lastResorts(routes []chatRoute) []catalog.EndpointID {
+	var ids []catalog.EndpointID
+	for _, r := range routes {
+		if r.lastResort() {
+			ids = append(ids, r.endpoint)
+		}
+	}
+	return ids
 }
 
 func orderSettings(set []string) []string {

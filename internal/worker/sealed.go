@@ -372,7 +372,7 @@ const sealedCodeOther = "other"
 var sealedFailureCodes = []string{
 	apierr.ErrUpstream.Code, apierr.ErrUpstreamBusy.Code, apierr.ErrUpstreamUnavailable.Code, apierr.ErrUpstreamRefused.Code,
 	apierr.ErrUnattested.Code, apierr.ErrUpstreamRetention.Code, apierr.ErrUnavailable.Code, apierr.ErrPromptCheckDown.Code,
-	lookup.ErrUnavailable.Code, lookup.ErrBusy.Code,
+	lookup.ErrUnavailable.Code, lookup.ErrBusy.Code, errVeilUnavailable.Code,
 }
 
 func sealedFailureCode(body []byte) string {

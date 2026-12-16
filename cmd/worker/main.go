@@ -31,7 +31,9 @@ import (
 	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/nitro"
 	"morse/backend/internal/phala"
+	"morse/backend/internal/pinsig"
 	"morse/backend/internal/plugins"
+	"morse/backend/internal/podpins"
 	"morse/backend/internal/privacyveil"
 	"morse/backend/internal/routes"
 	"morse/backend/internal/routesdata"
@@ -58,6 +60,7 @@ type built struct {
 	inner       *worker.InProcess
 	gates       *vendors.Gates
 	pins        *vendorpins.Loader
+	pods        *podpins.Loader
 	routes      int
 	routesData  routesdata.Checker
 	door        *listeningDoor
@@ -70,6 +73,8 @@ type built struct {
 const (
 	privacyFilterKeyEnv   = "TINFOIL_PRIVACY_FILTER_API_KEY"
 	privacyFilterCallsEnv = "PROXY_PRIVACY_VEIL_FILTER_CALLS"
+	// why: measured into the enclave image, so the host cannot stop the worker reading signed pod lists.
+	podPinsEnv = "PROXY_POD_PINS"
 	// why: measured into the enclave image, so the host cannot turn the check off or on at run time.
 	phalaServerCheckEnv   = "PROXY_PHALA_SERVER_CHECK"
 	privacyVeilCacheBytes = 64 << 20
@@ -160,6 +165,10 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	if err != nil {
 		return built{}, fmt.Errorf("PROXY_VENDOR_PINS: %w", err)
 	}
+	podMode, err := podpins.ParseMode(getenv(podPinsEnv))
+	if err != nil {
+		return built{}, fmt.Errorf("%s: %w", podPinsEnv, err)
+	}
 	serverCheck, err := phala.ParseServerCheck(getenv(phalaServerCheckEnv))
 	if err != nil {
 		return built{}, fmt.Errorf("%s: %w", phalaServerCheckEnv, err)
@@ -194,6 +203,11 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 			}
 		},
 	})
+	pods := podpins.New(podpins.Config{
+		Mode: podMode, Environment: environment, Client: client, MaxAge: door.PinsMaxAge, Floor: floor, Slots: routes.PodSlots(rts),
+		Signer: pinsig.Signer{Root: trust.Root, Identity: trust.Identity, Witnesses: trust.Witnesses},
+		Now:    trustedTime, Observe: log.podPins,
+	})
 	unwrapped := func() { log.log(researchUnwrapped, fields{}) }
 	keys, err := vendors.ReadKeys(rts, getenv)
 	if err != nil {
@@ -209,7 +223,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 		return built{}, err
 	}
 	log.keyPoolsLoaded(pools)
-	models, err := vendors.Models(rts, keys, vendors.Deps{Client: client, Gates: gates, Pools: pools, OnResearchUnwrapped: unwrapped})
+	models, err := vendors.Models(rts, keys, vendors.Deps{Client: client, Gates: gates, Pools: pools, Pods: pods.Table, OnResearchUnwrapped: unwrapped})
 	if err != nil {
 		return built{}, err
 	}
@@ -308,7 +322,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 			log.routesData(e)
 		}
 	})
-	return built{server: srv, vsockServer: vsockSrv, vsockPort: vsockPort, inner: inner, gates: gates, pins: pins, routes: len(models), routesData: routesChecker, door: front, filter: filter, veil: veil, checker: checker}, nil
+	return built{server: srv, vsockServer: vsockSrv, vsockPort: vsockPort, inner: inner, gates: gates, pins: pins, pods: pods, routes: len(models), routesData: routesChecker, door: front, filter: filter, veil: veil, checker: checker}, nil
 }
 
 const taskKeyWait = 3 * time.Minute
@@ -402,6 +416,7 @@ func main() {
 	defer stopGates()
 	w.gates.Run(gatesCtx)
 	go w.pins.Run(gatesCtx)
+	go w.pods.Run(gatesCtx)
 	go w.routesData.Recheck(gatesCtx, routesdata.Recheck{Every: routesdata.RecheckEvery, Timeout: routesdata.RecheckTimeout, Panicked: func(any) { log.log(routesDataRecheckPanicked, fields{}) }})
 	if w.filter != nil {
 		go w.filter.Run(gatesCtx)

@@ -22,7 +22,9 @@ import (
 	"morse/backend/internal/strictjson"
 )
 
-const VideoKeep = time.Hour
+// why: a phone whose screen sleeps mid-generation can come back to its page hours later, and its
+// clip, paid for once made, must still be there.
+const VideoKeep = 24 * time.Hour
 
 const VideoJobLifetime = 30 * time.Minute
 

@@ -1,6 +1,7 @@
 package podstate
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -46,3 +47,5 @@ type State struct {
 }
 
 func (s State) TakesPodOnly() bool { return slices.Contains(s.AcceptedBodyFields, "pod_only") }
+
+var ErrSlotRefused = errors.New("pod slot refused the call unsent")

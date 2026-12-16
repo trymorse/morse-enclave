@@ -271,3 +271,10 @@ func (in Inputs) Names() []string {
 func (in Inputs) String() string { return strings.Join(in.Names(), ", ") }
 
 func (in Inputs) MarshalJSON() ([]byte, error) { return json.Marshal(in.Names()) }
+
+// why: .invalid is reserved (RFC 6761), so no resolver answers it and a slot no signed pod list fills is never dialled.
+const podSlotSuffix = ".pod-slot.invalid"
+
+func PodSlotBase(endpoint EndpointID) string { return "https://" + string(endpoint) + podSlotSuffix }
+
+func IsPodSlotHost(host string) bool { return strings.HasSuffix(strings.ToLower(host), podSlotSuffix) }

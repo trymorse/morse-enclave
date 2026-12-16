@@ -121,6 +121,9 @@ type Observation struct {
 	QuotaRefused bool               `json:",omitempty"`
 	HandedBack   bool               `json:",omitempty"`
 	PodPressure  *podstate.Pressure `json:",omitempty"`
+	// why: a pod slot that refused a call unsent judged the call's grant or its pod's authorization, not the pod; it
+	// travels as a flag beside Unreachable, which fails the call over, and is recorded as a call no host received.
+	SlotRefused bool `json:",omitempty"`
 	// Window is the context window the host stated when it refused the prompt as too long (ContextOverflow), or 0
 	// when it stated none.
 	Window        int           `json:",omitempty"`
@@ -162,6 +165,8 @@ func (o Observation) Recorded() Outcome {
 		return PodHandBack
 	case o.Outcome == UpstreamUnavailable && o.QuotaRefused:
 		return UpstreamQuota
+	case o.Outcome == Unreachable && o.SlotRefused:
+		return ClientError
 	}
 	return o.Outcome
 }
@@ -202,7 +207,7 @@ func (r *Recorder) Meter(k Key) *Meter {
 	defer r.mu.Unlock()
 	m, ok := r.meters[k]
 	if !ok {
-		m = &Meter{key: k, clock: r.clock}
+		m = &Meter{key: k, clock: r.clock, rec: r}
 		r.meters[k] = m
 	}
 	return m
@@ -210,6 +215,7 @@ func (r *Recorder) Meter(k Key) *Meter {
 
 type Meter struct {
 	key         Key
+	rec         *Recorder
 	clock       func() time.Time
 	recordCalls atomic.Bool
 	series      [pathCount][outcomeCount]atomic.Pointer[series]
@@ -223,6 +229,23 @@ func (m *Meter) RecordCalls() {
 		m.recordCalls.Store(true)
 	}
 }
+
+// why: a pod slot holds one pod after another, and each pod's calls go under its own host, so a call that ends on a pod
+// the slot no longer holds counts against that pod and never against the one there now.
+func (m *Meter) ForPod(pod string) *Meter {
+	if m == nil || m.rec == nil || pod == "" {
+		return m
+	}
+	k := m.key
+	k.Host = PodHost(k.Host, pod)
+	p := m.rec.Meter(k)
+	if m.recordCalls.Load() {
+		p.RecordCalls()
+	}
+	return p
+}
+
+func PodHost(host, pod string) string { return host + "#" + pod }
 
 // Key is the series key the meter flushes under. A nil meter, one no recorder made, has none.
 func (m *Meter) Key() (Key, bool) {
