@@ -254,7 +254,7 @@ func isSort(raw json.RawMessage) bool {
 	return string(raw) != "null" && (json.Unmarshal(raw, &s) == nil || json.Unmarshal(raw, &o) == nil)
 }
 
-func (a providerAsk) narrow(n chatName, routes []chatRoute, keyFloor catalog.Tier) ([]chatRoute, error) {
+func (a providerAsk) narrow(n chatName, routes []chatRoute, keyFloor catalog.Tier, excluded *PodExclusion) ([]chatRoute, error) {
 	if a.zdr {
 		keyAdmits := func(r chatRoute) bool { return r.tier >= keyFloor }
 		admitted := slices.ContainsFunc(routes, keyAdmits)
@@ -264,9 +264,13 @@ func (a providerAsk) narrow(n chatName, routes []chatRoute, keyFloor catalog.Tie
 		}
 	}
 	routes = n.optIn(routes, max(a.floor, keyFloor))
+	hadPod := hasUltraPod(routes)
 	routes, err := a.quantized()(routes)
 	if err != nil {
 		return nil, err
+	}
+	if hadPod && !hasUltraPod(routes) && excluded != nil {
+		*excluded = PodExcludedByQuantization
 	}
 	if a.oneTier {
 		routes = atTier(routes, routes[0].tier)

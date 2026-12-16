@@ -133,6 +133,7 @@ type Opening struct {
 	Country       string
 	rawBody       []byte
 	reopen        *sealedReopen
+	cachedChat    *cachedChat
 	direct        *DirectSink
 	cek           *[32]byte
 	veilHead      json.RawMessage
@@ -173,11 +174,12 @@ func (a admitted) Handle() Handle { return a.handle }
 func (a *admitted) take(h Handle) { a.handle = h }
 
 type ChatFallback struct {
-	Model       catalog.ModelID
-	Candidates  []catalog.EndpointID
-	LastResort  []catalog.EndpointID `json:",omitempty"`
-	OnBehalf    bool                 `json:",omitempty"`
-	RequestedAt int                  `json:",omitempty"`
+	Model         catalog.ModelID
+	Candidates    []catalog.EndpointID
+	LastResort    []catalog.EndpointID `json:",omitempty"`
+	PodExcludedBy PodExclusion         `json:",omitzero"`
+	OnBehalf      bool                 `json:",omitempty"`
+	RequestedAt   int                  `json:",omitempty"`
 }
 
 type ChatAdmission struct {
@@ -185,6 +187,7 @@ type ChatAdmission struct {
 	Model          catalog.ModelID
 	Candidates     []catalog.EndpointID
 	LastResort     []catalog.EndpointID `json:",omitempty"`
+	PodExcludedBy  PodExclusion         `json:",omitzero"`
 	Fallbacks      []ChatFallback       `json:",omitempty"`
 	PrimaryRefusal *apierr.Error        `json:",omitempty"`
 	// Affinity is the conversation digest of an unsealed sk_ request (affinity.DigestOf), and zero for every other
@@ -205,6 +208,7 @@ type ChatAdmission struct {
 	OutputAsked   int
 	Stream        bool
 	Compaction    bool
+	Tag           bool
 	Character     chat.Character
 	// PrivacyVeil is set when the chat asked for the Veil, which scans it when it runs.
 	PrivacyVeil *VeilAdmission `json:",omitempty"`
@@ -461,6 +465,34 @@ var followNames = enum.Names[Follow]{FollowNone: "none", FollowCount: "count", F
 func (f Follow) MarshalText() ([]byte, error) { return followNames.MarshalText(f) }
 
 func (f *Follow) UnmarshalText(text []byte) error { return followNames.UnmarshalText(f, text) }
+
+type PodExclusion uint8
+
+const (
+	PodNotExcluded PodExclusion = iota
+	PodExcludedByQuantization
+	PodExcludedBySampling
+)
+
+var podExclusionNames = enum.Names[PodExclusion]{
+	PodExcludedByQuantization: "quantization",
+	PodExcludedBySampling:     "sampling",
+}
+
+func (e PodExclusion) MarshalText() ([]byte, error) {
+	if e == PodNotExcluded {
+		return nil, nil
+	}
+	return podExclusionNames.MarshalText(e)
+}
+
+func (e *PodExclusion) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		*e = PodNotExcluded
+		return nil
+	}
+	return podExclusionNames.UnmarshalText(e, text)
+}
 
 type Count struct {
 	measure.Measurement

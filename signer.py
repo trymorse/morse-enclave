@@ -31,7 +31,8 @@ OWNER_ID = "345029672"
 WORKFLOW = f"{REPOSITORY}/.github/workflows/sign.yml@refs/heads/main"
 TRIGGERS = ("push", "schedule")
 VENDOR_FILES = ("near_pins.json", "phala_model_pins.json", "phala_pins.json", "tinfoil_pins.json")
-SIGNED_FILES = ("enclave_pins.json", *VENDOR_FILES)
+DESKTOP_RELEASES = "desktop-releases.json"
+SIGNED_FILES = ("enclave_pins.json", DESKTOP_RELEASES, *VENDOR_FILES)
 # A morse-vendor-pins-v5 statement covers the v4 files at the root, except Phala's, whose v5 format adds the key
 # service root and lives under v5/. The publisher owns every path under v5/, as it owns the root files.
 V5_DIR = "v5/"
@@ -252,6 +253,16 @@ def expected_statement(statement, show, count):
             raise ValueError(f"the pods statement's environment is {environment!r}")
         pods = f"{PODS_DIR}{environment}/pods.json"
         body = {"environment": environment, "files": {pods: jcs_sha256(show(pods))}}
+    elif kind == "morse-desktop-releases-v1":
+        body = {"releases": desktop_release_window(json.loads(show(DESKTOP_RELEASES)))}
     else:
         raise ValueError(f"the statement's type is {kind!r}")
     return {"type": kind, "sequence": count(), "pins_commit": statement.get("pins_commit"), "time": statement.get("time"), **body}
+
+
+def desktop_release_window(catalog):
+    newest = sorted(catalog, key=lambda tag: tuple(map(int, tag[9:].split('.'))), reverse=True)[:64]
+    return {
+        tag: catalog[tag] if index < 32 or catalog[tag]['status'] == 'revoked' else {'status': 'archived'}
+        for index, tag in enumerate(newest)
+    }

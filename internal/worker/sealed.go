@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -22,6 +23,7 @@ import (
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/clip"
+	"morse/backend/internal/dialect"
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/health"
 	"morse/backend/internal/lookup"
@@ -265,12 +267,13 @@ func (w *InProcess) ReopenSealed(ctx context.Context, h Handle, o SealedOpening)
 	if !ok {
 		return SealedAdmission{}, apierr.ErrUnavailable
 	}
+	w.reopens.Add(1)
 	var cek *[32]byte
 	if saved.direct == nil {
 		k := saved.cek
 		cek = &k
 	}
-	admitted, err := w.Open(ctx, Opening{Method: saved.method, Path: saved.path, Query: saved.query, Header: saved.header, Body: bytes.NewReader(saved.body), rawBody: saved.body, direct: saved.direct, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
+	admitted, err := w.Open(ctx, Opening{Method: saved.method, Path: saved.path, Query: saved.query, Header: saved.header, Body: bytes.NewReader(saved.body), rawBody: saved.body, cachedChat: saved.chat, direct: saved.direct, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings,
 		CallerHost: o.CallerHost, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, cek: cek, veilHead: saved.veilHead, creditsOnly: saved.creditsOnly, veilPartition: saved.veilPartition, clipKey: saved.clipKey, receiptNonce: saved.receiptNonce})
 	if err != nil {
 		refusal := refusalWire(contentRefusal(err))
@@ -280,6 +283,57 @@ func (w *InProcess) ReopenSealed(ctx context.Context, h Handle, o SealedOpening)
 		return SealedAdmission{}, SealedRefusal{Reply: sealedReplyOf(*cek, refusal.Status, refusal.Envelope())}
 	}
 	return SealedAdmission{Pattern: saved.pattern, Admission: admitted}, nil
+}
+
+type chatAffinity struct {
+	digest    affinity.Digest
+	byOpening bool
+	optedOut  bool
+}
+
+type cachedChat struct {
+	req   *chat.Request
+	reply func() dialect.Encoder
+	aff   chatAffinity
+}
+
+func (w *InProcess) decodeChat(o Opening, p protocol, d dialect.Dialect) (cachedChat, []byte, error) {
+	sent := o.rawBody
+	if sent == nil && o.Body != nil {
+		read, err := io.ReadAll(o.Body)
+		if err != nil {
+			return cachedChat{}, nil, contentRefusal(err)
+		}
+		sent = read
+	}
+	if o.cachedChat != nil {
+		return *o.cachedChat, sent, nil
+	}
+	rawBody := sent
+	reply := func() dialect.Encoder { return dialect.ChatCompletions{} }
+	if !d.Native() {
+		decoded, err := w.decode(sent, p, d)
+		if err != nil {
+			return cachedChat{}, nil, err
+		}
+		rawBody, reply = decoded.Body, decoded.Reply
+	}
+	w.chatDecodes.Add(1)
+	req, err := requestOf(rawBody, p)
+	if err != nil {
+		return cachedChat{}, nil, err
+	}
+	digest, byOpening := affinity.DigestOf(req)
+	cached := cachedChat{
+		req:   req,
+		reply: reply,
+		aff:   chatAffinity{digest: digest, byOpening: byOpening, optedOut: affinity.OptedOut(req)},
+	}
+	if o.reopen != nil {
+		c := cached
+		o.reopen.chat = &c
+	}
+	return cached, sent, nil
 }
 
 func tidyPath(p string) bool {

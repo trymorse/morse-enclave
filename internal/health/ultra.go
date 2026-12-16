@@ -29,12 +29,13 @@ const (
 	// why: the worker's slot guard refused the call unsent because its own pod list no longer authorizes the pod
 	// granted, whether lapsed, drained or replaced; a signing outage then reads apart from a pod that fails.
 	UltraExitSlotNotAuthorized = "slot_not_authorized"
+	UltraExitCallerFilter      = "caller_filter"
 )
 
 func UltraPodExitNames() []string {
 	return []string{
 		UltraExitOverflowShare, UltraExitOutputCap, UltraExitUnlisted, UltraExitBreakerOpen, UltraExitHandedBack,
-		UltraExitBusy, UltraExitStalled, UltraExitUpstreamFault, UltraExitSlotNotAuthorized,
+		UltraExitBusy, UltraExitStalled, UltraExitUpstreamFault, UltraExitSlotNotAuthorized, UltraExitCallerFilter,
 	}
 }
 

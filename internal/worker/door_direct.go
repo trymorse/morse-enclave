@@ -27,17 +27,18 @@ const (
 )
 
 type DoorOpening struct {
-	Method        string
-	Path          string
-	Query         string
-	Header        http.Header
-	Body          []byte
-	CallerHost    string
-	VeilHead      json.RawMessage
-	VeilPartition string
-	ClipKey       string
-	PhalaE2EEV21  bool
-	KeySettings   bool
+	Method           string
+	Path             string
+	Query            string
+	Header           http.Header
+	Body             []byte
+	CallerHost       string
+	VeilHead         json.RawMessage
+	VeilPartition    string
+	ClipKey          string
+	PhalaE2EEV21     bool
+	KeySettings      bool
+	UltraPodSettings bool
 }
 
 type DoorRefusal struct {
@@ -273,27 +274,29 @@ func (d *directReply) finish(m *Measured) {
 // why: the proxy compares what the door opened with the hop it chose before serving that handle; the Veil is named by
 // settings alone, since the partition the enclave cache keys on is the door's and never the proxy's.
 type DoorOpened struct {
-	VeilEnabled   bool         `json:"veil_enabled,omitempty"`
-	VeilFloor     bool         `json:"veil_floor,omitempty"`
-	VeilPartition bool         `json:"veil_partition,omitempty"`
-	KeyFloor      catalog.Tier `json:"key_floor,omitempty"`
-	KeySettings   bool         `json:"key_settings,omitempty"`
-	PhalaE2EEV21  bool         `json:"phala_e2ee_v21,omitempty"`
-	// why: an opening without a key's settings refuses a chat that sets one, and the door never opens with an Ultra
-	// pod's sampling, so the relay reopens an admitted chat that sets one only for a key that forwards none or a caller
-	// allowed the pod's sampling.
-	SetsSettings bool `json:"sets_settings,omitempty"`
+	VeilEnabled      bool         `json:"veil_enabled,omitempty"`
+	VeilFloor        bool         `json:"veil_floor,omitempty"`
+	VeilPartition    bool         `json:"veil_partition,omitempty"`
+	KeyFloor         catalog.Tier `json:"key_floor,omitempty"`
+	KeySettings      bool         `json:"key_settings,omitempty"`
+	PhalaE2EEV21     bool         `json:"phala_e2ee_v21,omitempty"`
+	UltraPodSettings bool         `json:"ultra_pod_settings,omitempty"`
+	// why: a key with settings off reopens only a chat that sets one, and pod sampling differs only when the chat sets
+	// a catalog.Sampling parameter an UltraPod route of the model takes.
+	SetsSettings       bool `json:"sets_settings,omitempty"`
+	PodSamplingChecked bool `json:"pod_sampling_checked,omitempty"`
+	PodSamplingDiffers bool `json:"pod_sampling_differs,omitempty"`
 }
 
 // why: the proxy runs the Veil for every key caller and holds every key to at least the anon tier, so the door opens
-// with both, and a chat asking for the Veil is veiled in the enclave rather than refused and opened again. Its 2.1 and
-// key settings are the relay's last word, and the proxy opens again any chat opened under another than it chose.
+// with both, and a chat asking for the Veil is veiled in the enclave rather than refused and opened again. Its 2.1,
+// key and Ultra pod settings are the relay's last word, and the proxy reopens any chat opened under another.
 func (w *InProcess) OpenDoor(ctx context.Context, o DoorOpening, sink *DirectSink) (SealedAdmission, DoorOpened, error) {
 	opening := Opening{
 		Method: o.Method, Path: o.Path, Query: o.Query, Header: ContentHeaders(o.Header),
 		Body: bytes.NewReader(o.Body), rawBody: o.Body,
 		KeyCaller: true, KeyFloor: catalog.Anon, KeySettings: o.KeySettings, CallerHost: o.CallerHost,
-		PrivacyVeil: VeilOpening{Enabled: true}, PhalaE2EEV21: o.PhalaE2EEV21,
+		PrivacyVeil: VeilOpening{Enabled: true}, PhalaE2EEV21: o.PhalaE2EEV21, UltraPodSettings: o.UltraPodSettings,
 		veilHead: o.VeilHead, veilPartition: o.VeilPartition, clipKey: o.ClipKey,
 	}
 	// why: the summary the proxy compares with its own hop is read from the opening itself, so the two cannot drift.
@@ -301,6 +304,7 @@ func (w *InProcess) OpenDoor(ctx context.Context, o DoorOpening, sink *DirectSin
 		KeyFloor: opening.KeyFloor, KeySettings: opening.KeySettings,
 		VeilEnabled: opening.PrivacyVeil.Enabled, VeilFloor: opening.PrivacyVeil.Floor,
 		VeilPartition: opening.veilPartition != "", PhalaE2EEV21: opening.PhalaE2EEV21,
+		UltraPodSettings: opening.UltraPodSettings, PodSamplingChecked: true,
 	}
 	target := o.Path
 	if o.Query != "" {
@@ -325,15 +329,22 @@ func (w *InProcess) OpenDoor(ctx context.Context, o DoorOpening, sink *DirectSin
 		reopenHandle := w.keepReopen(reopen)
 		return SealedAdmission{}, opened, DoorRefusal{Status: refusal.Status, Body: refusal.Envelope(), ReopenHandle: reopenHandle}
 	}
-	opened.SetsSettings = w.setsSettings(admitted.Handle())
+	opened.SetsSettings, opened.PodSamplingDiffers = w.doorChatSettings(admitted.Handle())
 	return SealedAdmission{Pattern: pattern, Admission: admitted}, opened, nil
 }
 
-func (w *InProcess) setsSettings(h Handle) bool {
+func (w *InProcess) doorChatSettings(h Handle) (setsSettings, podSamplingDiffers bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	c, chat := w.opened[h].opened.(*openedChat)
-	return chat && c.setsSettings
+	e := w.opened[h]
+	if e == nil {
+		return false, false
+	}
+	c, chat := e.opened.(*openedChat)
+	if !chat {
+		return false, false
+	}
+	return c.setsSettings, c.podSamplingDiffers
 }
 
 type doorHandoffWire struct {

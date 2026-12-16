@@ -72,31 +72,62 @@ func routeSupportsSetting(r chatRoute, name string, req *chat.Request) bool {
 	}
 }
 
-func narrowSamplingAndSettings(routes []chatRoute, req *chat.Request, want providerAsk, o Opening, settings *[]string, dropped *[]string) ([]chatRoute, error) {
-	if !o.UltraPodSettings {
+type narrowedSettings struct {
+	settings           []string
+	dropped            []string
+	podSamplingDiffers bool
+	podExcludedBy      PodExclusion
+}
+
+func podSamplingDiffers(routes []chatRoute, set []string) bool {
+	var podSampling catalog.Sampling
+	for _, r := range routes {
+		if r.UltraPod && routeForwardsSettings(r) {
+			podSampling |= r.Sampling
+		}
+	}
+	if podSampling == 0 {
+		return false
+	}
+	for _, name := range set {
+		if s, ok := catalog.ParseSamplingSetting(name); ok && podSampling.Takes(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func narrowSamplingAndSettings(routes []chatRoute, c candidateOpenCtx, req *chat.Request, out *narrowedSettings) ([]chatRoute, error) {
+	origRoutes := routes
+	if !c.o.UltraPodSettings {
 		routes = withoutPodSampling(routes)
 	}
 	if temp, ok := sentTemperature(req); ok && allFixedAt(routes, temp) {
 		req = req.Without("temperature")
 	}
-	set, err := openaicompat.SettingsOf(req, o.KeySettings, consoles.Of(o.CallerHost))
+	set, err := openaicompat.SettingsOf(req, c.o.KeySettings, consoles.Of(c.o.CallerHost))
 	if err != nil {
 		return nil, err
 	}
 	if len(set) == 0 {
 		return routes, nil
 	}
+	out.podSamplingDiffers = podSamplingDiffers(origRoutes, set)
 	narrow := narrowStrictSettings
-	if want.dropUnsupportedParams {
+	if c.want.dropUnsupportedParams {
 		narrow = func(routes []chatRoute, req *chat.Request, set []string, settings *[]string) ([]chatRoute, error) {
-			return narrowDroppingUnsupported(routes, req, set, settings, dropped)
+			return narrowDroppingUnsupported(routes, req, set, settings, &out.dropped)
 		}
 	}
-	narrowed, err := narrow(routes, req, set, settings)
+	hadPod := hasUltraPod(routes)
+	narrowed, err := narrow(routes, req, set, &out.settings)
 	if err != nil || len(narrowed) == 0 {
 		return narrowed, err
 	}
-	return withLastResorts(narrowed, routes, req, *settings), nil
+	if hadPod && !hasUltraPod(narrowed) {
+		out.podExcludedBy = PodExcludedBySampling
+	}
+	return withLastResorts(narrowed, routes, req, out.settings), nil
 }
 
 func withoutPodSampling(routes []chatRoute) []chatRoute {

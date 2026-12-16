@@ -16,6 +16,7 @@ import (
 const (
 	ChatPattern           = "POST /v1/chat/completions"
 	CompactPattern        = "POST /v1/chat/compact"
+	TagPattern            = "POST /v1/chat/tag"
 	MessagesPattern       = "POST /v1/messages"
 	ResponsesPattern      = "POST /v1/responses"
 	ImagesPattern         = "POST /v1/images/generations"
@@ -55,6 +56,7 @@ var sealableRoutes = []struct {
 }{
 	{ChatPattern, chatOpener(dialect.Dialect{}, false)},
 	{CompactPattern, chatOpener(dialect.Dialect{}, true)},
+	{TagPattern, chatOpener(dialect.Dialect{}, false)},
 	{MessagesPattern, chatOpener(messages.Dialect, false)},
 	{TokenCountPattern, func(w *InProcess, o Opening, _ func(string) string) (Admission, error) { return w.openTokenCount(o) }},
 	{ResponsesPattern, chatOpener(responses.Dialect, false)},

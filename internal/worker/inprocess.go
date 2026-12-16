@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"morse/backend/internal/health"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"morse/backend/internal/attested"
@@ -66,6 +67,8 @@ type InProcess struct {
 	tiers             map[string]catalog.Tier
 	runs              map[Handle]*taskRun
 	taskLife          time.Duration
+	chatDecodes       atomic.Uint64
+	reopens           atomic.Uint64
 }
 
 type Reporter interface {
@@ -154,6 +157,10 @@ func (w *InProcess) PhalaPinsRequired() bool { return w.phalaPinsRequired }
 func OneAttemptIn(environment string) bool { return environment != "prod" }
 
 func (w *InProcess) OneAttempt() bool { return w.oneAttempt }
+
+func (w *InProcess) ChatDecodes() uint64 { return w.chatDecodes.Load() }
+
+func (w *InProcess) Reopens() uint64 { return w.reopens.Load() }
 
 func NewInProcess(cfg Config) (*InProcess, error) {
 	for name, m := range cfg.Models {

@@ -37,6 +37,7 @@ type sealedReopen struct {
 	clipKey       string
 	receiptNonce  string
 	direct        *DirectSink
+	chat          *cachedChat
 }
 
 type entry struct {

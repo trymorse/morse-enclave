@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"time"
@@ -123,22 +122,23 @@ type openedChat struct {
 	afterCut *afterCut
 	record   *cutRecord
 	// veil is set on a chat that asked for the Privacy Veil, from /open until its run ends, and veilMeasure once it ran.
-	veil              *openedVeil
-	veilMeasure       *VeilMeasure
-	veilEntities      int
-	runStart          time.Time
-	veilTook          time.Duration
-	dialect           dialect.Dialect
-	reply             func() dialect.Encoder
-	relayNamed        bool
-	ownCacheKey       func(catalog.EndpointID) string
-	keySeed           [32]byte
-	hasKeySeed        bool
-	successor         string
-	droppedParameters []string
-	setsSettings      bool
-	reqMethod         string
-	reqPath           string
+	veil               *openedVeil
+	veilMeasure        *VeilMeasure
+	veilEntities       int
+	runStart           time.Time
+	veilTook           time.Duration
+	dialect            dialect.Dialect
+	reply              func() dialect.Encoder
+	relayNamed         bool
+	ownCacheKey        func(catalog.EndpointID) string
+	keySeed            [32]byte
+	hasKeySeed         bool
+	successor          string
+	droppedParameters  []string
+	setsSettings       bool
+	podSamplingDiffers bool
+	reqMethod          string
+	reqPath            string
 	// why: hashed only when a receipt is signed, so the open never waits on it. The door's fallback seals these bytes
 	// in place after the open, but only once it has cut this chat, which then signs no receipt.
 	reqBody      []byte
@@ -168,37 +168,22 @@ func (o *openedChat) played(cast chat.Cast) chat.Character {
 }
 
 func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Admission, error) {
+	tag := o.Path == tagPath
 	p := protocolOf(o.Header.Get)
 	if o.KeyCaller && p.scheme != nil {
 		return nil, catalog.ErrKeyE2EE
 	}
+	if tag && p.scheme == nil {
+		return nil, errTagRouteNotAllowed
+	}
 	if err := refuseV21(o); err != nil {
 		return nil, err
 	}
-	sent := o.rawBody
-	if sent == nil && o.Body != nil {
-		read, err := io.ReadAll(o.Body)
-		if err != nil {
-			return nil, contentRefusal(err)
-		}
-		sent = read
-	}
-	var rawBody []byte
-	if d.Native() {
-		rawBody = sent
-	}
-	reply := func() dialect.Encoder { return dialect.ChatCompletions{} }
-	if !d.Native() {
-		decoded, err := w.decode(sent, p, d)
-		if err != nil {
-			return nil, err
-		}
-		rawBody, reply = decoded.Body, decoded.Reply
-	}
-	req, err := requestOf(rawBody, p)
+	cached, sent, err := w.decodeChat(o, p, d)
 	if err != nil {
 		return nil, err
 	}
+	req, reply := cached.req, cached.reply
 	modelIDs, err := resolveChatModels(req, p, o, compaction)
 	if err != nil {
 		return nil, err
@@ -226,9 +211,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	var digest affinity.Digest
 	var byOpening bool
 	if o.inTheClear(ask) {
-		digest, byOpening = affinity.DigestOf(req)
+		digest, byOpening = cached.aff.digest, cached.aff.byOpening
 	}
-	surviving, primaryErr, err := w.narrowCandidates(modelIDs, candidateOpenCtx{req: req, p: p, ask: ask, want: want, wantErr: wantErr, o: o, compaction: compaction})
+	surviving, primaryErr, err := w.narrowCandidates(modelIDs, candidateOpenCtx{req: req, p: p, ask: ask, want: want, wantErr: wantErr, o: o, compaction: compaction, aff: cached.aff})
 	if err != nil {
 		return nil, err
 	}
@@ -248,10 +233,18 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	firstCand := surviving[0]
 	routes := firstCand.routes
 	route := routes[0]
+	if tag && !isTagRoute(firstCand.model, route.endpoint, route.tier) {
+		return nil, errTagRouteNotAllowed
+	}
+	if tag && (o.Launch != nil || o.Own != nil || o.Writing != nil) {
+		return nil, errTagNotAllowed
+	}
 	reqTransport, reqNonce := receiptRequestMeta(o)
 	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, candidates: surviving, primaryModel: catalog.ModelID(primaryModel), activeRequested: firstCand.requested, activeRetiredJSON: firstCand.retiredJSONObject, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: firstCand.settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
 		relayNamed: o.inTheClear(ask), ownCacheKey: firstCand.ownCacheKey, keySeed: firstCand.keySeed, hasKeySeed: firstCand.hasKeySeed, successor: firstCand.successor, droppedParameters: firstCand.droppedParameters,
-		setsSettings: o.KeyCaller && !compaction && p.scheme == nil && openaicompat.SetsSetting(req), reqMethod: cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBody: sent, reqNonce: reqNonce, reqTransport: reqTransport}
+		setsSettings:       o.KeyCaller && !compaction && p.scheme == nil && openaicompat.SetsSetting(req),
+		podSamplingDiffers: slices.ContainsFunc(surviving, func(c openedCandidate) bool { return c.podSamplingDiffers }),
+		reqMethod:          cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBody: sent, reqNonce: reqNonce, reqTransport: reqTransport}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):
 		err = phala.ErrSessionsRequired
@@ -259,6 +252,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		err = oc.compact(o.Cast)
 	default:
 		err = route.Upstream.admit(oc, o.Cast)
+	}
+	if err == nil && tag {
+		err = admitTag(oc)
 	}
 	if err == nil && w.phalaPinsRequired && p.scheme == e2ee.Scheme {
 		err = w.pinsListed(o.context(), route, req)
@@ -283,9 +279,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	attachments, attachmentBytes, _ := oc.call.Attachments()
 	promptSize := oc.call.Size()
 	admission := ChatAdmission{
-		Model: firstCand.model, Candidates: endpointsOf(routes), LastResort: lastResorts(routes), Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
+		Model: firstCand.model, Candidates: endpointsOf(routes), LastResort: lastResorts(routes), PodExcludedBy: firstCand.podExcludedBy, Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
 		PromptSize: promptSize, PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, fitsSmallerHost(surviving, promptSize)), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
-		Stream: req.Stream, Compaction: compaction, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
+		Stream: req.Stream, Compaction: compaction, Tag: tag, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
 		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly, AppChat: appChat(o, surviving),
 	}
 	if multiModel {
@@ -329,20 +325,26 @@ func keeping(applies bool, keep func(chatRoute) bool, refuse func([]chatRoute) e
 	}
 }
 
+func hasUltraPod(routes []chatRoute) bool {
+	return slices.ContainsFunc(routes, func(r chatRoute) bool { return r.UltraPod })
+}
+
 // plaintextNarrowings are the narrowings of a plaintext chat, in the order they refuse. The last three apply to a key's
 // chat alone, and the first of them reads the call's settings into settings. A sealed chat is forwarded verbatim, so
 // none applies to it.
-func plaintextNarrowings(name chatName, req *chat.Request, want providerAsk, o Opening, compaction bool, settings *[]string, dropped *[]string) []narrowing {
+func plaintextNarrowings(name chatName, c candidateOpenCtx, req *chat.Request, out *narrowedSettings) []narrowing {
 	steps := []narrowing{
 		func(routes []chatRoute) ([]chatRoute, error) {
-			return name.atFloor(routes, want.floor, o.KeyCaller)
+			return name.atFloor(routes, c.want.floor, c.o.KeyCaller)
 		},
 		withoutUnsealable(req),
-		func(routes []chatRoute) ([]chatRoute, error) { return want.narrow(name, routes, o.KeyFloor) },
+		func(routes []chatRoute) ([]chatRoute, error) {
+			return c.want.narrow(name, routes, c.o.KeyFloor, &out.podExcludedBy)
+		},
 	}
-	if o.KeyCaller && !compaction {
+	if c.o.KeyCaller && !c.compaction {
 		steps = append(steps, func(routes []chatRoute) ([]chatRoute, error) {
-			return narrowSamplingAndSettings(routes, req, want, o, settings, dropped)
+			return narrowSamplingAndSettings(routes, c, req, out)
 		}, takingTools(req), takingAForcedTool(req), readingImages(req))
 	}
 	return steps
@@ -467,29 +469,25 @@ func (o *openedChat) cacheKey(r chatRoute, g ChatGrant) string {
 	return o.ownCacheKey(r.endpoint)
 }
 
-func (w *InProcess) ownCacheKey(o Opening, ask chatAsk, model catalog.ModelID, req *chat.Request) func(catalog.EndpointID) string {
-	if !o.inEnclave() || o.KeyCaller || ask != askPlain {
+func (w *InProcess) ownCacheKey(o Opening, ask chatAsk, model catalog.ModelID, aff chatAffinity) func(catalog.EndpointID) string {
+	if !o.inEnclave() || o.KeyCaller || ask != askPlain || !aff.byOpening {
 		return nil
 	}
 	partition, err := base64.RawURLEncoding.DecodeString(o.veilPartition)
 	if err != nil {
 		return nil
 	}
-	digest, byOpening := affinity.DigestOf(req)
-	if !byOpening {
-		return nil
-	}
 	return func(endpoint catalog.EndpointID) string {
-		return w.sealing.cacheKey().CacheKey(w.now(), endpoint, model, partition, digest)
+		return w.sealing.cacheKey().CacheKey(w.now(), endpoint, model, partition, aff.digest)
 	}
 }
 
-func keyAffinityOf(o Opening, model catalog.ModelID, req *chat.Request) ([32]byte, bool) {
-	if affinity.OptedOut(req) {
+func keyAffinityOf(o Opening, model catalog.ModelID, aff chatAffinity) ([32]byte, bool) {
+	if aff.optedOut {
 		return [32]byte{}, false
 	}
-	if d, _ := affinity.DigestOf(req); !d.IsZero() {
-		return keypool.SeedFromDigest(string(model), d), true
+	if !aff.digest.IsZero() {
+		return keypool.SeedFromDigest(string(model), aff.digest), true
 	}
 	if !o.KeyCaller && o.veilPartition != "" {
 		return keypool.SeedFromPartition(string(model), o.veilPartition), true

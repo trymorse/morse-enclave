@@ -11,17 +11,18 @@ import (
 )
 
 type Pressure struct {
-	Running  int     `json:"running"`
-	Waiting  int     `json:"waiting"`
-	Limit    int     `json:"limit"`
-	Speed    float64 `json:"tokens_per_second"`
-	WaitMS   int64   `json:"predicted_wait_ms"`
-	Overflow float64 `json:"overflow_share"`
+	Running     int     `json:"running"`
+	Waiting     int     `json:"waiting"`
+	Limit       int     `json:"limit"`
+	Speed       float64 `json:"tokens_per_second"`
+	WaitMS      int64   `json:"predicted_wait_ms"`
+	Overflow    float64 `json:"overflow_share"`
+	DirectChats int64   `json:"direct_chats"`
 }
 
 func (p Pressure) Valid() bool {
 	return p.Running >= 0 && p.Waiting >= 0 && p.Limit > 0 && p.WaitMS >= -1 &&
-		p.Speed >= 0 && !math.IsInf(p.Speed, 0) && p.Overflow >= 0 && p.Overflow <= 1
+		p.Speed >= 0 && !math.IsInf(p.Speed, 0) && p.Overflow >= 0 && p.Overflow <= 1 && p.DirectChats >= -1
 }
 
 func (p Pressure) OverflowBasisPoints() uint16 {
@@ -30,12 +31,13 @@ func (p Pressure) OverflowBasisPoints() uint16 {
 
 func (p *Pressure) UnmarshalJSON(body []byte) error {
 	var wire struct {
-		Running  *int     `json:"running"`
-		Waiting  *int     `json:"waiting"`
-		Limit    *int     `json:"limit"`
-		Speed    *float64 `json:"tokens_per_second"`
-		WaitMS   *int64   `json:"predicted_wait_ms"`
-		Overflow *float64 `json:"overflow_share"`
+		Running     *int     `json:"running"`
+		Waiting     *int     `json:"waiting"`
+		Limit       *int     `json:"limit"`
+		Speed       *float64 `json:"tokens_per_second"`
+		WaitMS      *int64   `json:"predicted_wait_ms"`
+		Overflow    *float64 `json:"overflow_share"`
+		DirectChats *int64   `json:"direct_chats"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return err
@@ -43,7 +45,11 @@ func (p *Pressure) UnmarshalJSON(body []byte) error {
 	if wire.Running == nil || wire.Waiting == nil || wire.Limit == nil || wire.Speed == nil || wire.WaitMS == nil || wire.Overflow == nil {
 		return errors.New("modelhost pressure is incomplete")
 	}
-	read := Pressure{*wire.Running, *wire.Waiting, *wire.Limit, *wire.Speed, *wire.WaitMS, *wire.Overflow}
+	direct := int64(-1)
+	if wire.DirectChats != nil {
+		direct = *wire.DirectChats
+	}
+	read := Pressure{*wire.Running, *wire.Waiting, *wire.Limit, *wire.Speed, *wire.WaitMS, *wire.Overflow, direct}
 	if !read.Valid() {
 		return errors.New("modelhost pressure is out of range")
 	}
@@ -58,7 +64,7 @@ func FromHeaders(h http.Header) (Pressure, bool) {
 	speed, e4 := strconv.ParseFloat(h.Get("X-Modelhost-Tokens-Per-Second"), 64)
 	wait, e5 := strconv.ParseInt(h.Get("X-Modelhost-Predicted-Wait-Ms"), 10, 64)
 	share, e6 := strconv.ParseFloat(h.Get("X-Modelhost-Overflow-Share"), 64)
-	p := Pressure{run, waiting, limit, speed, wait, share}
+	p := Pressure{run, waiting, limit, speed, wait, share, -1}
 	return p, e1 == nil && e2 == nil && e3 == nil && e4 == nil && e5 == nil && e6 == nil && p.Valid()
 }
 

@@ -817,6 +817,21 @@ class RealBundleTest(unittest.TestCase):
         expected = signer.expected_statement(statement, lambda name: (LIVE / "pins-1297f803" / name).read_bytes(), lambda: 249)
         self.assertEqual(expected, statement)
 
+    def test_desktop_statement_matches_the_catalog_at_its_signing_commit(self):
+        active = {"status": "active", "commit": REAL_COMMIT,
+                  "files": {"Morse.app.tar.gz": "3053e295863ca28c8f09deff888c2071faddcb1ef7e777a406dfe37e207a3293"}}
+        revoked = {"status": "revoked"}
+        catalog = {f"desktop-v0.2.{patch}": active for patch in range(36, 101)}
+        catalog["desktop-v0.2.68"] = revoked
+        recent = {f"desktop-v0.2.{patch}": active for patch in range(69, 101)}
+        older = {f"desktop-v0.2.{patch}": {"status": "archived"} for patch in range(37, 68)}
+        statement = {"type": "morse-desktop-releases-v1", "pins_commit": REAL_COMMIT,
+                     "sequence": 249, "time": "2026-11-10T07:29:37Z",
+                     "releases": {**recent, **older, "desktop-v0.2.68": revoked}}
+        data = {"desktop-releases.json": json.dumps(catalog).encode()}
+        expected = signer.expected_statement({**statement, "releases": {}}, data.__getitem__, lambda: 249)
+        self.assertEqual(expected, statement)
+
     def test_a_statement_changed_by_one_byte_is_refused(self):
         statement = (DOOR_TESTDATA / "prod.statement.json").read_bytes().replace(b'"revoked":false', b'"revoked":true ', 1)
         self.refused("the bundle signs another digest than the statement's", "prod", statement=statement)

@@ -27,10 +27,11 @@ func (s *Server) useDirect() bool {
 func (s *Server) heardSwitches(h http.Header) {
 	storeSwitch(&s.directOn, h.Get(seal.DoorDirect))
 	storeSwitch(&s.v21On, h.Get(seal.DoorPhalaV21))
-	// why: a relay from before Door-Key-Settings takes any opening with a key's settings as covering the key, so a sealed
-	// reply naming Door-Direct alone, as a relay put back to one would send, turns opening with them off.
+	// why: a relay from before Door-Key-Settings or Door-Ultra-Pod-Settings takes an opening with them as covering the
+	// caller, so a sealed reply naming Door-Direct without a header turns opening with it off.
 	if h.Get(seal.DoorDirect) != "" {
 		s.settings.Store(h.Get(seal.DoorKeySettings) == "on")
+		s.podSettings.Store(h.Get(seal.DoorUltraPodSettings) == "on")
 	}
 }
 
@@ -75,17 +76,18 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 	body := inner.Body()
 	began, cpu := time.Now(), worker.CPUClock()
 	admitted, opened, openErr := s.worker.OpenDoor(r.Context(), worker.DoorOpening{
-		Method:        r.Method,
-		Path:          r.URL.Path,
-		Query:         r.URL.RawQuery,
-		Header:        r.Header,
-		Body:          body,
-		CallerHost:    s.door.hostOf(r),
-		VeilHead:      head.PrivacyVeil,
-		VeilPartition: head.PrivacyVeilPartition,
-		ClipKey:       r.Header.Get(clip.KeyHeader),
-		PhalaE2EEV21:  s.v21On.Load(),
-		KeySettings:   s.settings.Load(),
+		Method:           r.Method,
+		Path:             r.URL.Path,
+		Query:            r.URL.RawQuery,
+		Header:           r.Header,
+		Body:             body,
+		CallerHost:       s.door.hostOf(r),
+		VeilHead:         head.PrivacyVeil,
+		VeilPartition:    head.PrivacyVeilPartition,
+		ClipKey:          r.Header.Get(clip.KeyHeader),
+		PhalaE2EEV21:     s.v21On.Load(),
+		KeySettings:      s.settings.Load(),
+		UltraPodSettings: s.podSettings.Load(),
 	}, sink)
 	took := worker.DoorOpenTook{CPU: cpu(), Work: time.Since(began), Bytes: int64(len(body))}
 

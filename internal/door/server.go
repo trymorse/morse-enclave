@@ -354,26 +354,27 @@ func (g *requestGate) give(client netip.Prefix) {
 }
 
 type Server struct {
-	door     *Door
-	sealTo   []byte
-	relay    string
-	proxyV2  bool
-	peers    []netip.Prefix
-	reports  Reporter
-	client   *http.Client
-	server   *http.Server
-	limits   limits
-	now      func() time.Time
-	budget   budget
-	requests requestGate
-	refusals ownRefusals
-	entrance *entrance
-	closed   chan struct{}
-	once     sync.Once
-	worker   *worker.InProcess
-	directOn atomic.Bool
-	v21On    atomic.Bool
-	settings atomic.Bool
+	door        *Door
+	sealTo      []byte
+	relay       string
+	proxyV2     bool
+	peers       []netip.Prefix
+	reports     Reporter
+	client      *http.Client
+	server      *http.Server
+	limits      limits
+	now         func() time.Time
+	budget      budget
+	requests    requestGate
+	refusals    ownRefusals
+	entrance    *entrance
+	closed      chan struct{}
+	once        sync.Once
+	worker      *worker.InProcess
+	directOn    atomic.Bool
+	v21On       atomic.Bool
+	settings    atomic.Bool
+	podSettings atomic.Bool
 }
 
 func NewServer(c Config) (*Server, error) {

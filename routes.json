@@ -1326,6 +1326,27 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek-v4.1-flash-1214-uncensored"
+        },
+        {
+          "id": "lyber",
+          "unnamed": true,
+          "api_key_env": "LYBER_API_KEY",
+          "base_url": "https://api.lyber.ai",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 262144,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider": "lyber",
+          "provider_name": "lyber",
+          "quantization": "unknown",
+          "retention": "zdr",
+          "tier": "private",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "deepseek-v4.1-flash-1214-abliterated"
         }
       ]
     },
@@ -1964,10 +1985,9 @@
           "pod_slot": true
         },
         {
-          "id": "lyber",
-          "unnamed": true,
-          "api_key_env": "LYBER_API_KEY",
-          "base_url": "https://api.lyber.ai",
+          "id": "heabsy",
+          "api_key_env": "HEABSY_API_KEY",
+          "base_url": "https://api.heabsy.com",
           "context_tokens": 1048576,
           "default_max_tokens": 65536,
           "default_reasoning_effort": "high",
@@ -1980,9 +2000,9 @@
           ],
           "max_output_tokens": 65536,
           "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider": "lyber",
-          "provider_name": "lyber",
-          "quantization": "unknown",
+          "provider": "heabsy",
+          "provider_name": "heabsy",
+          "quantization": "fp8",
           "reasoning_efforts": [
             "none",
             "low",
@@ -1990,9 +2010,13 @@
             "max"
           ],
           "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "presence_penalty"
+          ],
           "tier": "private",
           "tokenizer": "deepseek-v4",
-          "upstream_model": "deepseek-v4.1-flash-1017-abliterated"
+          "upstream_model": "deepseek-v4.1-flash-1017-unc"
         },
         {
           "id": "phala-zdr",
@@ -2030,40 +2054,6 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "phala/deepseek-v4.1-flash-1017-uncensored"
-        },
-        {
-          "id": "heabsy",
-          "api_key_env": "HEABSY_API_KEY",
-          "base_url": "https://api.heabsy.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 65536,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "input_modalities": [
-            "text",
-            "image"
-          ],
-          "max_output_tokens": 65536,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider": "heabsy",
-          "provider_name": "heabsy",
-          "quantization": "fp8",
-          "reasoning_efforts": [
-            "none",
-            "low",
-            "high",
-            "max"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "presence_penalty"
-          ],
-          "tier": "private",
-          "tokenizer": "deepseek-v4",
-          "upstream_model": "deepseek-v4.1-flash-1017-unc"
         },
         {
           "id": "phala-tee",
@@ -7951,49 +7941,6 @@
       ]
     },
     {
-      "id": "google/gemini-4-argon",
-      "app_only": true,
-      "hides_reasoning": true,
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "lab": "Google",
-      "label": "Gemini 4 Argon",
-      "reasoning_efforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "prices": {
-        "anon": {
-          "prompt_micros_per_mtok": 4000000,
-          "cached_prompt_micros_per_mtok": 200000,
-          "completion_micros_per_mtok": 20000000
-        }
-      },
-      "uncensored": false,
-      "endpoints": [
-        {
-          "id": "gemini",
-          "api_key_env": "GEMINI_API_KEY",
-          "base_url": "https://generativelanguage.googleapis.com",
-          "context_tokens": 1048576,
-          "decode_max_tps": 270,
-          "default_max_tokens": 65536,
-          "hidden_reasoning_tps": 145,
-          "max_output_tokens": 65536,
-          "openrouter_id": "google/gemini-4-argon",
-          "owned_by": "Google",
-          "provider": "gemini",
-          "provider_name": "gemini",
-          "quantization": "unknown",
-          "tier": "anon",
-          "upstream_model": "gemini-4-argon"
-        }
-      ]
-    },
-    {
       "id": "google/gemini-4-hydrogen",
       "app_only": true,
       "hides_reasoning": true,
@@ -11204,11 +11151,6 @@
       "endpoint": "gemini"
     },
     {
-      "name": "gemini-4-argon",
-      "model": "google/gemini-4-argon",
-      "endpoint": "gemini"
-    },
-    {
       "name": "gemini-4-hydrogen",
       "model": "google/gemini-4-hydrogen",
       "endpoint": "gemini"
@@ -11926,6 +11868,16 @@
       "since": "2026-12-01"
     },
     {
+      "name": "google/gemini-4-argon",
+      "to": "google/gemini-4-carbon",
+      "since": "2026-12-15"
+    },
+    {
+      "name": "gemini-4-argon",
+      "to": "gemini-4-carbon",
+      "since": "2026-12-15"
+    },
+    {
       "name": "nokeepai/inkling-2-mini-unbound-v3",
       "to": "thinkingmachines/inkling-2-mini-uncensored",
       "since": "2026-11-29"
@@ -11988,7 +11940,6 @@
         "gpt-6-astra",
         "gemini-4-neon",
         "gemini-4-carbon",
-        "gemini-4-argon",
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
         "muse-wonder-1.0",

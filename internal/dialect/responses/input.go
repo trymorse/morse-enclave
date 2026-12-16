@@ -3,7 +3,6 @@ package responses
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"morse/backend/internal/dialect"
@@ -13,10 +12,11 @@ import (
 // why: Chat Completions carries a turn's tool calls on its assistant message, so a call item joins the message at
 // index calling, which is -1 when the last message is not one a call joins.
 type conversation struct {
-	out     []dialect.ChatMessage
-	calling int
-	thought string
-	shown   []dialect.ChatPart
+	out      []dialect.ChatMessage
+	calling  int
+	pending  []string
+	attached []string
+	shown    []dialect.ChatPart
 }
 
 func conversationOf(instructions json.RawMessage, in input) ([]dialect.ChatMessage, error) {
@@ -46,37 +46,47 @@ func conversationOf(instructions json.RawMessage, in input) ([]dialect.ChatMessa
 		}
 	}
 	c.flushToolImages()
+	c.flushThought()
 	return c.out, nil
+}
+
+func (c *conversation) flushThought() {
+	if c.calling >= 0 && len(c.attached) > 0 {
+		c.out[c.calling].ReasoningContent = strings.Join(c.attached, "")
+	}
+	c.attached = nil
 }
 
 func (c *conversation) flushToolImages() {
 	if len(c.shown) == 0 {
 		return
 	}
+	c.flushThought()
 	c.out = append(c.out, dialect.ChatMessage{Role: "user", Content: dialect.PartsContent(c.shown)})
 	c.shown = nil
 	c.calling = -1
 }
 
 func (c *conversation) attachThought() {
-	if c.calling < 0 || c.thought == "" {
+	if c.calling < 0 || len(c.pending) == 0 {
 		return
 	}
-	c.out[c.calling].ReasoningContent += c.thought
-	c.thought = ""
+	c.attached = append(c.attached, c.pending...)
+	c.pending = nil
 }
 
 func (c *conversation) add(m dialect.ChatMessage) {
 	if m.Role != "tool" {
 		c.flushToolImages()
 	}
+	c.flushThought()
 	c.out = append(c.out, m)
 	c.calling = -1
 	if m.Role == "assistant" {
 		c.calling = len(c.out) - 1
 		c.attachThought()
 	}
-	c.thought = ""
+	c.pending = nil
 }
 
 func (c *conversation) item(it item, at string) error {
@@ -84,7 +94,7 @@ func (c *conversation) item(it item, at string) error {
 	case "message", "":
 		return c.message(it, at)
 	case "reasoning":
-		c.thought += it.reasoned()
+		c.pending = it.appendReasoned(c.pending)
 		return nil
 	case "function_call":
 		if it.Arguments == nil {
@@ -107,7 +117,8 @@ func (c *conversation) item(it item, at string) error {
 
 // why: a Responses reasoning item comes before the message or tool call it led to, with its text in summary parts and,
 // from an open model's host, in reasoning_text content parts.
-func (it item) reasoned() string {
+func (it item) appendReasoned(dst []string) []string {
+	dst = appendThoughtParts(dst, it.Summary)
 	var content []contentPart
 	switch c := it.Content.(type) {
 	case partsList:
@@ -116,13 +127,18 @@ func (it item) reasoned() string {
 		content = c
 	case nil, textParts:
 	}
-	var thought strings.Builder
-	for _, p := range slices.Concat(it.Summary, content) {
+	return appendThoughtParts(dst, content)
+}
+
+func appendThoughtParts(dst []string, list []contentPart) []string {
+	for _, p := range list {
 		if (p.Type == "summary_text" || p.Type == "reasoning_text") && p.Text != nil {
-			thought.WriteString(p.Text.String())
+			if s := p.Text.String(); s != "" {
+				dst = append(dst, s)
+			}
 		}
 	}
-	return thought.String()
+	return dst
 }
 
 func (c *conversation) call(it item, at string, arguments dialect.Text) error {

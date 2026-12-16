@@ -35,27 +35,30 @@ func attachFallbacks(admission *ChatAdmission, surviving []openedCandidate, prim
 	admission.Fallbacks = make([]ChatFallback, len(surviving))
 	for i, c := range surviving {
 		admission.Fallbacks[i] = ChatFallback{
-			Model:       c.model,
-			Candidates:  endpointsOf(c.routes),
-			LastResort:  lastResorts(c.routes),
-			OnBehalf:    c.routes[0].onBehalf,
-			RequestedAt: c.requestedAt,
+			Model:         c.model,
+			Candidates:    endpointsOf(c.routes),
+			LastResort:    lastResorts(c.routes),
+			PodExcludedBy: c.podExcludedBy,
+			OnBehalf:      c.routes[0].onBehalf,
+			RequestedAt:   c.requestedAt,
 		}
 	}
 }
 
 type openedCandidate struct {
-	model             catalog.ModelID
-	requested         string
-	routes            []chatRoute
-	settings          []string
-	droppedParameters []string
-	successor         string
-	keySeed           [32]byte
-	hasKeySeed        bool
-	ownCacheKey       func(catalog.EndpointID) string
-	requestedAt       int
-	retiredJSONObject bool
+	model              catalog.ModelID
+	requested          string
+	routes             []chatRoute
+	settings           []string
+	droppedParameters  []string
+	podSamplingDiffers bool
+	podExcludedBy      PodExclusion
+	successor          string
+	keySeed            [32]byte
+	hasKeySeed         bool
+	ownCacheKey        func(catalog.EndpointID) string
+	requestedAt        int
+	retiredJSONObject  bool
 }
 
 type candidateOpenCtx struct {
@@ -66,6 +69,7 @@ type candidateOpenCtx struct {
 	wantErr    error
 	o          Opening
 	compaction bool
+	aff        chatAffinity
 }
 
 func resolveChatModels(req *chat.Request, p protocol, o Opening, compaction bool) ([]string, error) {
@@ -131,7 +135,7 @@ func (w *InProcess) narrowOneCandidate(idx int, rawModel string, c candidateOpen
 	if err != nil {
 		return openedCandidate{}, err
 	}
-	var settings, dropped []string
+	var ns narrowedSettings
 	switch {
 	case c.p.scheme != nil:
 		if err = sealedQuantizations(candReq, c.p); err != nil {
@@ -140,23 +144,25 @@ func (w *InProcess) narrowOneCandidate(idx int, rawModel string, c candidateOpen
 	case c.wantErr != nil:
 		return openedCandidate{}, c.wantErr
 	default:
-		if routes, err = narrowed(routes, plaintextNarrowings(name, candReq, c.want, c.o, c.compaction, &settings, &dropped)); err != nil {
+		if routes, err = narrowed(routes, plaintextNarrowings(name, c, candReq, &ns)); err != nil {
 			return openedCandidate{}, err
 		}
 	}
-	keySeed, hasKeySeed := keyAffinityOf(c.o, name.model, candReq)
+	keySeed, hasKeySeed := keyAffinityOf(c.o, name.model, c.aff)
 	return openedCandidate{
-		model:             name.model,
-		requested:         rawModel,
-		routes:            routes,
-		settings:          settings,
-		droppedParameters: dropped,
-		successor:         w.retired[rawModel],
-		keySeed:           keySeed,
-		hasKeySeed:        hasKeySeed,
-		ownCacheKey:       w.ownCacheKey(c.o, c.ask, name.model, candReq),
-		requestedAt:       idx,
-		retiredJSONObject: retiredJSONObject,
+		model:              name.model,
+		requested:          rawModel,
+		routes:             routes,
+		settings:           ns.settings,
+		droppedParameters:  ns.dropped,
+		podSamplingDiffers: ns.podSamplingDiffers,
+		podExcludedBy:      ns.podExcludedBy,
+		successor:          w.retired[rawModel],
+		keySeed:            keySeed,
+		hasKeySeed:         hasKeySeed,
+		ownCacheKey:        w.ownCacheKey(c.o, c.ask, name.model, c.aff),
+		requestedAt:        idx,
+		retiredJSONObject:  retiredJSONObject,
 	}, nil
 }
 
