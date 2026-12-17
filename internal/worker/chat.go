@@ -137,7 +137,6 @@ type openedChat struct {
 	droppedParameters  []string
 	setsSettings       bool
 	podSamplingDiffers bool
-	ultra1214Differs   bool
 	reqMethod          string
 	reqPath            string
 	// why: hashed only when a receipt is signed, so the open never waits on it. The door's fallback seals these bytes
@@ -245,7 +244,6 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		relayNamed: o.inTheClear(ask), ownCacheKey: firstCand.ownCacheKey, keySeed: firstCand.keySeed, hasKeySeed: firstCand.hasKeySeed, successor: firstCand.successor, droppedParameters: firstCand.droppedParameters,
 		setsSettings:       o.KeyCaller && !compaction && p.scheme == nil && openaicompat.SetsSetting(req),
 		podSamplingDiffers: slices.ContainsFunc(surviving, func(c openedCandidate) bool { return c.podSamplingDiffers }),
-		ultra1214Differs:   slices.ContainsFunc(surviving, func(c openedCandidate) bool { return c.ultra1214Differs }),
 		reqMethod:          cmp.Or(o.Method, http.MethodPost), reqPath: cmp.Or(o.Path, "/v1/chat/completions"), reqBody: sent, reqNonce: reqNonce, reqTransport: reqTransport}
 	switch {
 	case w.phalaPinsRequired && p.scheme == e2ee.Scheme && !phala.PinsSessions(req):

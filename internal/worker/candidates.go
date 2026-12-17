@@ -225,24 +225,6 @@ func (w *InProcess) chatFor(model string, keyCaller bool) (chatName, bool) {
 	return w.chats[string(n.model)], true
 }
 
-func (w *InProcess) ultra1214Target(name chatName, floor catalog.Tier, sealed bool) (chatName, string, bool) {
-	if sealed || floor > catalog.Private {
-		return chatName{}, "", false
-	}
-	if name.alias && !slices.ContainsFunc(name.named, func(r chatRoute) bool { return r.tier == catalog.Private }) {
-		return chatName{}, "", false
-	}
-	target, ok := catalog.Ultra1214Target(string(name.model))
-	if !ok {
-		return chatName{}, "", false
-	}
-	next, known := w.chats[target]
-	if !known {
-		return chatName{}, "", false
-	}
-	return next, target, true
-}
-
 func (n chatName) sealable() bool {
 	return !n.alias && slices.ContainsFunc(n.named, func(r chatRoute) bool { return r.tier.Sealed() })
 }

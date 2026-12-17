@@ -53,7 +53,6 @@ type openedCandidate struct {
 	droppedParameters  []string
 	podSamplingDiffers bool
 	podExcludedBy      PodExclusion
-	ultra1214Differs   bool
 	successor          string
 	keySeed            [32]byte
 	hasKeySeed         bool
@@ -120,13 +119,6 @@ func (w *InProcess) narrowOneCandidate(idx int, rawModel string, c candidateOpen
 	if !known {
 		return openedCandidate{}, apierr.ErrModelNotFound
 	}
-	sealedAsk := c.p.scheme != nil || c.ask == askSealed || c.ask == askLooksSealed
-	targetName, targetID, ultra1214Differs := w.ultra1214Target(name, max(c.o.KeyFloor, c.want.floor), sealedAsk)
-	successor := w.retired[rawModel]
-	if ultra1214Differs && c.o.Ultra1214Cutover {
-		name = targetName
-		successor = targetID
-	}
 	candReq := c.req.WithModel(rawModel)
 	retiredJSONObject := false
 	if c.p.scheme == nil {
@@ -165,8 +157,7 @@ func (w *InProcess) narrowOneCandidate(idx int, rawModel string, c candidateOpen
 		droppedParameters:  ns.dropped,
 		podSamplingDiffers: ns.podSamplingDiffers,
 		podExcludedBy:      ns.podExcludedBy,
-		ultra1214Differs:   ultra1214Differs,
-		successor:          successor,
+		successor:          w.retired[rawModel],
 		keySeed:            keySeed,
 		hasKeySeed:         hasKeySeed,
 		ownCacheKey:        w.ownCacheKey(c.o, c.ask, name.model, c.aff),

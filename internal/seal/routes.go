@@ -13,7 +13,6 @@ const (
 	DoorPhalaV21         = "Door-Phala-V21"
 	DoorKeySettings      = "Door-Key-Settings"
 	DoorUltraPodSettings = "Door-Ultra-Pod-Settings"
-	DoorUltra1214Cutover = "Door-Ultra-1214-Cutover"
 )
 
 type Route struct {

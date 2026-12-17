@@ -31,10 +31,8 @@ func (TokenCountGrant) kind() grantKind { return grantsTokenCount }
 
 type openedTokenCount struct {
 	cuts
-	request          *chat.Request
-	counter          TokenCounter
-	successor        string
-	ultra1214Differs bool
+	request *chat.Request
+	counter TokenCounter
 }
 
 func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
@@ -58,22 +56,12 @@ func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
 	if !known {
 		return nil, apierr.ErrModelNotFound
 	}
-	wantFloor := catalog.Tier(0)
-	if want, err := floorOf(req); err == nil {
-		wantFloor = want.floor
-	}
-	targetName, targetID, ultra1214Differs := w.ultra1214Target(name, max(o.KeyFloor, wantFloor), protocol.scheme != nil)
-	var successor string
-	if ultra1214Differs && o.Ultra1214Cutover {
-		name = targetName
-		successor = targetID
-	}
 	if o.KeyCaller {
 		if name.sealedOnly() {
 			return nil, catalog.ErrKeyE2EE
 		}
-		if wantFloor.Sealed() {
-			return nil, catalog.FloorError{Floor: wantFloor, KeyCaller: true}
+		if want, err := floorOf(req); err == nil && want.floor.Sealed() {
+			return nil, catalog.FloorError{Floor: want.floor, KeyCaller: true}
 		}
 		if o.KeyFloor.Sealed() {
 			return nil, catalog.FloorError{Floor: o.KeyFloor, Key: true, KeyCaller: true}
@@ -81,7 +69,7 @@ func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
 	}
 	routes := slices.Concat(name.named, name.plaintext)
 	counted := slices.IndexFunc(routes, func(r chatRoute) bool { return r.Counter != nil })
-	oc := &openedTokenCount{cuts: newCuts(), request: req, successor: successor, ultra1214Differs: ultra1214Differs}
+	oc := &openedTokenCount{cuts: newCuts(), request: req}
 	if counted >= 0 {
 		oc.counter = routes[counted].Counter
 	}
@@ -99,7 +87,6 @@ func (o *openedTokenCount) run(_ context.Context, _ *InProcess, _ Handle, g Gran
 	}{o.inputTokens(o.cuts.run)})
 	writeErr := err
 	if err == nil {
-		announceSuccessor(reply, o.successor)
 		writeErr = writeJSONBody(newReplyWriter(reply), func(out io.Writer) error {
 			_, err := out.Write(counted)
 			return err
