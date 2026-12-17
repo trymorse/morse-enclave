@@ -122,6 +122,7 @@ type Opening struct {
 	PhalaE2EEV21     bool
 	ModelFallbacks   bool
 	UltraPodSettings bool
+	Ultra1214Cutover bool
 	// PrivacyVeil is the relay's word on a chat's Veil. A sealed chat's own ask comes from its head, in veilHead and
 	// veilPartition, where the relay can't reach it.
 	PrivacyVeil VeilOpening

@@ -32,6 +32,7 @@ func (s *Server) heardSwitches(h http.Header) {
 	if h.Get(seal.DoorDirect) != "" {
 		s.settings.Store(h.Get(seal.DoorKeySettings) == "on")
 		s.podSettings.Store(h.Get(seal.DoorUltraPodSettings) == "on")
+		s.ultra1214Cutover.Store(h.Get(seal.DoorUltra1214Cutover) == "on")
 	}
 }
 
@@ -88,6 +89,7 @@ func (s *Server) passDirect(w http.ResponseWriter, r *http.Request, pattern stri
 		PhalaE2EEV21:     s.v21On.Load(),
 		KeySettings:      s.settings.Load(),
 		UltraPodSettings: s.podSettings.Load(),
+		Ultra1214Cutover: s.ultra1214Cutover.Load(),
 	}, sink)
 	took := worker.DoorOpenTook{CPU: cpu(), Work: time.Since(began), Bytes: int64(len(body))}
 
