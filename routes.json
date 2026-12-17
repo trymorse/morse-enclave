@@ -1304,7 +1304,28 @@
       "uncensored": true,
       "endpoints": [
         {
+          "id": "lyber",
+          "api_key_env": "LYBER_API_KEY",
+          "base_url": "https://api.lyber.ai",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 262144,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider": "lyber",
+          "provider_name": "lyber",
+          "quantization": "unknown",
+          "retention": "zdr",
+          "tier": "private",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "deepseek-v4.1-flash-1214-abliterated"
+        },
+        {
           "id": "openuncensored",
+          "unnamed": true,
           "api_key_env": "OPENUNCENSORED_API_KEY",
           "base_url": "https://api.openuncensored.com",
           "context_tokens": 1048576,
@@ -1326,27 +1347,6 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek-v4.1-flash-1214-uncensored"
-        },
-        {
-          "id": "lyber",
-          "unnamed": true,
-          "api_key_env": "LYBER_API_KEY",
-          "base_url": "https://api.lyber.ai",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 262144,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
-          "provider": "lyber",
-          "provider_name": "lyber",
-          "quantization": "unknown",
-          "retention": "zdr",
-          "tier": "private",
-          "tokenizer": "deepseek-v4",
-          "upstream_model": "deepseek-v4.1-flash-1214-abliterated"
         }
       ]
     },
@@ -1646,53 +1646,6 @@
           "tier": "private",
           "tokenizer": "kimi-k3",
           "upstream_model": "kimi-k31-pro-abliterated"
-        }
-      ]
-    },
-    {
-      "id": "inclusionai/ling-3.2-flash-uncensored",
-      "flag": "lyber_models",
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "lab": "inclusionAI",
-      "label": "Ling 3.2 Flash Uncensored",
-      "open_weights": true,
-      "reasoning_efforts": [
-        "none",
-        "high"
-      ],
-      "prices": {
-        "anon": {
-          "prompt_micros_per_mtok": 290000,
-          "cached_prompt_micros_per_mtok": 29000,
-          "completion_micros_per_mtok": 990000
-        }
-      },
-      "uncensored": true,
-      "endpoints": [
-        {
-          "id": "lyber",
-          "api_key_env": "LYBER_API_KEY",
-          "base_url": "https://api.lyber.ai",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 262144,
-          "openrouter_id": "inclusionai/ling-3.2-flash",
-          "owned_by": "inclusionAI",
-          "provider": "lyber",
-          "provider_name": "lyber",
-          "quantization": "unknown",
-          "response_formats": [
-            "json_schema"
-          ],
-          "tier": "anon",
-          "upstream_model": "ling-3.2-flash-abliterated"
         }
       ]
     },
@@ -3919,13 +3872,13 @@
       ]
     },
     {
-      "id": "thinkingmachines/inkling-small",
+      "id": "thinkingmachines/inkling-2-small",
       "input_modalities": [
         "text",
         "image"
       ],
       "lab": "Thinking Machines",
-      "label": "Inkling Small",
+      "label": "Inkling 2 Small",
       "open_weights": true,
       "reasoning_efforts": [
         "none",
@@ -3937,9 +3890,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 562500,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 1500000
+          "prompt_micros_per_mtok": 375000,
+          "cached_prompt_micros_per_mtok": 37500,
+          "completion_micros_per_mtok": 1250000
         }
       },
       "uncensored": false,
@@ -3948,24 +3901,28 @@
           "id": "deepinfra",
           "api_key_env": "DEEPINFRA_API_KEY",
           "base_url": "https://api.deepinfra.com",
-          "context_tokens": 524288,
+          "context_tokens": 1048576,
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
-          "max_output_tokens": 131072,
-          "openrouter_id": "thinkingmachines/inkling-small",
+          "max_output_tokens": 943718,
+          "openrouter_id": "thinkingmachines/inkling-2-small",
           "provider": "deepinfra",
           "provider_name": "deepinfra",
-          "quantization": "fp8",
+          "quantization": "fp4",
           "response_formats": [
             "json_object",
             "json_schema"
           ],
           "retention": "zdr",
           "sampling": [
+            "frequency_penalty",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
             "top_k"
           ],
           "tier": "private",
-          "upstream_model": "thinkingmachines/Inkling-Small"
+          "upstream_model": "thinkingmachines/Inkling-2-Small"
         }
       ]
     },
@@ -10553,7 +10510,7 @@
     {
       "name": "deepseek-v4.1-flash-1214-uncensored",
       "model": "deepseek/deepseek-v4.1-flash-1214-uncensored",
-      "endpoint": "openuncensored"
+      "endpoint": "lyber"
     },
     {
       "name": "deepseek-v4-1-flash",
@@ -10578,11 +10535,6 @@
     {
       "name": "kimi-k3.1-pro-uncensored",
       "model": "moonshotai/kimi-k3.1-pro-uncensored",
-      "endpoint": "lyber"
-    },
-    {
-      "name": "ling-3.2-flash-uncensored",
-      "model": "inclusionai/ling-3.2-flash-uncensored",
       "endpoint": "lyber"
     },
     {
@@ -10801,8 +10753,8 @@
       "endpoint": "deepinfra"
     },
     {
-      "name": "inkling-small",
-      "model": "thinkingmachines/inkling-small",
+      "name": "inkling-2-small",
+      "model": "thinkingmachines/inkling-2-small",
       "endpoint": "deepinfra"
     },
     {
@@ -11688,6 +11640,16 @@
       "since": "2026-12-08"
     },
     {
+      "name": "thinkingmachines/inkling-small",
+      "to": "thinkingmachines/inkling-2-small",
+      "since": "2026-12-17"
+    },
+    {
+      "name": "inkling-small",
+      "to": "inkling-2-small",
+      "since": "2026-12-17"
+    },
+    {
       "name": "moonshotai/kimi-k2-thinking",
       "to": "moonshotai/kimi-k3",
       "since": "2026-11-27"
@@ -11955,13 +11917,22 @@
           "model": "deepseek/deepseek-v4.1-flash-1214"
         },
         {
-          "model": "deepseek/deepseek-v4.1-flash-1017-abliterated"
-        },
-        {
           "model": "z-ai/glm-5.3-flash-uncensored"
         },
         {
+          "model": "z-ai/glm-5.3-flash"
+        },
+        {
           "model": "xiaomi/mimo-v2.6-flash-uncensored"
+        },
+        {
+          "model": "x-ai/grok-4.7"
+        },
+        {
+          "model": "deepseek/deepseek-v4.1-flash-1017-abliterated"
+        },
+        {
+          "model": "deepseek/deepseek-v4.1-flash-1017"
         },
         {
           "model": "moonshotai/kimi-k3.1-pro"
@@ -11973,19 +11944,10 @@
           "model": "z-ai/glm-5.3"
         },
         {
-          "model": "x-ai/grok-4.7"
-        },
-        {
           "model": "deepseek/deepseek-v4-pro-0813"
         },
         {
           "model": "xiaomi/mimo-v2.6-pro"
-        },
-        {
-          "model": "deepseek/deepseek-v4.1-flash-1017"
-        },
-        {
-          "model": "z-ai/glm-5.3-flash"
         }
       ],
       "starts": [

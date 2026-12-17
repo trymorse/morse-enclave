@@ -649,20 +649,31 @@ func isAnthropicMessagesPath(r *http.Request, pattern string) bool {
 }
 
 func (s *Server) mirrorAnthropicRateLimit(h http.Header, r *http.Request, pattern string) {
-	if !isAnthropicMessagesPath(r, pattern) || h.Get("anthropic-ratelimit-requests-limit") != "" {
+	if !isAnthropicMessagesPath(r, pattern) {
 		return
 	}
-	limit := h.Get("X-Ratelimit-Limit-Requests")
+	now := s.now()
+	mirrorAnthropicDimension(h, now, "Requests", "requests")
+	mirrorAnthropicDimension(h, now, "Input-Tokens", "input-tokens")
+	mirrorAnthropicDimension(h, now, "Output-Tokens", "output-tokens")
+}
+
+func mirrorAnthropicDimension(h http.Header, now time.Time, srcSuffix, dstName string) {
+	dstPrefix := "anthropic-ratelimit-" + dstName + "-"
+	if h.Get(dstPrefix+"limit") != "" {
+		return
+	}
+	limit := h.Get("X-Ratelimit-Limit-" + srcSuffix)
 	if limit == "" {
 		return
 	}
-	h.Set("anthropic-ratelimit-requests-limit", limit)
-	if remaining := h.Get("X-Ratelimit-Remaining-Requests"); remaining != "" {
-		h.Set("anthropic-ratelimit-requests-remaining", remaining)
+	h.Set(dstPrefix+"limit", limit)
+	if remaining := h.Get("X-Ratelimit-Remaining-" + srcSuffix); remaining != "" {
+		h.Set(dstPrefix+"remaining", remaining)
 	}
-	if reset := h.Get("X-Ratelimit-Reset-Requests"); reset != "" {
+	if reset := h.Get("X-Ratelimit-Reset-" + srcSuffix); reset != "" {
 		if d, err := time.ParseDuration(reset); err == nil {
-			h.Set("anthropic-ratelimit-requests-reset", s.now().Add(max(d, 0)).UTC().Format(time.RFC3339))
+			h.Set(dstPrefix+"reset", now.Add(max(d, 0)).UTC().Format(time.RFC3339))
 		}
 	}
 }
