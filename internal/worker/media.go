@@ -127,6 +127,7 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	if empty, ok := errors.AsType[media.EmptyReply](err); ok {
 		reportVendorRefused(w.reports, o.req.Model, empty.Host, http.StatusOK, upstream.PlainCode(empty.Reason), usedKey())
 	}
+	w.reportLinkRefused(o.req.Model, err)
 	if rw.unsent(err) {
 		refuse(ctx, rw, err)
 	}
@@ -242,5 +243,11 @@ func (o *openedCall) run(_ context.Context, w *InProcess, h Handle, g Grant, rep
 func announceSuccessor(reply http.ResponseWriter, successor string) {
 	if successor != "" {
 		reply.Header().Set(HeaderModelSuccessor, successor)
+	}
+}
+
+func (w *InProcess) reportLinkRefused(route string, err error) {
+	if refused, ok := errors.AsType[health.LinkRefused](err); ok {
+		w.reports.LinkRefused(route, refused.At)
 	}
 }

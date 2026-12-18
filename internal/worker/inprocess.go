@@ -80,6 +80,7 @@ type Reporter interface {
 	UpstreamErrorChunk(model string, code chat.ErrorCode)
 	VendorUsageMissing(model string)
 	VideoRefused(model, reason string)
+	LinkRefused(model string, at health.Link)
 }
 
 type KeyEnvReporter interface {
@@ -117,6 +118,7 @@ func (NopReporter) VendorUnanswered(string, string, health.Outcome, bool) {}
 func (NopReporter) UpstreamErrorChunk(string, chat.ErrorCode)             {}
 func (NopReporter) VendorUsageMissing(string)                             {}
 func (NopReporter) VideoRefused(string, string)                           {}
+func (NopReporter) LinkRefused(string, health.Link)                       {}
 
 type Config struct {
 	Models            map[string]Model
@@ -270,6 +272,9 @@ func (w *InProcess) Poll(ctx context.Context, route, vendorID string) (jobs.Poll
 		p, err := videos.PollVideo(ctx, vendorID)
 		if err == nil && p.Why != "" {
 			w.reports.VideoRefused(route, p.Why)
+		}
+		if err == nil && p.Why == health.RefusedUntrustedLink {
+			w.reports.LinkRefused(route, p.Link)
 		}
 		return p, err
 	}

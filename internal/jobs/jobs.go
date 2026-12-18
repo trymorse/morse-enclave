@@ -102,6 +102,8 @@ type Poll struct {
 	Cost      money.Reported
 	OutputURL string
 	Why       string `json:",omitempty"`
+	// why: the worker logs where an untrusted link pointed as it polls, so the place never crosses to the proxy.
+	Link health.Link `json:"-"`
 }
 
 var Unserved = Poll{Status: Failed, Failure: UpstreamError}

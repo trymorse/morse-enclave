@@ -43,6 +43,7 @@ const (
 	unknownReplyField
 	vendorUsageMissing
 	videoRefused
+	linkRefused
 	researchUnwrapped
 	upstreamAttested
 	upstreamDrifted
@@ -98,6 +99,7 @@ var messages = [...]struct {
 	unknownReplyField:         {"e2ee reply carried a field the gate does not know", slog.LevelWarn},
 	vendorUsageMissing:        {"sealed reply ended with no vendor usage, billed on its frames", slog.LevelWarn},
 	videoRefused:              {"video refused", slog.LevelWarn},
+	linkRefused:               {"result link refused", slog.LevelWarn},
 	researchUnwrapped:         {"parallel research report unwrapped from its answer object", slog.LevelWarn},
 	upstreamAttested:          {"upstream attested", slog.LevelInfo},
 	upstreamDrifted:           {"upstream attested with drift", slog.LevelWarn},
@@ -160,6 +162,7 @@ type fields struct {
 	List       []slog.Attr
 	Phala      []slog.Attr
 	Cut        *worker.CutEvent
+	Link       *health.Link
 	BaseEnv    string
 	KeyEnv     string
 	NextKeyEnv string
@@ -198,6 +201,9 @@ func (l *logger) log(m message, f fields) {
 	}
 	if f.Host != "" {
 		attrs = append(attrs, slog.String("host", f.Host))
+	}
+	if l := f.Link; l != nil {
+		attrs = append(attrs, slog.String("scheme", l.Scheme), slog.String("host", l.Host), slog.String("path_segment", l.Segment))
 	}
 	if f.Endpoint != "" {
 		attrs = append(attrs, slog.String("endpoint", f.Endpoint))
@@ -354,6 +360,12 @@ func (l *logger) configFailed(err error) {
 
 func (l *logger) VideoRefused(model, reason string) {
 	l.log(videoRefused, fields{Route: model, Reason: reason})
+}
+
+// why: a vendor that moves its files is named by the host and first path segment of the link Morse refused; the rest
+// of the link, which carries a signature and a file name, never leaves.
+func (l *logger) LinkRefused(model string, at health.Link) {
+	l.log(linkRefused, fields{Route: model, Link: &at})
 }
 
 func (l *logger) Failed(route string, err error) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"morse/backend/internal/billing/money"
+	"morse/backend/internal/health"
 	"morse/backend/internal/jobs"
 	"morse/backend/internal/media"
 )
@@ -166,7 +167,7 @@ func (p *Videos) PollVideo(ctx context.Context, vendorID string) (jobs.Poll, err
 		return failed, nil
 	}
 	if !p.Accepts(out.Video.URL) {
-		failed.Why = media.LinkRefusal(out.Video.URL)
+		failed.Why, failed.Link = media.LinkRefusal(out.Video.URL), health.LinkOf(out.Video.URL)
 		return failed, nil
 	}
 	return jobs.Poll{Status: jobs.Completed, OutputURL: out.Video.URL, Cost: r.cost}, nil

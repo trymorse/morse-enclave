@@ -192,8 +192,8 @@ func (p *Videos) PollVideo(ctx context.Context, vendorID string) (jobs.Poll, err
 	case rec.State != succeeded:
 		return jobs.Poll{Status: jobs.Failed, Failure: videoFailure(rec), Cost: rec.cost(), Why: stateReason(rec)}, nil
 	}
-	if _, why := p.result(rec); why != "" {
-		return jobs.Poll{Status: jobs.Failed, Failure: jobs.UpstreamError, Cost: rec.cost(), Why: why}, nil
+	if _, why, at := p.result(rec); why != "" {
+		return jobs.Poll{Status: jobs.Failed, Failure: jobs.UpstreamError, Cost: rec.cost(), Why: why, Link: at}, nil
 	}
 	return jobs.Poll{Status: jobs.Completed, Cost: rec.cost()}, nil
 }
@@ -222,19 +222,19 @@ func stateReason(rec record) string {
 	return health.RefusedStateUnknown
 }
 
-func (p *Videos) result(rec record) (link, why string) {
+func (p *Videos) result(rec record) (link, why string, at health.Link) {
 	why = health.RefusedNoAsset
 	for _, a := range rec.Output.Assets {
 		switch {
 		case a.Unavailable:
-			why = health.RefusedAssetUnavailable
+			why, at = health.RefusedAssetUnavailable, health.Link{}
 		case !p.holdsResult(a.URL):
-			why = health.RefusedUntrustedLink
+			why, at = health.RefusedUntrustedLink, health.LinkOf(a.URL)
 		default:
-			return a.URL, ""
+			return a.URL, "", health.Link{}
 		}
 	}
-	return "", why
+	return "", why, at
 }
 
 // why: a result link lasts about 20 minutes and Morse keeps a video for a day, so each download reads the task
@@ -247,10 +247,10 @@ func (p *Videos) OpenVideo(ctx context.Context, out media.Output) (io.ReadCloser
 		}
 		return nil, 0, err
 	}
-	link, why := p.result(rec)
+	link, why, at := p.result(rec)
 	switch {
 	case rec.State == succeeded && why == health.RefusedUntrustedLink:
-		return nil, 0, health.ResultRefused{Why: why, Err: media.ErrVideoGone}
+		return nil, 0, health.ResultRefused{Why: why, Err: health.LinkRefused{At: at, Err: media.ErrVideoGone}}
 	case rec.State != succeeded || why != "":
 		return nil, 0, media.ErrVideoGone
 	}

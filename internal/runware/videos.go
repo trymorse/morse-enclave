@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"morse/backend/internal/health"
 	"morse/backend/internal/jobs"
 	"morse/backend/internal/media"
 	"morse/backend/internal/upstream"
@@ -220,7 +221,7 @@ func (p *Videos) PollVideo(ctx context.Context, vendorID string) (jobs.Poll, err
 		case "success":
 			poll.Cost = cost(item)
 			if !p.Accepts(item.VideoURL) {
-				poll.Status, poll.Failure, poll.Why = jobs.Failed, jobs.UpstreamError, media.LinkRefusal(item.VideoURL)
+				poll.Status, poll.Failure, poll.Why, poll.Link = jobs.Failed, jobs.UpstreamError, media.LinkRefusal(item.VideoURL), health.LinkOf(item.VideoURL)
 				return poll, nil
 			}
 			poll.Status, poll.OutputURL = jobs.Completed, item.VideoURL

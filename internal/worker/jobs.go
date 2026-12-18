@@ -161,6 +161,7 @@ func (o *openedRead) run(_ context.Context, w *InProcess, _ Handle, g Grant, rep
 
 func (w *InProcess) streamVideo(ctx context.Context, rw *replyWriter, g VideoReadGrant, id, clipKey string) Measured {
 	rc, size, err := w.videos[g.Route].OpenVideo(ctx, g.Output)
+	w.reportLinkRefused(g.Route, err)
 	switch {
 	case errors.Is(err, media.ErrVideoGone):
 		apierr.WriteError(rw, ErrVideoExpired)

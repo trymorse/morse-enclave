@@ -53,8 +53,7 @@ var (
 	fileID  = regexp.MustCompile(`^fil_[0-9A-Za-z]{1,64}$`)
 	fileURI = regexp.MustCompile(`^spicy://f/fil_[0-9A-Za-z]{1,64}$`)
 
-	errOffBucket = fmt.Errorf("%w: a link outside spicyapi.ai's bucket", upstream.ErrMalformed)
-	errUntrusted = health.ResultRefused{Why: health.RefusedUntrustedLink, Err: errOffBucket}
+	errOffBucket = fmt.Errorf("%w: a link outside spicyapi.ai's own hosts", upstream.ErrMalformed)
 )
 
 type bucket struct {
@@ -63,11 +62,13 @@ type bucket struct {
 }
 
 // why: spicyapi.ai signs links on <account-id>.r2.cloudflarestorage.com, and any R2 account can name a bucket alike, so
-// only its own account, seen on every link of the first dev calls on 2026-11-17, is followed (docs.spicyapi.ai/docs/media).
+// only its own account, seen on every link of the first dev calls on 2026-11-17, is followed, and there only its own
+// two buckets (docs.spicyapi.ai/docs/media).
 var spicyR2Accounts = []string{"fee727dd104ab86a982d8b79462c32a3"}
 
-// why: since 2026-11-27 spicyapi.ai links finished results on its own host (seen on a dev task), while uploads and
-// its documented result links stay on R2, so a result is followed on either.
+// why: files.spicyapi.ai is spicyapi.ai's own host, and it has moved results between paths there without notice
+// (/r/tasks/ from 2026-11-27, /e/<region>/ from 2026-12-18, issue #3402), so a link on it is followed at any path; a
+// path check there guards nothing a host check does not, and broke every result when the path moved.
 const spicyFilesHost = "files.spicyapi.ai"
 
 func PinsStorage() bool { return len(spicyR2Accounts) > 0 }
@@ -82,8 +83,10 @@ func r2Accounts(ids []string) func(host string) bool {
 var (
 	resultsBucket = bucket{host: r2Accounts(spicyR2Accounts), path: "/spicy-production-results/"}
 	inputsBucket  = bucket{host: r2Accounts(spicyR2Accounts), path: "/spicy-production-inputs/"}
-	resultsHost   = bucket{host: func(host string) bool { return host == spicyFilesHost }, path: "/r/tasks/"}
+	filesHost     = bucket{host: isSpicyFilesHost, path: "/"}
 )
+
+func isSpicyFilesHost(host string) bool { return host == spicyFilesHost }
 
 func (b bucket) holds(raw string) bool {
 	u, err := url.Parse(raw)
@@ -104,10 +107,14 @@ type client struct {
 
 func newClient(baseURL, apiKey string, httpClient *http.Client) client {
 	api := upstream.Endpoint{BaseURL: baseURL, Auth: upstream.Bearer(apiKey), HTTP: httpClient, Refuse: refusal}
-	return client{api: api, storage: httpClient, results: resultsBucket, files: resultsHost, inputs: inputsBucket}
+	return client{api: api, storage: httpClient, results: resultsBucket, files: filesHost, inputs: inputsBucket}
 }
 
 func (c client) holdsResult(link string) bool { return c.results.holds(link) || c.files.holds(link) }
+
+func (c client) holdsUpload(link string) bool { return c.inputs.holds(link) || c.files.holds(link) }
+
+func untrusted(link string) error { return health.UntrustedLink(link, errOffBucket) }
 
 type envelope struct {
 	Code int             `json:"code"`
@@ -303,7 +310,7 @@ func (c client) storageAt(link string) upstream.Endpoint {
 // (https://docs.spicyapi.ai/docs/media#download).
 func (c client) fetch(ctx context.Context, link string) (media.Image, error) {
 	if !c.holdsResult(link) {
-		return media.Image{}, errUntrusted
+		return media.Image{}, untrusted(link)
 	}
 	reply, err := c.storageAt(link).JSON(ctx, upstream.Request{Method: http.MethodGet, Header: http.Header{"Accept": {"*/*"}}}, nil, media.MaxImagesBody)
 	if err != nil {
@@ -333,8 +340,8 @@ func (c client) upload(ctx context.Context, mediaType string, data []byte) (stri
 	if !fileID.MatchString(t.FileID) || t.Method != http.MethodPut {
 		return "", errOffBucket
 	}
-	if !c.inputs.holds(t.UploadURL) {
-		return "", errUntrusted
+	if !c.holdsUpload(t.UploadURL) {
+		return "", untrusted(t.UploadURL)
 	}
 	put := upstream.Request{Method: http.MethodPut, Header: http.Header{"Content-Type": {mediaType}}, Body: data}
 	if _, err := c.storageAt(t.UploadURL).JSON(ctx, put, nil, media.MaxReplyBody); err != nil {
