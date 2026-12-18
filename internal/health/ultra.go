@@ -13,6 +13,8 @@ type UltraCall struct {
 	VendorCost            money.Micros
 	PodAttempt, Pod       string
 	MovableHandBack       bool
+	TTFTMS                *int32
+	ServedByVendor        bool
 }
 
 // why: the exits ultra_pod_calls admits beside the empty one, for a call that left no pod; enumsql generates

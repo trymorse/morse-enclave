@@ -177,8 +177,9 @@ func ParseIndex(raw []byte, dir string) ([]Candidate, error) {
 	return candidates[:min(len(candidates), MaxCandidates)], nil
 }
 
-// why: a list signed again with nothing changed keeps its sequence and is listed before its earlier signing; one
-// sequence's names differ only in their fixed-width UTC stamp, so the earlier name is the earlier signing.
+// why: sign.yml now keeps only the newest signing per sequence, but indexes written before that change — and any
+// directory not re-signed since — still list a sequence twice newest first; one sequence's names differ only in
+// their fixed-width UTC stamp, so the earlier name is the earlier signing.
 func before(c, prev Candidate) bool {
 	return c.Sequence < prev.Sequence || c.Sequence == prev.Sequence && c.Name < prev.Name
 }

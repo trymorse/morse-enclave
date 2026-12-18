@@ -34,11 +34,14 @@ from github_read import read_github
 # coupled at the same sequence and pins_commit so shipped morse-core clients admit prod updates at runtime. 5fe81606
 # makes a run at a commit holding a pod list or desktop catalog sign them again in later rounds about an hour apart
 # while the commit is main's head, and keeps desktop/latest.json at the statement desktop/index.json ranks first.
+# 94e1dbbe keeps at most one index.json entry per sequence (the newest stamp) and makes sign.yml also sign a
+# morse-vendor-pins-v6 statement into vendor-v6/.
 SIGNER_TREES = {"b06ce985178151ac41cc22a84b2b8a7d033b2f80", "9871adfbf1660c9419281712f79b48081537095f",
                 "e7b5724b3044e990652981f9ec450a58b19bf42b", "71ae547f1d2348880fcef71d2f1e6e10d5c15019",
                 "7ef5ee9b57fa06adc58d795745ddbb3732e11941", "8f2fea22e3d4ac8c3073af1e554bc7b7da9d54ac",
                 "13e6c109c4c2281e6cf2fe713d6fd4f7b6c6fca2", "4423771a8560943e9781864176712d548362b55b",
-                "66d8811734cce2ecf1f86f1a36253b410469a2b8", "5fe81606034b5d1f7dbbca96c00bcfd01eb33818"}
+                "66d8811734cce2ecf1f86f1a36253b410469a2b8", "5fe81606034b5d1f7dbbca96c00bcfd01eb33818",
+                "94e1dbbea38e54b1230fa9b630a19e24aafaa6d6"}
 SIGNER_WORKFLOW = ".github/workflows/sign.yml"
 STATEMENTS_REF = "origin/statements/images"
 GITHUB_API = "https://api.github.com/"
