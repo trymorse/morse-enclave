@@ -39,13 +39,15 @@ const (
 var ErrTinfoilPlatform = errors.New("attestation: Tinfoil's signed platform list does not clear the chip")
 
 // why: the identity the live platform collateral's certificate carried on 2026-11-21, tag platform-v0.1.15.
+// platform-v0.1.21 (2026-12-19) was started by its tag's push instead of a dispatch: platform-release.yml
+// takes both, and either way publishes only from a platform-vX.Y.Z tag on main.
 var PlatformSigner = pinsig.Identity{
 	Issuer:              "https://token.actions.githubusercontent.com",
 	SourceRepositoryURI: "https://github.com/tinfoilsh/cvmimage",
 	SourceRepositoryID:  "902195777",
 	SourceOwnerID:       "168487856",
 	Workflow:            ".github/workflows/platform-release.yml",
-	Triggers:            []string{"workflow_dispatch"},
+	Triggers:            []string{"workflow_dispatch", "push"},
 }
 
 // why: the identity the live platform-freshness collateral's certificate carried on 2026-12-05.

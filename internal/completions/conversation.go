@@ -94,6 +94,7 @@ type Conversation struct {
 	// "" when it accepts none at or around it.
 	Effort          string
 	ForwardedEffort string
+	AcceptedEfforts []string
 	RequestBytes    int
 	ReasoningView   catalog.ReasoningView
 	CarryReasoning  bool
@@ -141,7 +142,7 @@ func parseConversation(c chat.Call) (Conversation, error) {
 	if err != nil {
 		return Conversation{}, err
 	}
-	conv := Conversation{Parallel: parallel, OutputLimit: c.OutputLimit, Effort: c.Effort(), RequestBytes: c.Size(), CarryReasoning: c.CarryReasoning}
+	conv := Conversation{Parallel: parallel, OutputLimit: c.OutputLimit, Effort: c.Effort(), RequestBytes: c.Size(), CarryReasoning: c.CarryReasoning, AcceptedEfforts: c.Efforts}
 	conv.ForwardedEffort, _ = c.ForwardedEffort()
 	if conv.Tools, err = tools(defs); err != nil {
 		return Conversation{}, err

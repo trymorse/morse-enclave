@@ -51,6 +51,7 @@ type Call struct {
 	// granted (podpins.Pod.ID); a slot the worker sees holding another pod, or draining, refuses before sending.
 	Pod            string
 	WaitOnPod      bool
+	Lane           string
 	CarryReasoning bool
 	AdmitsE2EEV21  bool
 }

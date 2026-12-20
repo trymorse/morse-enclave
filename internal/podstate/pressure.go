@@ -18,11 +18,14 @@ type Pressure struct {
 	WaitMS      int64   `json:"predicted_wait_ms"`
 	Overflow    float64 `json:"overflow_share"`
 	DirectChats int64   `json:"direct_chats"`
+	PodsStarted int64   `json:"pods_started"`
+	PodsRefused int64   `json:"pods_refused"`
 }
 
 func (p Pressure) Valid() bool {
 	return p.Running >= 0 && p.Waiting >= 0 && p.Limit > 0 && p.WaitMS >= -1 &&
-		p.Speed >= 0 && !math.IsInf(p.Speed, 0) && p.Overflow >= 0 && p.Overflow <= 1 && p.DirectChats >= -1
+		p.Speed >= 0 && !math.IsInf(p.Speed, 0) && p.Overflow >= 0 && p.Overflow <= 1 &&
+		p.DirectChats >= -1 && p.PodsStarted >= -1 && p.PodsRefused >= -1
 }
 
 func (p Pressure) OverflowBasisPoints() uint16 {
@@ -38,6 +41,8 @@ func (p *Pressure) UnmarshalJSON(body []byte) error {
 		WaitMS      *int64   `json:"predicted_wait_ms"`
 		Overflow    *float64 `json:"overflow_share"`
 		DirectChats *int64   `json:"direct_chats"`
+		PodsStarted *int64   `json:"pods_started"`
+		PodsRefused *int64   `json:"pods_refused"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return err
@@ -49,7 +54,14 @@ func (p *Pressure) UnmarshalJSON(body []byte) error {
 	if wire.DirectChats != nil {
 		direct = *wire.DirectChats
 	}
-	read := Pressure{*wire.Running, *wire.Waiting, *wire.Limit, *wire.Speed, *wire.WaitMS, *wire.Overflow, direct}
+	podsStarted, podsRefused := int64(-1), int64(-1)
+	if wire.PodsStarted != nil {
+		podsStarted = *wire.PodsStarted
+	}
+	if wire.PodsRefused != nil {
+		podsRefused = *wire.PodsRefused
+	}
+	read := Pressure{*wire.Running, *wire.Waiting, *wire.Limit, *wire.Speed, *wire.WaitMS, *wire.Overflow, direct, podsStarted, podsRefused}
 	if !read.Valid() {
 		return errors.New("modelhost pressure is out of range")
 	}
@@ -64,7 +76,7 @@ func FromHeaders(h http.Header) (Pressure, bool) {
 	speed, e4 := strconv.ParseFloat(h.Get("X-Modelhost-Tokens-Per-Second"), 64)
 	wait, e5 := strconv.ParseInt(h.Get("X-Modelhost-Predicted-Wait-Ms"), 10, 64)
 	share, e6 := strconv.ParseFloat(h.Get("X-Modelhost-Overflow-Share"), 64)
-	p := Pressure{run, waiting, limit, speed, wait, share, -1}
+	p := Pressure{run, waiting, limit, speed, wait, share, -1, -1, -1}
 	return p, e1 == nil && e2 == nil && e3 == nil && e4 == nil && e5 == nil && e6 == nil && p.Valid()
 }
 

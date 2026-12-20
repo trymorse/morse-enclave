@@ -2,6 +2,7 @@ package openairesponses
 
 import (
 	"encoding/json"
+	"slices"
 
 	"morse/backend/internal/chat"
 	"morse/backend/internal/completions"
@@ -93,13 +94,23 @@ func newRequest(conv completions.Conversation, model string) request {
 		MaxOutputTokens:   max(conv.OutputLimit, MinOutputTokens),
 		Stream:            true,
 	}
-	if conv.ForwardedEffort != "" {
-		out.Reasoning = &reasoning{Effort: conv.ForwardedEffort}
+	effort := sentEffort(conv)
+	if effort != "" {
+		out.Reasoning = &reasoning{Effort: effort}
 	}
-	if conv.ReasoningView.Summarizes() && conv.ForwardedEffort != chat.NoEffort {
-		out.Reasoning = &reasoning{Effort: conv.ForwardedEffort, Summary: summaryAuto}
+	if conv.ReasoningView.Summarizes() && effort != chat.NoEffort {
+		out.Reasoning = &reasoning{Effort: effort, Summary: summaryAuto}
 	}
 	return out
+}
+
+// why: a GPT 6 Luna call raised to MinOutputTokens at its default effort reported 193 output tokens, past the proxy's
+// bound of the limit sent (alarm #3414); at effort none it stops at the limit, so a model that takes none is sent none.
+func sentEffort(conv completions.Conversation) string {
+	if conv.OutputLimit < MinOutputTokens && slices.Contains(conv.AcceptedEfforts, chat.NoEffort) {
+		return chat.NoEffort
+	}
+	return conv.ForwardedEffort
 }
 
 func tools(defs []completions.Tool) []tool {

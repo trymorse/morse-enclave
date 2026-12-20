@@ -48,4 +48,6 @@ type State struct {
 
 func (s State) TakesPodOnly() bool { return slices.Contains(s.AcceptedBodyFields, "pod_only") }
 
+func (s State) TakesLane() bool { return slices.Contains(s.AcceptedBodyFields, "lane") }
+
 var ErrSlotRefused = errors.New("pod slot refused the call unsent")

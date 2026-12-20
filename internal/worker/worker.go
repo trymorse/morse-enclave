@@ -275,10 +275,11 @@ type PodGrant struct {
 	KeepOnPod bool
 	// why: MORS-5750. A pod hands a pod-only call back explicitly, after its wait or sooner when its fair queue is full,
 	// so that hand-back ends the call with no busy retry and no vendor; any other pod failure still fails over.
-	PodOnly bool `json:",omitempty"`
+	PodOnly bool   `json:",omitempty"`
+	Lane    string `json:",omitempty"`
 }
 
-func (g PodGrant) IsZero() bool { return len(g.Supported) == 0 }
+func (g PodGrant) IsZero() bool { return len(g.Supported) == 0 && g.Lane == "" }
 
 type ChatGrant struct {
 	Endpoints []catalog.EndpointID

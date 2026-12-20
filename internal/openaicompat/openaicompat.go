@@ -83,6 +83,7 @@ type Provider struct {
 	// cached prompt tokens (MORS-5262).
 	SendsCacheSalt bool
 	SendsPodOnly   bool
+	SendsLane      bool
 	Admit          func(chat.Call) error
 	StreamsOnly    bool
 	NoSeed         bool
@@ -598,6 +599,9 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	}
 	if p.SendsPodOnly && c.WaitOnPod {
 		set["pod_only"] = json.RawMessage("true")
+	}
+	if p.SendsLane && c.Lane != "" {
+		set["lane"], _ = json.Marshal(c.Lane)
 	}
 	if p.SendsCacheSalt && c.CacheSalt != "" {
 		set["cache_salt"], _ = json.Marshal(c.CacheSalt)

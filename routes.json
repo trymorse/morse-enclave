@@ -915,32 +915,6 @@
           "upstream_model": "DeepSeek-V4.1-Flash-1017"
         },
         {
-          "id": "morph",
-          "unnamed": true,
-          "api_key_env": "MORPH_API_KEY",
-          "base_url": "https://api.morphllm.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "free",
-            "quota": "messages"
-          },
-          "max_output_tokens": 943718,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider": "morph",
-          "provider_name": "morph",
-          "quantization": "fp8",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "tier": "private",
-          "tokenizer": "deepseek-v4",
-          "upstream_model": "morph-dsv41flash-1017"
-        },
-        {
           "id": "phala-tee",
           "api_key_env": "PHALA_API_KEY",
           "attester": "phala",
@@ -3224,6 +3198,55 @@
           ],
           "tier": "private",
           "upstream_model": "meta-models/Muse-Glimmer-30B"
+        }
+      ]
+    },
+    {
+      "id": "meta/muse-glimmer-1.5-30b",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "Meta",
+      "label": "Muse Glimmer 1.5 30B",
+      "open_weights": true,
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 375000,
+          "cached_prompt_micros_per_mtok": 50000,
+          "completion_micros_per_mtok": 1500000
+        }
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "deepinfra",
+          "api_key_env": "DEEPINFRA_API_KEY",
+          "base_url": "https://api.deepinfra.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "medium",
+          "max_output_tokens": 943718,
+          "openrouter_id": "meta/muse-glimmer-1.5",
+          "provider": "deepinfra",
+          "provider_name": "deepinfra",
+          "quantization": "fp4",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "top_k"
+          ],
+          "tier": "private",
+          "upstream_model": "meta-models/Muse-Glimmer-1.5-30B"
         }
       ]
     },
@@ -7898,6 +7921,50 @@
       ]
     },
     {
+      "id": "google/gemini-helium",
+      "app_only": true,
+      "hides_reasoning": true,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "Google",
+      "label": "Gemini Helium",
+      "reasoning_efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "prices": {
+        "anon": {
+          "prompt_micros_per_mtok": 1500000,
+          "cached_prompt_micros_per_mtok": 75000,
+          "completion_micros_per_mtok": 7500000
+        }
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "gemini",
+          "api_key_env": "GEMINI_API_KEY",
+          "base_url": "https://generativelanguage.googleapis.com",
+          "context_tokens": 1048576,
+          "decode_max_tps": 300,
+          "default_max_tokens": 65536,
+          "hidden_reasoning_tps": 155,
+          "max_output_tokens": 65536,
+          "owned_by": "Google",
+          "provider": "gemini",
+          "provider_name": "gemini",
+          "quantization": "unknown",
+          "tier": "anon",
+          "upstream_model": "gemini-helium"
+        }
+      ]
+    },
+    {
       "id": "google/gemini-4-neon",
       "app_only": true,
       "hides_reasoning": true,
@@ -10311,8 +10378,8 @@
           "id": "l40",
           "provider": "morse-hosted",
           "provider_name": "morse-hosted",
-          "api_key_env": "MORSE_INFERENCE_UPSTREAM_KEY",
-          "base_url": "https://3roo2aor-8182.thundercompute.net",
+          "api_key_env": "MORSE_L40_INGRESS_KEY",
+          "base_url": "https://gpu-l40.morseinfra.com",
           "context_tokens": 131072,
           "default_max_tokens": 16384,
           "default_reasoning_effort": "high",
@@ -10368,8 +10435,8 @@
           "id": "l40",
           "provider": "morse-hosted",
           "provider_name": "morse-hosted",
-          "api_key_env": "MORSE_INFERENCE_UPSTREAM_KEY",
-          "base_url": "https://3roo2aor-8182.thundercompute.net",
+          "api_key_env": "MORSE_L40_INGRESS_KEY",
+          "base_url": "https://gpu-l40.morseinfra.com",
           "context_tokens": 262144,
           "default_max_tokens": 32768,
           "default_reasoning_effort": "medium",
@@ -10646,6 +10713,11 @@
     {
       "name": "muse-glimmer-30b",
       "model": "meta/muse-glimmer-30b",
+      "endpoint": "deepinfra"
+    },
+    {
+      "name": "muse-glimmer-1.5-30b",
+      "model": "meta/muse-glimmer-1.5-30b",
       "endpoint": "deepinfra"
     },
     {
@@ -11061,6 +11133,11 @@
     {
       "name": "gemini-4-hydrogen",
       "model": "google/gemini-4-hydrogen",
+      "endpoint": "gemini"
+    },
+    {
+      "name": "gemini-helium",
+      "model": "google/gemini-helium",
       "endpoint": "gemini"
     },
     {

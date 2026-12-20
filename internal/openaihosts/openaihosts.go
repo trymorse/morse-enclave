@@ -111,6 +111,7 @@ func (h Host) NewEHBPChat(baseURL, key, model string, to []byte, fixes catalog.F
 	p := h.NewChat(baseURL, key, model, fixes, client)
 	p.Sender = openaicompat.EHBPSender{Endpoint: h.Endpoint(baseURL, key, client), To: to}
 	p.SendsPodOnly = h.Name == MorseHosted.Name
+	p.SendsLane = h.Name == MorseHosted.Name
 	return p
 }
 
