@@ -2006,55 +2006,6 @@
       ]
     },
     {
-      "id": "deepseek-ai/deepseek-v4.1-flash-uncensored",
-      "base_model": "deepseek/deepseek-v4.1-flash",
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "lab": "DeepSeek",
-      "label": "DeepSeek V4.1 Flash Uncensored",
-      "method": "abliterated",
-      "open_weights": true,
-      "reasoning_efforts": [
-        "none",
-        "low",
-        "high",
-        "max"
-      ],
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 500000,
-          "cached_prompt_micros_per_mtok": 50000,
-          "completion_micros_per_mtok": 1500000
-        }
-      },
-      "uncensored": true,
-      "endpoints": [
-        {
-          "id": "heabsy",
-          "api_key_env": "HEABSY_API_KEY",
-          "base_url": "https://api.heabsy.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 65536,
-          "default_reasoning_effort": "high",
-          "max_output_tokens": 65536,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash",
-          "provider": "heabsy",
-          "provider_name": "heabsy",
-          "quantization": "fp8",
-          "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "presence_penalty"
-          ],
-          "tier": "private",
-          "tokenizer": "deepseek-v4",
-          "upstream_model": "deepseek-v4.1-flash-unc"
-        }
-      ]
-    },
-    {
       "id": "inclusionai/ling-3.0-flash",
       "answers_in_reasoning": true,
       "input_modalities": [
@@ -10561,11 +10512,6 @@
       "endpoint": "lyber"
     },
     {
-      "name": "deepseek-v4.1-flash-uncensored",
-      "model": "deepseek-ai/deepseek-v4.1-flash-uncensored",
-      "endpoint": "heabsy"
-    },
-    {
       "name": "glm-5.3-uncensored-tee",
       "model": "z-ai/glm-5.3-uncensored",
       "endpoint": "phala-tee"
@@ -11734,8 +11680,18 @@
     },
     {
       "name": "deepseek/deepseek-v4.1-flash-uncensored",
-      "to": "deepseek-v4.1-flash-uncensored",
+      "to": "deepseek-v4.1-flash-1214-uncensored",
       "since": "2026-11-20"
+    },
+    {
+      "name": "deepseek-ai/deepseek-v4.1-flash-uncensored",
+      "to": "deepseek/deepseek-v4.1-flash-1214-uncensored",
+      "since": "2026-12-20"
+    },
+    {
+      "name": "deepseek-v4.1-flash-uncensored",
+      "to": "deepseek-v4.1-flash-1214-uncensored",
+      "since": "2026-12-20"
     },
     {
       "name": "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated",
@@ -12095,11 +12051,5 @@
       "micros_per_call": 200,
       "prompt_micros_per_mtok": 800000
     }
-  },
-  "model_id_exceptions": [
-    {
-      "id": "deepseek-ai/deepseek-v4.1-flash-uncensored",
-      "why": "A second spelling of DeepSeek's slug that apps and keys already send; it keeps its id until it retires on 2026-12-20, and its retirement removes this line."
-    }
-  ]
+  }
 }
