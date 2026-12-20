@@ -1190,6 +1190,31 @@
           "upstream_model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"
         },
         {
+          "id": "morph",
+          "unnamed": true,
+          "api_key_env": "MORPH_API_KEY",
+          "base_url": "https://api.morphllm.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 943718,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider": "morph",
+          "provider_name": "morph",
+          "quantization": "fp8",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "tier": "private",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "morph-dsv41flash-1214"
+        },
+        {
           "id": "novita",
           "unnamed": true,
           "api_key_env": "NOVITA_API_KEY",
@@ -1216,31 +1241,6 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek/deepseek-v4.1-flash-1214"
-        },
-        {
-          "id": "morph",
-          "unnamed": true,
-          "api_key_env": "MORPH_API_KEY",
-          "base_url": "https://api.morphllm.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 943718,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
-          "provider": "morph",
-          "provider_name": "morph",
-          "quantization": "fp8",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "tier": "private",
-          "tokenizer": "deepseek-v4",
-          "upstream_model": "morph-dsv41flash-1214"
         }
       ]
     },
