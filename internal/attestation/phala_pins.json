@@ -1,7 +1,7 @@
 {
   "td_attributes": "0000001000000000",
-  "app_id": "89c51ab856bee41efe78c40309a4deb277a02a0f",
-  "key_provider_id": "3059301306072a8648ce3d020106082a8648ce3d030107034200048bf84f52911056474c207cb50b4e8010d984f8975ea57b8f0c8b17502181c283e93a68a9864ad19f629508cc699f125be3871ec2e26ab0597e5bca4e29b7425f",
+  "app_id": "6d86f66284694c6aa0db98edcf538248aeb3f10f",
+  "key_provider_id": "3059301306072a8648ce3d020106082a8648ce3d03010703420004ea1c6e8bc884ba04d64ca8ffe6ceb7d9e23d8e85fb261f31e31dd60bde7a28181ce327c6989d3263a2ca9abbe81dfa218dd7027df22eab479176396b0f4c637e",
   "releases": [
     {
       "source": "https://github.com/Dstack-TEE/private-ai-gateway.git@8d0a666a2418898a8c823a9af49a634edd122a64",
@@ -102,6 +102,11 @@
       "source": "https://github.com/Dstack-TEE/private-ai-gateway.git@be2eb4164b775d6e52e8a9badb02a1a9232442bf",
       "compose_hash": "86024c7ab23ad594a0dd03dbb89868e028b048f6819f6863c03c7f15acefacc1",
       "launcher_image": "ghcr.io/redpill-ai/private-ai-launcher@sha256:f1036f4008ade50ce894e1daa43c0cf997b534a004d014798c2cb9b782d1b236"
+    },
+    {
+      "source": "https://github.com/Dstack-TEE/private-ai-gateway.git@a4b52d3838054dd913fc31648904c03d979491e0",
+      "compose_hash": "13af36ec0cfa0862bed46d765e7a0a9e2a77e18e91f084922677b250cb146641",
+      "launcher_image": "ghcr.io/redpill-ai/private-ai-launcher@sha256:f1036f4008ade50ce894e1daa43c0cf997b534a004d014798c2cb9b782d1b236"
     }
   ],
   "images": [
@@ -184,7 +189,15 @@
       "rtmr0": "d6118f0eeb30e9d9178d2b9106dddd002d979b6fa79bdec415051afae2021384c29a32d2f6454fa369617598378ffb5e",
       "rtmr1": "2f72a4db2f7de90adeabe55607b0c1cf209fc243bc773f5862d1b00d3bb198e835e99d502e90a24005f0d1368dd24f29",
       "rtmr2": "3d9910a33a26a769c5146dea31bea0d2924a7746ad09e121dabe709eddd5c647716f4d89279e0e24d8dbb93f9cdb605b"
+    },
+    {
+      "name": "dstack-0.6.7",
+      "os_image_hash": "e6cd2f2dad00b90830f6e4b647d98056e580590adbf70b3449830c6e69de7ca5",
+      "mrtd": "2a674327c50218dba880066b349b8d559d749ed68dce33fd651c184a877d084b07a9e583767a7ad5da13ed91deec2b70",
+      "rtmr0": "d6118f0eeb30e9d9178d2b9106dddd002d979b6fa79bdec415051afae2021384c29a32d2f6454fa369617598378ffb5e",
+      "rtmr1": "21d36d7a206505748362d8d6621add7d1ffd286f9f0621a9186f78f4cf83d7534453349f8ba88e4855e43c083628c33a",
+      "rtmr2": "d234c5ee806a40c0290470f72eba805ef56d002a03b671b663370d9567a4fde7e0e9b16860a12bf4c5bbafa75f5a85a6"
     }
   ],
-  "kms_k256_pubkey": "02a335aea3df11d46ae0a373d3f26fbd1d208572ecc87e630e618dac693b7af721"
+  "kms_k256_pubkey": "026f8ca0d039b0b110583a126420fbc738c5bea4870175a2247f8ea22044635bee"
 }
