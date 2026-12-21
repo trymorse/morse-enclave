@@ -7291,6 +7291,53 @@
       ]
     },
     {
+      "id": "anthropic/claude-sonnet-5.6",
+      "app_only": true,
+      "hides_reasoning": true,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "Anthropic",
+      "label": "Claude Sonnet 5.6",
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "prices": {
+        "anon": {
+          "prompt_micros_per_mtok": 2000000,
+          "cached_prompt_micros_per_mtok": 100000,
+          "cache_write_prompt_micros_per_mtok": 2500000,
+          "completion_micros_per_mtok": 10000000
+        }
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "anthropic",
+          "api_key_env": "ANTHROPIC_API_KEY",
+          "base_url": "https://api.anthropic.com",
+          "context_tokens": 1000000,
+          "decode_max_tps": 170,
+          "default_max_tokens": 128000,
+          "hidden_reasoning_tps": 140,
+          "max_output_tokens": 128000,
+          "openrouter_id": "anthropic/claude-sonnet-5.6",
+          "owned_by": "Anthropic",
+          "provider": "anthropic",
+          "provider_name": "anthropic",
+          "quantization": "unknown",
+          "summarizes_reasoning": true,
+          "tier": "anon",
+          "upstream_model": "claude-sonnet-5-6"
+        }
+      ]
+    },
+    {
       "id": "anthropic/claude-sonnet-5.5",
       "app_only": true,
       "hides_reasoning": true,
@@ -11037,6 +11084,11 @@
     {
       "name": "claude-opus-5-5",
       "model": "anthropic/claude-opus-5.5",
+      "endpoint": "anthropic"
+    },
+    {
+      "name": "claude-sonnet-5-6",
+      "model": "anthropic/claude-sonnet-5.6",
       "endpoint": "anthropic"
     },
     {
