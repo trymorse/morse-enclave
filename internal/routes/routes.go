@@ -9,6 +9,7 @@ import (
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/billing/money"
 	"morse/backend/internal/catalog"
+	"morse/backend/internal/chat"
 	"morse/backend/internal/enum"
 	"morse/backend/internal/plankind"
 )
@@ -215,9 +216,14 @@ func (rt Route) ReasoningUncapped() bool {
 	return vendor && up.Provider.ReasoningUncapped()
 }
 
-func (rt Route) IgnoresOutputLimit() bool {
-	up, vendor := rt.Upstream.(Vendor)
-	return vendor && up.Provider.IgnoresOutputLimit()
+func (rt Route) OutputLimit() chat.LimitKeeping {
+	switch up := rt.Upstream.(type) {
+	case Attested:
+		return attestedCapability(up.Attester).limit
+	case Vendor:
+		return up.Provider.OutputLimit()
+	}
+	return chat.KeepsLimit
 }
 
 func (rt Route) Hedgeable() bool {

@@ -28,9 +28,7 @@ type capability struct {
 	summarizes bool
 	// The provider spends reasoning beyond the client's output limit, so a hold covers the route maximum.
 	uncapped bool
-	// The provider generates past the output limit it is sent, whichever field carries it, so the worker counts the reply
-	// and ends it at the limit itself, and the hold for the limit covers what the reply is billed.
-	ignoresLimit bool
+	limit    chat.LimitKeeping
 	// The model reasons at the vendor's default effort when the request names none, so only an effort of none the
 	// route lists stops it.
 	reasonsUnasked bool
@@ -130,6 +128,7 @@ var capabilities = map[Provider]capability{
 		zdrLinkChecked:    "2026-11-21",
 		zdrHeld:           HeldRequestHeader,
 		needsKey:          true,
+		limit:             phalaJSONLimit,
 		refusesDryAccount: true,
 		openAIHost:        true,
 	},
@@ -145,7 +144,7 @@ var capabilities = map[Provider]capability{
 		zdrLinkChecked:    "2026-11-17",
 		zdrHeld:           HeldRequestHeader,
 		needsKey:          true,
-		ignoresLimit:      true,
+		limit:             chat.IgnoresLimit,
 		refusesDryAccount: true,
 		openAIHost:        true,
 	},
@@ -296,6 +295,11 @@ var capabilities = map[Provider]capability{
 	},
 }
 
+// why: with max_tokens 100 under a JSON response_format, Phala's DeepSeek, Qwen and Kimi models sent 822 to 8,979 tokens
+// with finish_reason stop, on ZDR and attested routes alike (probes of 2026-12-21, alarm #3631). GLM and Gemma kept it,
+// but the gateway decides per model, so every Phala JSON call is cut.
+const phalaJSONLimit = chat.IgnoresLimitForJSON
+
 func attestedCapability(v *attester.Vendor) capability {
 	kinds := servedAt{}
 	for _, k := range catalog.Kinds() {
@@ -311,7 +315,11 @@ func attestedCapability(v *attester.Vendor) capability {
 	// why: Tinfoil documents 402 insufficient_quota for an account out of credits
 	// (https://docs.tinfoil.sh/sdk/error-handling, 2026-11-29), which apierr maps to upstream_unavailable.
 	refusesDry := v == attester.Phala || v == attester.Tinfoil
-	return capability{kinds: kinds, refusesDryAccount: refusesDry, sendsSettings: true}
+	limit := chat.KeepsLimit
+	if v == attester.Phala {
+		limit = phalaJSONLimit
+	}
+	return capability{kinds: kinds, refusesDryAccount: refusesDry, sendsSettings: true, limit: limit}
 }
 
 // RefusesDryAccount is whether rt's provider maps a dry account at the vendor to an account refusal.
@@ -357,7 +365,7 @@ func (p Provider) OpenAIHost() bool { return capabilities[p].openAIHost }
 // SwitchesThinking is whether p's host documents a request field that turns thinking off.
 func (p Provider) SwitchesThinking() bool { return capabilities[p].switchesThinking }
 
-func (p Provider) IgnoresOutputLimit() bool { return capabilities[p].ignoresLimit }
+func (p Provider) OutputLimit() chat.LimitKeeping { return capabilities[p].limit }
 
 // RetentionTerms is the recorded basis on which p keeps nothing of a request at tier t, the reason a route there must
 // set retention zdr, and false when this file records none for p at t.

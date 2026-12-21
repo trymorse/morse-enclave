@@ -32,7 +32,7 @@ type limitCut struct {
 
 // newLimitCut is the cut for call c on route r, or nil for a host that honors the limit it is sent.
 func newLimitCut(ctx context.Context, r chatRoute, c chat.Call) *limitCut {
-	if !r.IgnoresOutputLimit {
+	if !r.IgnoresOutputLimit(c) {
 		return nil
 	}
 	l := &limitCut{ctx: ctx, limit: c.OutputLimit}
@@ -40,6 +40,19 @@ func newLimitCut(ctx context.Context, r chatRoute, c chat.Call) *limitCut {
 		l.count = r.Counter.Count
 	}
 	return l
+}
+
+func (r chatRoute) IgnoresOutputLimit(c chat.Call) bool {
+	switch r.OutputLimit {
+	case chat.KeepsLimit:
+		return false
+	case chat.IgnoresLimit:
+		return true
+	case chat.IgnoresLimitForJSON:
+		_, asksJSON := openaicompat.ResponseFormatOf(c.Request)
+		return asksJSON
+	}
+	return false
 }
 
 func (l *limitCut) wrap(emit func(chat.Chunk) error) func(chat.Chunk) error {

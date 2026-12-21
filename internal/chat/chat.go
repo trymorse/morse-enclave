@@ -36,6 +36,16 @@ type Request struct {
 	excludesReasoning bool
 }
 
+type LimitKeeping uint8
+
+const (
+	KeepsLimit LimitKeeping = iota
+	IgnoresLimit
+	// why: Phala's gateway keeps max_tokens on a plain call but generates past it when response_format asks for JSON
+	// (alarm #3631).
+	IgnoresLimitForJSON
+)
+
 type Call struct {
 	*Request
 	OutputLimit int

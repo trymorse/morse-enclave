@@ -348,7 +348,7 @@ func chatBy(newProvider newChatProvider) builder[routes.Chat] {
 		}
 		served.Upstream = worker.Plain{Provider: provider, BusyWaits: chat.BusyWaits, Hedge: hedgeFor(rt, c)}
 		served.Reasoning, served.ReasoningUncapped = rt.Upstream.(routes.Vendor).Provider.Reasoning(c.ReasoningEfforts), rt.ReasoningUncapped()
-		served.SilentWhileReasoning, served.IgnoresOutputLimit = rt.SilentWhileReasoning() && !c.ReasoningView.Summarizes(), rt.IgnoresOutputLimit()
+		served.SilentWhileReasoning, served.OutputLimit = rt.SilentWhileReasoning() && !c.ReasoningView.Summarizes(), rt.OutputLimit()
 		// why: relay.json, which the worker never reads, gives role ultra to the unnamed morse-hosted endpoints alone.
 		served.UltraPod = rt.Upstream == routes.Vendor{Provider: routes.ProviderMorseHosted} && rt.Place == catalog.PlaceUnnamed
 		return served, nil
@@ -433,6 +433,7 @@ func attestedChat(rt routes.Route, attested routes.Attested, key string, d Deps)
 			}
 			provider = keypool.WrapChat(pool, providers)
 		}
+		served.OutputLimit = rt.OutputLimit()
 		upstream := worker.Plain{Provider: provider, Attester: plain, Hedge: hedgeFor(rt, rt.Serves.(routes.Chat))}
 		if attested.Attester.RetriesBusy() {
 			upstream.BusyWaits = chat.BusyWaits

@@ -47,7 +47,7 @@ type chatRoute struct {
 	Reasoning            chat.Reasoning
 	ReasoningUncapped    bool
 	SilentWhileReasoning bool
-	IgnoresOutputLimit   bool
+	OutputLimit          chat.LimitKeeping
 	UltraPod             bool
 	Counter              TokenCounter
 	model                catalog.ModelID
@@ -65,7 +65,7 @@ type chatRoute struct {
 }
 
 func (c Chat) route(model catalog.ModelID, vendor Model) chatRoute {
-	return chatRoute{ChatTerms: c.ChatTerms, Upstream: c.Upstream, Reasoning: c.Reasoning, ReasoningUncapped: c.ReasoningUncapped, SilentWhileReasoning: c.SilentWhileReasoning, IgnoresOutputLimit: c.IgnoresOutputLimit, UltraPod: c.UltraPod, Counter: c.Counter, model: model, endpoint: vendor.Endpoint, attester: vendor.Attester, speaks: c.Upstream.Speaks(), tier: vendor.Tier, retention: vendor.Retention, order: vendor.Order}
+	return chatRoute{ChatTerms: c.ChatTerms, Upstream: c.Upstream, Reasoning: c.Reasoning, ReasoningUncapped: c.ReasoningUncapped, SilentWhileReasoning: c.SilentWhileReasoning, OutputLimit: c.OutputLimit, UltraPod: c.UltraPod, Counter: c.Counter, model: model, endpoint: vendor.Endpoint, attester: vendor.Attester, speaks: c.Upstream.Speaks(), tier: vendor.Tier, retention: vendor.Retention, order: vendor.Order}
 }
 
 func vendorFor(vendors []chatRoute, p protocol) chatRoute {
