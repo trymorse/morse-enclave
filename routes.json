@@ -6300,6 +6300,9 @@
       ],
       "lab": "OpenAI",
       "label": "GPT 6.3 Astra",
+      "picks": [
+        "anon"
+      ],
       "reasoning_efforts": [
         "low",
         "medium",
@@ -7253,6 +7256,9 @@
       ],
       "lab": "Anthropic",
       "label": "Claude Opus 5.6",
+      "picks": [
+        "anon"
+      ],
       "reasoning_efforts": [
         "low",
         "medium",
@@ -7347,6 +7353,9 @@
       ],
       "lab": "Anthropic",
       "label": "Claude Sonnet 5.6",
+      "picks": [
+        "anon"
+      ],
       "reasoning_efforts": [
         "low",
         "medium",
@@ -11968,13 +11977,13 @@
           "model": "anthropic/claude-fable-5.2"
         },
         {
-          "model": "openai/gpt-6.2-astra"
+          "model": "openai/gpt-6.3-astra"
         },
         {
           "model": "google/gemini-4-neon"
         },
         {
-          "model": "anthropic/claude-opus-5.5"
+          "model": "anthropic/claude-opus-5.6"
         },
         {
           "model": "openai/gpt-6.2-sol"
@@ -11983,7 +11992,7 @@
           "model": "qwen/qwen4-max"
         },
         {
-          "model": "anthropic/claude-sonnet-5.5"
+          "model": "anthropic/claude-sonnet-5.6"
         },
         {
           "model": "meta/muse-wonder-1.0"
@@ -12006,7 +12015,9 @@
       ],
       "starts": [
         "claude-haiku-5-5",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "gpt-6.2-sol",
         "gpt-6.1-sol",
@@ -12014,6 +12025,7 @@
         "gpt-6.1-terra",
         "claude-fable-5-2",
         "claude-fable-5-1",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6-astra",
         "gemini-4-neon",
