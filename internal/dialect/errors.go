@@ -19,6 +19,12 @@ func (d Dialect) Errors(w http.ResponseWriter) http.ResponseWriter {
 	return &errorWriter{ResponseWriter: w, envelope: d.Envelope}
 }
 
+// why: a dialect's envelope, such as Anthropic's, can leave out a refusal's code, so a writer beneath Errors that
+// counts refusals by their code hears each one before it is re-encoded.
+type RefusalNoter interface {
+	NoteRefusal(apierr.Error)
+}
+
 type errorWriter struct {
 	http.ResponseWriter
 	envelope func(apierr.Error) []byte
@@ -53,6 +59,9 @@ func (w *errorWriter) Write(p []byte) (int, error) {
 	}
 	body := w.held
 	if refusal, ok := ParseEnvelope(w.status, bytes.TrimSpace(body)); ok {
+		if noter, ok := w.ResponseWriter.(RefusalNoter); ok {
+			noter.NoteRefusal(refusal)
+		}
 		body = w.envelope(refusal)
 	}
 	if err := w.release(body); err != nil {

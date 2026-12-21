@@ -2062,12 +2062,6 @@
       "lab": "Moonshot AI",
       "label": "Kimi K3.1 Pro",
       "open_weights": true,
-      "reasoning_efforts": [
-        "none",
-        "low",
-        "high",
-        "max"
-      ],
       "prices": {
         "private": {
           "prompt_micros_per_mtok": 2000000,
@@ -2101,6 +2095,12 @@
           "provider": "novita",
           "provider_name": "novita",
           "quantization": "unknown",
+          "reasoning_efforts": [
+            "none",
+            "low",
+            "high",
+            "max"
+          ],
           "response_formats": [
             "json_schema"
           ],
@@ -2129,6 +2129,12 @@
           "provider": "wafer",
           "provider_name": "wafer",
           "quantization": "mxfp4",
+          "reasoning_efforts": [
+            "none",
+            "low",
+            "high",
+            "max"
+          ],
           "response_formats": [
             "json_object",
             "json_schema"
@@ -2159,6 +2165,12 @@
           "provider": "deepinfra",
           "provider_name": "deepinfra",
           "quantization": "bf16",
+          "reasoning_efforts": [
+            "none",
+            "low",
+            "high",
+            "max"
+          ],
           "response_formats": [
             "json_object",
             "json_schema"
@@ -2186,6 +2198,11 @@
           "openrouter_id": "moonshotai/kimi-k3.1-pro",
           "provider_name": "phala",
           "quantization": "unknown",
+          "reasoning_efforts": [
+            "low",
+            "high",
+            "max"
+          ],
           "response_formats": [
             "json_object",
             "json_schema"
@@ -2210,6 +2227,12 @@
           "max_output_tokens": 262144,
           "openrouter_id": "moonshotai/kimi-k3.1-pro",
           "provider_name": "tinfoil",
+          "reasoning_efforts": [
+            "none",
+            "low",
+            "high",
+            "max"
+          ],
           "requires_plan": "pro",
           "tier": "e2ee",
           "upstream_model": "kimi-k3-1-pro"
@@ -8361,7 +8384,7 @@
             "from": "pro"
           },
           "max_output_tokens": 524288,
-          "openrouter_id": "meta/muse-ember-1.1:free",
+          "openrouter_id": "meta/muse-ember-1.1",
           "owned_by": "Meta",
           "provider": "openai-responses",
           "provider_name": "meta",

@@ -162,7 +162,7 @@ var (
 	ErrContextLengthExceeded = Invalid(400, "context_length_exceeded", "The conversation is too long for this model.")
 	ErrContentFilter         = Invalid(400, "content_filter", "The model provider declined this request.")
 	ErrNoImage               = Invalid(400, "no_image", "The model didn't draw anything. Try a more specific prompt.")
-	ErrPromptRefused         = Invalid(400, "content_filter", "Morse's prompt check declined this request. Change the prompt and send it again.")
+	ErrPromptRefused         = Error{Status: 400, Type: "invalid_request_error", Code: "content_filter", Reason: "prompt_refused", Message: "Morse's prompt check declined this request. Change the prompt and send it again."}
 	ErrPromptCheckDown       = Error{Status: 503, Type: "server_error", Code: "prompt_check_unavailable", Message: "Morse's prompt check can't run right now, so this model made nothing. Try again in a few minutes."}
 	ErrInvalidRequest        = Invalid(400, "invalid_request", "The model provider rejected the request.")
 	ErrMalformedRequest      = Invalid(400, "invalid_request", "A message, part, or tool has a shape this model does not take. The proxy refused the request before sending it to the model provider.")

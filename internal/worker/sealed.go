@@ -395,6 +395,12 @@ func (s *sealedReply) Write(p []byte) (int, error) {
 	return s.stream.Write(p)
 }
 
+func (s *sealedReply) NoteRefusal(refusal apierr.Error) {
+	if s.status == 0 && refusal.Status >= http.StatusInternalServerError {
+		s.code = listedFailureCode(refusal.Code)
+	}
+}
+
 func (s *sealedReply) FlushError() error { return s.stream.Err() }
 
 func (s *sealedReply) Unwrap() http.ResponseWriter { return s.outer }
@@ -436,8 +442,15 @@ func sealedFailureCode(body []byte) string {
 			Code string `json:"code"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(body, &envelope) != nil || !slices.Contains(sealedFailureCodes, envelope.Error.Code) {
+	if json.Unmarshal(body, &envelope) != nil {
 		return sealedCodeOther
 	}
-	return envelope.Error.Code
+	return listedFailureCode(envelope.Error.Code)
+}
+
+func listedFailureCode(code string) string {
+	if !slices.Contains(sealedFailureCodes, code) {
+		return sealedCodeOther
+	}
+	return code
 }

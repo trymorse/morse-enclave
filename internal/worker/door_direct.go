@@ -173,6 +173,14 @@ func (s *DirectSink) write(inner http.Header, p []byte) (int, error) {
 	return n, err
 }
 
+func (s *DirectSink) noteRefusal(refusal apierr.Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed && s.status == 0 && refusal.Status >= http.StatusInternalServerError {
+		s.code = listedFailureCode(refusal.Code)
+	}
+}
+
 func (s *DirectSink) flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -246,6 +254,8 @@ func (d *directReply) Write(p []byte) (int, error) {
 	d.waits.End(began, n > 0)
 	return n, err
 }
+
+func (d *directReply) NoteRefusal(refusal apierr.Error) { d.sink.noteRefusal(refusal) }
 
 func (d *directReply) FlushError() error {
 	began := d.waits.Begin()
