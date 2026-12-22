@@ -73,6 +73,7 @@ const (
 	Malformed
 	UpstreamQuota
 	PodHandBack
+	EndpointGone
 	outcomeCount
 )
 
@@ -83,6 +84,7 @@ var outcomeNames = enum.Names[Outcome]{
 	Throttled: "throttled", Shutdown: "shutdown", ContentFilter: "content_filter", UpstreamRefused: "upstream_refused",
 	Stalled: "stalled", ContextOverflow: "context_overflow",
 	Malformed: "malformed", UpstreamQuota: "upstream_quota", PodHandBack: "pod_hand_back",
+	EndpointGone: "endpoint_gone",
 }
 
 func (o Outcome) String() string { return outcomeNames.String(o) }
@@ -118,7 +120,9 @@ type Observation struct {
 	// It travels as this flag, not as an outcome, so a relay that names no Malformed outcome still reads the trailer.
 	Malformed bool `json:",omitempty"`
 	// why: travels as a flag beside UpstreamUnavailable so an older relay reading the trailer still records the refusal.
-	QuotaRefused bool               `json:",omitempty"`
+	QuotaRefused bool `json:",omitempty"`
+	// why: travels as a flag beside UpstreamUnavailable for the same reason as QuotaRefused.
+	EndpointGone bool               `json:",omitempty"`
 	HandedBack   bool               `json:",omitempty"`
 	PodPressure  *podstate.Pressure `json:",omitempty"`
 	// why: a pod slot that refused a call unsent judged the call's grant or its pod's authorization, not the pod; it
@@ -165,6 +169,8 @@ func (o Observation) Recorded() Outcome {
 		return PodHandBack
 	case o.Outcome == UpstreamUnavailable && o.QuotaRefused:
 		return UpstreamQuota
+	case o.Outcome == UpstreamUnavailable && o.EndpointGone:
+		return EndpointGone
 	case o.Outcome == Unreachable && o.SlotRefused:
 		return ClientError
 	}

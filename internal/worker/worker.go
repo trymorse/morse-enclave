@@ -278,11 +278,18 @@ type PodGrant struct {
 	KeepOnPod bool
 	// why: MORS-5750. A pod hands a pod-only call back explicitly, after its wait or sooner when its fair queue is full,
 	// so that hand-back ends the call with no busy retry and no vendor; any other pod failure still fails over.
-	PodOnly bool   `json:",omitempty"`
-	Lane    string `json:",omitempty"`
+	PodOnly bool `json:",omitempty"`
+	// why: MORS-8161's heavy-on-host rule. The pod's hand-back ends the walk with no busy retry and no vendor and defers
+	// the reply, so the relay judges the account by its own running calls at the hand-back and has 429 written or reruns
+	// the vendors; the pod schedules the call as any other, and any other pod failure fails over.
+	EndsOnHandBack bool   `json:",omitempty"`
+	Lane           string `json:",omitempty"`
 }
 
-func (g PodGrant) IsZero() bool { return len(g.Supported) == 0 && g.Lane == "" }
+// why: omitzero drops the grant from the worker wire when this answers true, so it reads every field.
+func (g PodGrant) IsZero() bool {
+	return len(g.Supported) == 0 && !g.KeepOnPod && !g.PodOnly && !g.EndsOnHandBack && g.Lane == ""
+}
 
 type ChatGrant struct {
 	Endpoints []catalog.EndpointID
@@ -310,6 +317,9 @@ type ChatGrant struct {
 	EnclaveReceipt bool `json:",omitempty"`
 	CandidateIndex int  `json:",omitempty"`
 	DeferRefusal   bool `json:",omitempty"`
+	// why: MORS-8161's heavy-on-host refusal, which the relay decides after a deferred hand-back; the worker writes it
+	// on the same handle through its own dialect, seal and door writers, so every caller gets it in its own framing.
+	Answer *HeldRefusal `json:",omitempty"`
 }
 
 func (ChatGrant) kind() grantKind { return grantsChat }
@@ -400,15 +410,18 @@ type Measured struct {
 	Deferred bool `json:",omitempty"`
 	// why: a deferred refusal is the answer when no later model is left to run, so the gateway sends it as this call
 	// would have, with its retry wait.
-	DeferredRefusal *HeldRefusal        `json:",omitempty"`
-	FailedOver      []Try               `json:",omitempty"`
-	VendorWait      time.Duration       `json:",omitempty"`
-	PrivacyVeil     *VeilMeasure        `json:",omitempty"`
-	Late            <-chan Try          `json:"-"`
-	Lingers         bool                `json:",omitempty"`
-	Counted         <-chan Count        `json:"-"`
-	Timing          *RunTiming          `json:",omitempty"`
-	MorseReceipt    *chat.ProvenReceipt `json:",omitempty"`
+	DeferredRefusal *HeldRefusal `json:",omitempty"`
+	// why: the worker's word that it wrote the grant's Answer; a run that never reached it, or failed on the way, leaves
+	// this false, and the relay then records no heavy-on-host refusal.
+	Answered     bool                `json:",omitempty"`
+	FailedOver   []Try               `json:",omitempty"`
+	VendorWait   time.Duration       `json:",omitempty"`
+	PrivacyVeil  *VeilMeasure        `json:",omitempty"`
+	Late         <-chan Try          `json:"-"`
+	Lingers      bool                `json:",omitempty"`
+	Counted      <-chan Count        `json:"-"`
+	Timing       *RunTiming          `json:",omitempty"`
+	MorseReceipt *chat.ProvenReceipt `json:",omitempty"`
 }
 
 type HeldRefusal struct {

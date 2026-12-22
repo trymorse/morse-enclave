@@ -15,8 +15,12 @@ var ErrRaceLost = errors.New("upstream: another call of the chat already holds i
 
 type attemptsKey struct{}
 
-func WithOneAttempt(ctx context.Context) context.Context {
-	return context.WithValue(ctx, attemptsKey{}, new(atomic.Bool))
+func WithOneAttempt(ctx context.Context) context.Context { return WithAttempts(ctx, new(atomic.Bool)) }
+
+// why: a scope that continues another, such as a walk resumed after its pod's hand-back, shares that scope's spent
+// flag, so the two send one attempt between them.
+func WithAttempts(ctx context.Context, spent *atomic.Bool) context.Context {
+	return context.WithValue(ctx, attemptsKey{}, spent)
 }
 
 func IsOneAttempt(ctx context.Context) bool {

@@ -183,6 +183,10 @@ var (
 	ErrUnavailableHere       = Error{Status: 403, Type: "region", Code: "service_unavailable_in_region", Message: "Morse isn't available in your country or region."}
 )
 
+// why: shares upstream_unavailable's code, so clients read one code, and differs in its message, so errors.Is tells the
+// worker and the key pool that the vendor stopped serving the endpoint's model, not that it refused the key.
+var ErrEndpointGone = Error{Status: 502, Type: "upstream_error", Code: "upstream_unavailable", Message: "The model provider no longer serves this model."}
+
 func InvalidParameter(message string) Error { return Invalid(400, "invalid_parameter", message) }
 
 type Family struct{ Busy, Unavailable, Failed Error }
@@ -272,6 +276,8 @@ var contextOverflowMessages = []*regexp.Regexp{
 	regexp.MustCompile(`^Requested token count exceeds the model's maximum context length(?: of (?P<window>\d+) tokens)?`),
 }
 
+// why: Morph answers a model it stopped serving with 400 "Model 'morph-ergo' is not served by this endpoint" (Dec 17,
+// 2026), which no request causes and no retry heals, so it names the endpoint gone and the call moves to a backup.
 var unservedModel = regexp.MustCompile(`^Model '[^']*' is not served by this endpoint`)
 
 // why: Novita answers a model its key may not use with 403 {"code":403,"reason":"ACCESS_DENY","message":"access
@@ -388,7 +394,7 @@ func SanitizedUpstreamError(status int, vendorBody []byte) Error {
 			return ErrContextLengthExceeded
 		}
 		if status == 400 && unservedModel.MatchString(reply.message) {
-			return ErrUpstreamRefused
+			return ErrEndpointGone
 		}
 		if status == 403 && deniedModel.MatchString(reply.denial) {
 			return ErrUpstreamUnavailable

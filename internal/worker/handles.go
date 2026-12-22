@@ -227,7 +227,6 @@ func (w *InProcess) serve(h Handle, reply http.ResponseWriter, run func(e *entry
 	switch {
 	case e.cek != nil:
 		sealed = newSealedReply(reply, *e.cek)
-		defer sealed.close()
 		reply = sealed
 	case e.direct != nil:
 		// why: a run in this process has no link to carry the proxy's own reply headers, so it reads them off the

@@ -180,35 +180,23 @@ func (a *providerAsk) takeQuantizations(_ string, raw json.RawMessage) error {
 	return nil
 }
 
-func (a providerAsk) quantized() narrowing {
-	return keeping(a.quantizations.Set(), func(r chatRoute) bool { return a.quantizations.Admits(r.Quantization) }, a.quantizationUnmet)
+func (a providerAsk) admitsQuantization(r chatRoute) bool {
+	return a.quantizations.Admits(r.Quantization)
 }
 
 const quantizationsField = "provider.quantizations"
 
 // why: a filter of nvfp4 or fp4 left only the Ultra GPU host for 1214 Uncensored, so while it failed such a key chat
-// got a 502 though Lyber and OpenUncensored were up. Behind GPU hosts alone, the hosts the chat reaches without the
-// filter follow, sent without it; a vendor serving an admitted precision keeps the chat strict.
-func (c candidateOpenCtx) withQuantizationLastResorts(strict, reached []chatRoute, name chatName, req *chat.Request) []chatRoute {
-	if !c.want.quantizations.Set() || slices.ContainsFunc(strict, func(r chatRoute) bool { return !r.UltraPod }) {
-		return strict
+// got a 502 though Lyber and OpenUncensored were up. The hosts outside the filter follow behind GPU hosts alone, sent
+// the chat without it; a vendor serving an admitted precision keeps the chat strict.
+func (a providerAsk) quantizationOptions(meeting []chatRoute) ([]relaxableOption, error) {
+	if !a.quantizations.Set() {
+		return nil, nil
 	}
-	unfiltered := c
-	unfiltered.want.quantizations = 0
-	var ns narrowedSettings
-	others, err := narrowed(reached, plaintextNarrowings(name, unfiltered, req, &ns))
-	if err != nil {
-		return strict
+	if !slices.ContainsFunc(meeting, a.admitsQuantization) {
+		return nil, a.quantizationUnmet(meeting)
 	}
-	out := strict
-	for _, r := range others {
-		if slices.ContainsFunc(strict, func(s chatRoute) bool { return s.endpoint == r.endpoint }) {
-			continue
-		}
-		r.sentWithout = append(slices.Clip(r.sentWithout), quantizationsField)
-		out = append(slices.Clip(out), r)
-	}
-	return out
+	return []relaxableOption{{field: quantizationsField, meets: a.admitsQuantization, relaxes: relaxBehindUltraGPUHosts}}, nil
 }
 
 func (a providerAsk) quantizationUnmet(routes []chatRoute) error {
@@ -281,26 +269,33 @@ func isSort(raw json.RawMessage) bool {
 	return string(raw) != "null" && (json.Unmarshal(raw, &s) == nil || json.Unmarshal(raw, &o) == nil)
 }
 
-func (a providerAsk) narrow(n chatName, routes []chatRoute, keyFloor catalog.Tier, excluded *PodExclusion) ([]chatRoute, error) {
-	if a.zdr {
-		keyAdmits := func(r chatRoute) bool { return r.tier >= keyFloor }
-		admitted := slices.ContainsFunc(routes, keyAdmits)
-		routes = slices.DeleteFunc(slices.Clone(routes), func(r chatRoute) bool { return r.retention != catalog.RetentionZDR })
-		if len(routes) == 0 || admitted && !slices.ContainsFunc(routes, keyAdmits) {
-			return nil, errNoZDREndpoint
-		}
+func (a providerAsk) narrowings(n chatName, keyFloor catalog.Tier) []narrowing {
+	return []narrowing{
+		strictNarrowing{name: "zero retention and data collection", keep: func(routes []chatRoute) ([]chatRoute, error) {
+			return a.retaining(routes, keyFloor)
+		}},
+		strictNarrowing{name: "privacy floor opt-in", keep: func(routes []chatRoute) ([]chatRoute, error) {
+			return n.optIn(routes, max(a.floor, keyFloor)), nil
+		}},
+		relaxableNarrowing{name: "quantizations", excludes: PodExcludedByQuantization, options: a.quantizationOptions},
+		strictNarrowing{name: "one tier", keep: func(routes []chatRoute) ([]chatRoute, error) {
+			if !a.oneTier {
+				return routes, nil
+			}
+			return atTier(routes, routes[0].tier), nil
+		}},
 	}
-	routes = n.optIn(routes, max(a.floor, keyFloor))
-	hadPod := hasUltraPod(routes)
-	routes, err := a.quantized()(routes)
-	if err != nil {
-		return nil, err
+}
+
+func (a providerAsk) retaining(routes []chatRoute, keyFloor catalog.Tier) ([]chatRoute, error) {
+	if !a.zdr {
+		return routes, nil
 	}
-	if hadPod && !hasUltraPod(routes) && excluded != nil {
-		*excluded = PodExcludedByQuantization
-	}
-	if a.oneTier {
-		routes = atTier(routes, routes[0].tier)
+	keyAdmits := func(r chatRoute) bool { return r.tier >= keyFloor }
+	admitted := slices.ContainsFunc(routes, keyAdmits)
+	routes = slices.DeleteFunc(slices.Clone(routes), func(r chatRoute) bool { return r.retention != catalog.RetentionZDR })
+	if len(routes) == 0 || admitted && !slices.ContainsFunc(routes, keyAdmits) {
+		return nil, errNoZDREndpoint
 	}
 	return routes, nil
 }

@@ -29,9 +29,14 @@ func isClientSideFailure(ctx context.Context, err error, clientErr bool) bool {
 	return clientErr || ctx.Err() != nil || upstream.Lost(ctx)
 }
 
+// why: a key serves every model of its vendor, so a vendor that stopped serving one model refused the endpoint, not the
+// key: EndpointGone neither opens the key's circuit nor moves the call to another key, which would be refused the same.
 func classifyError(err error, began bool) health.Outcome {
-	if err == nil {
+	switch {
+	case err == nil:
 		return health.OK
+	case errors.Is(err, apierr.ErrEndpointGone):
+		return health.EndpointGone
 	}
 	return health.Classify(health.Evidence{Err: err, Began: began})
 }

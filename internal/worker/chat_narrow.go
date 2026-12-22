@@ -30,7 +30,7 @@ func textMessages(c chat.Call, fitsSmallerHost bool) int {
 // withoutUnsealable drops the on-behalf endpoints from a request they cannot carry through their seal, and refuses it only
 // when no endpoint is left.
 func withoutUnsealable(req *chat.Request) narrowing {
-	return func(routes []chatRoute) ([]chatRoute, error) {
+	return strictNarrowing{name: "sealing", keep: func(routes []chatRoute) ([]chatRoute, error) {
 		if !slices.ContainsFunc(routes, func(r chatRoute) bool { return r.onBehalf }) {
 			return routes, nil
 		}
@@ -65,7 +65,7 @@ func withoutUnsealable(req *chat.Request) narrowing {
 			return nil, unsealableRefusal(plain, false)
 		}
 		return kept, nil
-	}
+	}}
 }
 
 func unsealableRefusal(err error, tools bool) error {

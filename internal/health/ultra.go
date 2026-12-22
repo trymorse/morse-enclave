@@ -32,12 +32,16 @@ const (
 	// granted, whether lapsed, drained or replaced; a signing outage then reads apart from a pod that fails.
 	UltraExitSlotNotAuthorized = "slot_not_authorized"
 	UltraExitCallerFilter      = "caller_filter"
+	// why: MORS-8161. With ultra_heavy_on_host on, a heavy account's Abliterated call the pod handed back was answered
+	// 429 instead of going to a vendor, so the refusals read apart from the hand-backs a vendor served.
+	UltraExitHeavyRefused = "heavy_refused"
 )
 
 func UltraPodExitNames() []string {
 	return []string{
 		UltraExitOverflowShare, UltraExitOutputCap, UltraExitUnlisted, UltraExitBreakerOpen, UltraExitHandedBack,
 		UltraExitBusy, UltraExitStalled, UltraExitUpstreamFault, UltraExitSlotNotAuthorized, UltraExitCallerFilter,
+		UltraExitHeavyRefused,
 	}
 }
 

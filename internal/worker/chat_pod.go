@@ -25,14 +25,15 @@ func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool)
 		c.Settings = slices.DeleteFunc(slices.Clone(c.Settings), func(name string) bool { return slices.Contains(r.sentWithout, name) })
 	}
 	a := attempt{route: r, call: c, promptBound: g.PromptBound, veil: o.veil.reply(), usageCost: o.usageCost(g)}
-	a.endsOnHandBack = g.PodScheduling.PodOnly && c.WaitOnPod
-	a.skipHandBack = schedules && (!last && !g.PodScheduling.KeepOnPod || a.endsOnHandBack)
+	a.waitsPodOnly = g.PodScheduling.PodOnly && c.WaitOnPod
+	a.endsOnHandBack = a.waitsPodOnly || g.PodScheduling.EndsOnHandBack && r.UltraPod
+	a.skipHandBack = a.endsOnHandBack || schedules && !last && !g.PodScheduling.KeepOnPod
 	if last {
 		a.waits = r.Upstream.busyWaits()
 	}
 	h := r.hedge(c)
 	a.stallAfter = h.Stall(o.promptTokens())
-	if a.endsOnHandBack && a.stallAfter > 0 {
+	if a.waitsPodOnly && a.stallAfter > 0 {
 		a.stallAfter += podstate.QueueWait
 	}
 	if hedgesInPlace && !schedules {

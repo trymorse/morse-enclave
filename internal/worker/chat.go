@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"morse/backend/internal/affinity"
@@ -145,6 +146,18 @@ type openedChat struct {
 	reqBody      []byte
 	reqNonce     string
 	reqTransport string
+	// why: a run that ends on its pod's hand-back leaves its one-attempt flag here for the run that continues it on this
+	// handle, so the pod's call and the vendors' together stay one attempt.
+	handedOn *atomic.Bool
+}
+
+func (o *openedChat) attempts(cg ChatGrant) *atomic.Bool {
+	spent := cmp.Or(o.handedOn, new(atomic.Bool))
+	o.handedOn = nil
+	if cg.PodScheduling.EndsOnHandBack {
+		o.handedOn = spent
+	}
+	return spent
 }
 
 func (o *openedChat) reqBodySHA256() string {
@@ -301,24 +314,10 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	return admission, nil
 }
 
-// A narrowing cuts a request's routes to those that can serve it, and refuses the request when it leaves none.
-type narrowing func([]chatRoute) ([]chatRoute, error)
-
-// narrowed runs each narrowing on what the one before left, and stops at the first refusal.
-func narrowed(routes []chatRoute, steps []narrowing) ([]chatRoute, error) {
-	var err error
-	for _, step := range steps {
-		if routes, err = step(routes); err != nil {
-			return nil, err
-		}
-	}
-	return routes, nil
-}
-
 // keeping is the narrowing that, when it applies, keeps the routes keep admits and refuses with refuse(routes) when it
 // keeps none.
-func keeping(applies bool, keep func(chatRoute) bool, refuse func([]chatRoute) error) narrowing {
-	return func(routes []chatRoute) ([]chatRoute, error) {
+func keeping(name string, applies bool, keep func(chatRoute) bool, refuse func([]chatRoute) error) narrowing {
+	return strictNarrowing{name: name, keep: func(routes []chatRoute) ([]chatRoute, error) {
 		if !applies {
 			return routes, nil
 		}
@@ -327,30 +326,24 @@ func keeping(applies bool, keep func(chatRoute) bool, refuse func([]chatRoute) e
 			return nil, refuse(routes)
 		}
 		return kept, nil
-	}
+	}}
 }
 
 func hasUltraPod(routes []chatRoute) bool {
 	return slices.ContainsFunc(routes, func(r chatRoute) bool { return r.UltraPod })
 }
 
-// plaintextNarrowings are the narrowings of a plaintext chat, in the order they refuse. The last three apply to a key's
-// chat alone, and the first of them reads the call's settings into settings. A sealed chat is forwarded verbatim, so
-// none applies to it.
 func plaintextNarrowings(name chatName, c candidateOpenCtx, req *chat.Request, out *narrowedSettings) []narrowing {
 	steps := []narrowing{
-		func(routes []chatRoute) ([]chatRoute, error) {
+		strictNarrowing{name: "privacy floor", keep: func(routes []chatRoute) ([]chatRoute, error) {
 			return name.atFloor(routes, c.want.floor, c.o.KeyCaller)
-		},
+		}},
 		withoutUnsealable(req),
-		func(routes []chatRoute) ([]chatRoute, error) {
-			return c.want.narrow(name, routes, c.o.KeyFloor, &out.podExcludedBy)
-		},
 	}
+	steps = append(steps, c.want.narrowings(name, c.o.KeyFloor)...)
 	if c.o.KeyCaller && !c.compaction {
-		steps = append(steps, func(routes []chatRoute) ([]chatRoute, error) {
-			return narrowSamplingAndSettings(routes, c, req, out)
-		}, takingTools(req), takingAForcedTool(req), readingImages(req))
+		steps = append(steps, settingsNarrowings(c, req, out)...)
+		steps = append(steps, takingTools(req), takingAForcedTool(req), readingImages(req))
 	}
 	return steps
 }
@@ -375,7 +368,7 @@ func asRetiredNameWasServed(name chatName, req *chat.Request) *chat.Request {
 // model would answer in prose a call it was asked to make, and an agent waiting on a tool call would never see one. A
 // chat whose tool_choice is "none" lets the model call nothing, so its tools are dropped as before.
 func takingTools(req *chat.Request) narrowing {
-	return keeping(callsTools(req), func(r chatRoute) bool { return !r.NoTools }, func([]chatRoute) error { return toolsRefusal(req.Model) })
+	return keeping("tools", callsTools(req), func(r chatRoute) bool { return !r.NoTools }, func([]chatRoute) error { return toolsRefusal(req.Model) })
 }
 
 // callsTools is whether a chat lets the model call a tool: it offers tools, or names a tool_choice that makes the model
@@ -397,7 +390,7 @@ func callsTools(req *chat.Request) bool {
 // why: Novita answers a tool_choice that forces a call with a 400 naming nothing, on Kimi K2.6 while it reasons and on
 // Kimi K2.7 Code always (direct calls, 2026-11-24), so such a chat goes to the model's next host or is refused here.
 func takingAForcedTool(req *chat.Request) narrowing {
-	return keeping(forcesATool(req), func(r chatRoute) bool { return !r.RefusesForcedTool }, func([]chatRoute) error {
+	return keeping("forced tool", forcesATool(req), func(r chatRoute) bool { return !r.RefusesForcedTool }, func([]chatRoute) error {
 		return apierr.Invalid(http.StatusBadRequest, "unsupported_parameter",
 			"tool_choice is refused: the host that serves "+req.Model+" takes no tool_choice that makes the model call a tool. "+
 				"Send tool_choice \"auto\" and ask for the call in the prompt, or send the request to a model that takes one.").Naming("tool_choice")
@@ -420,7 +413,7 @@ func toolsRefusal(model string) error {
 // readingImages keeps the routes whose model reads images when a key's chat sends one, and refuses the chat, naming
 // what the model reads, when none does: its host would refuse the image in words that name neither, or drop it.
 func readingImages(req *chat.Request) narrowing {
-	return keeping(sendsImage(req), func(r chatRoute) bool { return r.Inputs.Reads(catalog.ModalityImage) }, func(routes []chatRoute) error {
+	return keeping("images", sendsImage(req), func(r chatRoute) bool { return r.Inputs.Reads(catalog.ModalityImage) }, func(routes []chatRoute) error {
 		return apierr.Invalid(http.StatusBadRequest, "unsupported_input",
 			fmt.Sprintf("This request's messages carry an image, and %s reads %s only (its input_modalities in GET /v1/models). Send the request without image parts, or to a model whose input_modalities include image.", req.Model, routes[0].Inputs)).Naming("messages")
 	})
@@ -458,6 +451,7 @@ type attempt struct {
 	hedgeAfter, stallAfter time.Duration
 	skipHandBack           bool
 	endsOnHandBack         bool
+	waitsPodOnly           bool
 	// veil restores this call's reply. The attempt takes it when the walk starts the try, so a try that outlives the
 	// run never reads the chat's veil after the run drops it.
 	veil      *replyVeil
@@ -530,7 +524,8 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	}
 	o.selectCandidate(cand)
 	ctx := o.cuts.run
-	if !cg.DeferRefusal {
+	defers := cg.DeferRefusal || cg.PodScheduling.EndsOnHandBack
+	if !defers {
 		defer o.record.finish()
 	}
 	if o.outlivesCut() {
@@ -542,6 +537,10 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		announceSuccessor(reply, o.successor)
 	}
 	rw := newReplyWriter(o.dialect.Errors(reply))
+	if cg.Answer != nil {
+		o.dropVeil()
+		return answer(rw, *cg.Answer)
+	}
 	o.runStart = runStartOf(called)
 	if o.veil != nil {
 		if o.veil.veil == nil {
@@ -559,7 +558,7 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	if cg.OneAttempt {
 		// why: scoped to the walk alone, so the Privacy Veil's filter calls above and the proof, count and sample
 		// follow-ups below, which reach a vendor without resending the chat, stay outside it.
-		ctx = upstream.WithOneAttempt(ctx)
+		ctx = upstream.WithAttempts(ctx, o.attempts(cg))
 	}
 	if o.record != nil {
 		ctx = upstream.WithWatch(ctx, o.record.watch)
@@ -576,7 +575,7 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	unservedReply := unsent || keptAliveFailed
 	if unservedReply && errors.Is(got.callErr, upstream.ErrEgressRefused) {
 		o.dropVeil()
-		if cg.DeferRefusal {
+		if defers {
 			o.record.finish()
 		}
 		return o.egressRefused(w, rw, m, got.callErr)
@@ -585,14 +584,14 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 		o.keepReply(w, a.veil)
 	}
 	m.Unserved = unservedReply && m.Cut == measure.NotCut && m.Health.Outcome.FailsOver() && m.Health.Outcome != health.Unattested && m.Health.Outcome != health.ContextOverflow
-	if m.Unserved && cg.DeferRefusal && !a.handedBack(got.callErr) {
+	if m.Unserved && a.defersRefusal(cg, got.callErr) {
 		m.Deferred = true
 		if refusal, wait, send := mappedRefusal(ctx, got.callErr); send {
 			m.DeferredRefusal = &HeldRefusal{Error: refusal, Wait: wait}
 		}
 		return m
 	}
-	if cg.DeferRefusal {
+	if defers {
 		o.record.finish()
 	}
 	o.dropVeil()
@@ -660,6 +659,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 		m.Health.Window = refused.Window
 	}
 	m.Health.QuotaRefused = isRefusal && m.Health.Outcome == health.UpstreamUnavailable && refused.QuotaRefused()
+	m.Health.EndpointGone = isRefusal && m.Health.Outcome == health.UpstreamUnavailable && errors.Is(refused, apierr.ErrEndpointGone)
 	if chunk, ok := errors.AsType[chat.ErrorChunk](got.callErr); ok {
 		w.reports.UpstreamErrorChunk(a.call.Model, chunk.Code)
 	}

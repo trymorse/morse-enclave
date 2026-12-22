@@ -101,7 +101,8 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	}
 	stopPrefill := func() {}
 	// why: pause prefill keepalives while a backup model could still take over, so a slow-failing candidate does not commit its X-Tier or receipt headers before failover.
-	if oneTier && !g.DeferRefusal && !g.PodScheduling.PodOnly && o.call.Stream && o.protocol.scheme == nil && w.keepaliveEvery > 0 {
+	// A pod's hand-back that ends the call likewise needs the reply unsent, so the relay can still answer it 429.
+	if oneTier && !g.DeferRefusal && !g.PodScheduling.PodOnly && !g.PodScheduling.EndsOnHandBack && o.call.Stream && o.protocol.scheme == nil && w.keepaliveEvery > 0 {
 		stopPrefill = startPrefillKeepAlive(ctx, rw, &claim, w.keepaliveEvery)
 	}
 	defer stopPrefill()
@@ -233,6 +234,15 @@ func (e legEnd) failedOver() bool {
 }
 
 func (a attempt) handedBack(err error) bool { return a.endsOnHandBack && podstate.HandedBack(err) }
+
+// why: a pod-only wait answers its own hand-back with the pod's 429; any other hand-back that ends the walk leaves the
+// reply unsent for the relay, which judges the account heavy or light then.
+func (a attempt) defersRefusal(g ChatGrant, err error) bool {
+	if a.handedBack(err) {
+		return !a.waitsPodOnly
+	}
+	return g.DeferRefusal
+}
 
 func singleTier(granted []chatRoute) bool {
 	if len(granted) == 0 {

@@ -29,6 +29,7 @@ var sentinelOutcomes = map[string]struct {
 	"ErrRequestTooLarge":       {apierr.ErrRequestTooLarge, ClientError},
 	"ErrRateLimited":           {apierr.ErrRateLimited, ClientError},
 	"ErrUpstreamUnavailable":   {apierr.ErrUpstreamUnavailable, UpstreamUnavailable},
+	"ErrEndpointGone":          {apierr.ErrEndpointGone, UpstreamUnavailable},
 	"ErrUpstreamRefused":       {apierr.ErrUpstreamRefused, UpstreamRefused},
 	"ErrUpstreamBusy":          {apierr.ErrUpstreamBusy, UpstreamBusy},
 	"ErrUpstream":              {apierr.ErrUpstream, UpstreamError},
@@ -148,8 +149,8 @@ func TestClassifyRanksWhatTheProviderDidAboveWhoHungUp(t *testing.T) {
 	}
 }
 
-func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAnUnattestedVendorAndAPromptTooLongForTheHostFailOver(t *testing.T) {
-	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, Unattested: true, ContextOverflow: true}
+func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAGoneEndpointAnUnattestedVendorAndAPromptTooLongForTheHostFailOver(t *testing.T) {
+	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, EndpointGone: true, Unattested: true, ContextOverflow: true}
 	for _, o := range Outcomes() {
 		if o.FailsOver() != want[o] {
 			t.Errorf("%s fails over: %t, want %t", o, o.FailsOver(), want[o])
@@ -157,8 +158,8 @@ func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAnUnatte
 	}
 }
 
-func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAMidstreamBreakAnUnattestedVendorAndAMalformedReplyTripTheBreaker(t *testing.T) {
-	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, MidstreamBreak: true, Unattested: true, Malformed: true}
+func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAGoneEndpointAMidstreamBreakAnUnattestedVendorAndAMalformedReplyTripTheBreaker(t *testing.T) {
+	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, EndpointGone: true, MidstreamBreak: true, Unattested: true, Malformed: true}
 	for _, o := range Outcomes() {
 		if o.TripsBreaker() != want[o] {
 			t.Errorf("%s trips the breaker: %t, want %t", o, o.TripsBreaker(), want[o])
@@ -167,7 +168,7 @@ func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAMidstre
 }
 
 func TestAMalformedReplyTripsTheBreakerOnlyWhenItEndedOKOrItsOutcomeTripsItAlready(t *testing.T) {
-	want := map[Outcome]bool{OK: true, UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, MidstreamBreak: true, Unattested: true, Malformed: true}
+	want := map[Outcome]bool{OK: true, UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, EndpointGone: true, MidstreamBreak: true, Unattested: true, Malformed: true}
 	for _, o := range Outcomes() {
 		seen := Observation{Outcome: o, Malformed: true}
 		if seen.TripsBreaker() != want[o] || seen.Healthy() {

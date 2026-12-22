@@ -405,14 +405,16 @@ func (s *sealedReply) FlushError() error { return s.stream.Err() }
 
 func (s *sealedReply) Unwrap() http.ResponseWriter { return s.outer }
 
-func (s *sealedReply) close() int {
+func (s *sealedReply) close() (int, error) {
 	s.WriteHeader(http.StatusOK)
-	s.stream.Close()
-	return s.status
+	err := s.stream.Close()
+	return s.status, err
 }
 
 func (s *sealedReply) finish(m *Measured) {
-	status := s.close()
+	status, err := s.close()
+	// why: the seal batches its frames, so a 429 the worker wrote reaches the caller only once the stream closes.
+	m.Answered = m.Answered && err == nil
 	m.SealedStatusClass = status / 100
 	if status >= http.StatusInternalServerError {
 		m.SealedStatus, m.SealedCode = status, cmp.Or(s.code, sealedCodeOther)

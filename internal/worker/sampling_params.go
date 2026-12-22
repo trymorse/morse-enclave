@@ -97,37 +97,109 @@ func podSamplingDiffers(routes []chatRoute, set []string) bool {
 	return false
 }
 
-func narrowSamplingAndSettings(routes []chatRoute, c candidateOpenCtx, req *chat.Request, out *narrowedSettings) ([]chatRoute, error) {
-	origRoutes := routes
+type settingsAsk struct {
+	req      *chat.Request
+	sampling []catalog.SamplingSetting
+	applied  []string
+	base     []chatRoute
+}
+
+func settingsNarrowings(c candidateOpenCtx, req *chat.Request, out *narrowedSettings) []narrowing {
+	var ask settingsAsk
+	return []narrowing{
+		strictNarrowing{name: "settings", excludes: PodExcludedBySampling, keep: func(routes []chatRoute) ([]chatRoute, error) {
+			return narrowSettings(routes, c, req, out, &ask)
+		}},
+		relaxableNarrowing{name: "sampling settings", excludes: PodExcludedBySampling, options: func(meeting []chatRoute) ([]relaxableOption, error) {
+			return samplingOptions(meeting, c.want.dropUnsupportedParams, &ask, out)
+		}},
+	}
+}
+
+func isSamplingSetting(name string) bool {
+	_, ok := catalog.ParseSamplingSetting(name)
+	return ok
+}
+
+func samplingSettingsOf(set []string) []catalog.SamplingSetting {
+	var sampling []catalog.SamplingSetting
+	for _, name := range set {
+		if s, ok := catalog.ParseSamplingSetting(name); ok {
+			sampling = append(sampling, s)
+		}
+	}
+	return sampling
+}
+
+func narrowSettings(routes []chatRoute, c candidateOpenCtx, req *chat.Request, out *narrowedSettings, ask *settingsAsk) ([]chatRoute, error) {
+	origMeeting := meetingOf(routes)
 	if !c.o.UltraPodSettings {
 		routes = withoutPodSampling(routes)
 	}
-	if temp, ok := sentTemperature(req); ok && allFixedAt(routes, temp) {
+	base := meetingOf(routes)
+	if temp, ok := sentTemperature(req); ok && allFixedAt(base, temp) {
 		req = req.Without("temperature")
 	}
 	set, err := openaicompat.SettingsOf(req, c.o.KeySettings, consoles.Of(c.o.CallerHost))
 	if err != nil {
 		return nil, err
 	}
-	if len(set) == 0 {
-		return routes, nil
-	}
-	out.podSamplingDiffers = podSamplingDiffers(origRoutes, set)
-	narrow := narrowStrictSettings
+	strict := slices.DeleteFunc(slices.Clone(set), isSamplingSetting)
+	var settings, dropped []string
 	if c.want.dropUnsupportedParams {
-		narrow = func(routes []chatRoute, req *chat.Request, set []string, settings *[]string) ([]chatRoute, error) {
-			return narrowDroppingUnsupported(routes, req, set, settings, &out.dropped)
+		_, err = narrowDroppingUnsupported(base, req, strict, &settings, &dropped)
+	} else {
+		_, err = narrowStrictSettings(base, req, strict, &settings)
+	}
+	if err != nil {
+		return nil, err
+	}
+	applied := slices.DeleteFunc(strict, func(name string) bool { return slices.Contains(dropped, name) })
+	out.podSamplingDiffers = podSamplingDiffers(origMeeting, set)
+	out.settings, out.dropped = settings, dropped
+	*ask = settingsAsk{req: req, sampling: samplingSettingsOf(set), applied: applied, base: base}
+	return slices.DeleteFunc(slices.Clone(routes), func(r chatRoute) bool {
+		return slices.ContainsFunc(applied, func(name string) bool { return !routeSupportsSetting(r, name, req) })
+	}), nil
+}
+
+func samplingOptions(meeting []chatRoute, drop bool, ask *settingsAsk, out *narrowedSettings) ([]relaxableOption, error) {
+	cur := meeting
+	applied := slices.Clone(ask.applied)
+	var options []relaxableOption
+	for _, setting := range ask.sampling {
+		name := setting.String()
+		takes := func(r chatRoute) bool { return routeSupportsSetting(r, name, ask.req) }
+		next := slices.DeleteFunc(slices.Clone(cur), func(r chatRoute) bool { return !takes(r) })
+		switch {
+		case len(next) > 0:
+			cur = next
+			applied = append(applied, name)
+			options = append(options, relaxableOption{field: name, meets: takes, relaxes: samplingRelaxes(setting)})
+			out.settings = append(slices.Clip(out.settings), name)
+		case drop:
+			out.dropped = append(slices.Clip(out.dropped), name)
+		case len(applied) > 0 && slices.ContainsFunc(ask.base, takes):
+			return nil, openaicompat.IncompatibleParametersRefusal(append(applied, name))
+		default:
+			return nil, strictSettingRefusal(name, ask.req, ask.base)
 		}
 	}
-	hadPod := hasUltraPod(routes)
-	narrowed, err := narrow(routes, req, set, &out.settings)
-	if err != nil || len(narrowed) == 0 {
-		return narrowed, err
+	return options, nil
+}
+
+func samplingRelaxes(s catalog.SamplingSetting) relaxRule {
+	switch s {
+	// why: alarm #3194. A penalty only discourages repeats, and while the one host taking them for 1017 Uncensored
+	// was busy every key chat setting one was refused.
+	case catalog.FrequencyPenalty, catalog.PresencePenalty:
+		return relaxAlways
+	// why: on Dec 20, 2026 the Ultra GPU host alone took these for 1214 Uncensored, and while it failed every key
+	// chat setting one got a 502, though Lyber and OpenUncensored were up.
+	case catalog.TopK, catalog.MinP, catalog.RepetitionPenalty, catalog.LogitBias:
+		return relaxBehindUltraGPUHosts
 	}
-	if hadPod && !hasUltraPod(narrowed) {
-		out.podExcludedBy = PodExcludedBySampling
-	}
-	return withLastResorts(narrowed, routes, req, out.settings), nil
+	panic("worker: unknown sampling setting " + s.String())
 }
 
 func withoutPodSampling(routes []chatRoute) []chatRoute {
@@ -193,35 +265,6 @@ func narrowDroppingUnsupported(routes []chatRoute, req *chat.Request, set []stri
 	}
 	*settings = stripNoOpTemperature(kept, req, cur)
 	return cur, nil
-}
-
-// why: alarm #3194. A route taking no penalty follows every route that takes it, sent without it: a penalty only
-// discourages repeats, and while the one host taking them for 1017 Uncensored was busy every such key chat was refused.
-var lastResortSettings = []string{"frequency_penalty", "presence_penalty"}
-
-// why: on Dec 20, 2026 the Ultra GPU host alone took these for 1214 Uncensored, and while it failed every key chat
-// setting one got a 502, though Lyber and OpenUncensored were up. They follow only behind GPU hosts: a vendor that
-// takes the setting serves it as asked, so past one the chat stays strict.
-var podLastResortSettings = []string{"top_k", "min_p", "repetition_penalty", "logit_bias"}
-
-func withLastResorts(narrowed, routes []chatRoute, req *chat.Request, applied []string) []chatRoute {
-	droppable := lastResortSettings
-	if !slices.ContainsFunc(narrowed, func(r chatRoute) bool { return !r.UltraPod }) {
-		droppable = slices.Concat(lastResortSettings, podLastResortSettings)
-	}
-	out := narrowed
-	for _, r := range routes {
-		if slices.ContainsFunc(narrowed, func(n chatRoute) bool { return n.endpoint == r.endpoint }) {
-			continue
-		}
-		missing := slices.DeleteFunc(slices.Clone(applied), func(name string) bool { return routeSupportsSetting(r, name, req) })
-		if len(missing) == 0 || slices.ContainsFunc(missing, func(name string) bool { return !slices.Contains(droppable, name) }) {
-			continue
-		}
-		r.sentWithout = missing
-		out = append(slices.Clip(out), r)
-	}
-	return out
 }
 
 func (r chatRoute) lastResort() bool { return len(r.sentWithout) > 0 }

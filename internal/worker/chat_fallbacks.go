@@ -152,11 +152,9 @@ func (w *InProcess) narrowOneCandidate(idx int, rawModel string, c candidateOpen
 	case c.wantErr != nil:
 		return openedCandidate{}, c.wantErr
 	default:
-		var strict []chatRoute
-		if strict, err = narrowed(routes, plaintextNarrowings(name, c, candReq, &ns)); err != nil {
+		if routes, ns.podExcludedBy, err = ranked(routes, plaintextNarrowings(name, c, candReq, &ns)); err != nil {
 			return openedCandidate{}, err
 		}
-		routes = c.withQuantizationLastResorts(strict, routes, name, candReq)
 	}
 	keySeed, hasKeySeed := keyAffinityOf(c.o, name.model, c.aff)
 	return openedCandidate{

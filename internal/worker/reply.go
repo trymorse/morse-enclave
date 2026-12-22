@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"morse/backend/internal/apierr"
+	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/health"
 )
 
@@ -81,6 +83,12 @@ func (w *replyWriter) unsent(callErr error) bool {
 
 func (w *replyWriter) keptAliveOn(callErr error) bool {
 	return callErr != nil && w.phase() == keptAlive
+}
+
+func (w *replyWriter) writeError() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.writeErr
 }
 
 func (w *replyWriter) Header() http.Header { return w.header }
@@ -269,4 +277,18 @@ func (w *replyWriter) observed(ctx context.Context, callErr error, cutForCaller 
 		o.TTFT = firstBody.Sub(opened)
 	}
 	return o
+}
+
+// why: the relay's policy refusal is no endpoint's result, so it reads throttled rather than ok, and it is answered only
+// once every byte and the flush went through.
+func answer(rw *replyWriter, a HeldRefusal) Measured {
+	if a.Wait > 0 {
+		apierr.SetRetryAfter(rw, a.Wait)
+	}
+	apierr.WriteError(rw, a.Error)
+	flushed := rw.FlushError()
+	return Measured{
+		Measurement: measure.Measurement{Outcome: measure.Failed}, Unserved: true,
+		Answered: cmp.Or(rw.writeError(), flushed) == nil, Health: health.Observation{Outcome: health.Throttled},
+	}
 }
