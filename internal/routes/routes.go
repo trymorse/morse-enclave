@@ -109,7 +109,8 @@ type Route struct {
 	Order         int
 	AppOnly       bool
 	Pick          bool
-	Flag          string `json:",omitempty"`
+	Flag          string      `json:",omitempty"`
+	Succeeds      *Succession `json:",omitempty"`
 	RebateShare   money.RebateShare
 	EHBPKey       []byte `json:",omitempty"`
 	PodSlot       bool   `json:",omitempty"`

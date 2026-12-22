@@ -34,6 +34,7 @@ type common struct {
 	AppOnly       bool         `json:"app_only"`
 	Picks         []string     `json:"picks"`
 	Flag          string       `json:"flag"`
+	Succeeds      *Succession  `json:"succeeds"`
 	RebateShare   *int64       `json:"rebate_share_bps"`
 }
 

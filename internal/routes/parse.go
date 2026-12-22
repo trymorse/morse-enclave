@@ -71,8 +71,9 @@ func ParseFile(data []byte, defaultMarkup money.Markup) (File, error) {
 		return File{}, err
 	}
 	var file struct {
-		Retired []Retirement    `json:"retired"`
-		Menus   json.RawMessage `json:"menus"`
+		Retired    []Retirement    `json:"retired"`
+		Menus      json.RawMessage `json:"menus"`
+		KeptBeside []KeptBeside    `json:"kept_beside"`
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		return File{}, fmt.Errorf("routes file: %w", err)
@@ -85,7 +86,7 @@ func ParseFile(data []byte, defaultMarkup money.Markup) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	return File{Routes: rts, Retired: retired, Menus: menus}, nil
+	return File{Routes: rts, Retired: retired, Menus: menus, KeptBeside: file.KeptBeside}, nil
 }
 
 func parseRoutes(data []byte, defaultMarkup money.Markup) ([]Route, error) {
@@ -120,6 +121,9 @@ func parseRoutes(data []byte, defaultMarkup money.Markup) ([]Route, error) {
 		routes = append(routes, rt)
 	}
 	if err := oneAttesterPerHost(routes); err != nil {
+		return nil, err
+	}
+	if err := checkSuccessions(routes); err != nil {
 		return nil, err
 	}
 	return routes, nil
@@ -280,6 +284,7 @@ func (c common) route(serves Serves) (Route, error) {
 		AppOnly:       c.AppOnly,
 		Pick:          slices.Contains(c.Picks, tier.String()),
 		Flag:          c.Flag,
+		Succeeds:      c.Succeeds,
 		RebateShare:   share,
 	}
 	if err := up.check(rt); err != nil {
