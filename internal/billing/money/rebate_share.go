@@ -5,7 +5,7 @@ package money
 type RebateShare int64
 
 const (
-	DefaultRebateShare RebateShare = 5_000
+	DefaultRebateShare RebateShare = 0
 	WholeMargin        RebateShare = 10_000
 )
 

@@ -114,10 +114,10 @@
       "always_reasons": true,
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 1200000,
-          "cached_prompt_micros_per_mtok": 36000,
-          "cache_write_prompt_micros_per_mtok": 1500000,
-          "completion_micros_per_mtok": 3600000
+          "prompt_micros_per_mtok": 1150000,
+          "cached_prompt_micros_per_mtok": 35000,
+          "completion_micros_per_mtok": 3500000,
+          "cache_write_prompt_micros_per_mtok": 1450000
         }
       },
       "uncensored": false,
@@ -189,9 +189,9 @@
       "always_reasons": true,
       "prices": {
         "anon": {
-          "prompt_micros_per_mtok": 1250000,
-          "cached_prompt_micros_per_mtok": 400000,
-          "completion_micros_per_mtok": 4200000
+          "prompt_micros_per_mtok": 1200000,
+          "cached_prompt_micros_per_mtok": 370000,
+          "completion_micros_per_mtok": 4000000
         }
       },
       "uncensored": true,
@@ -402,9 +402,9 @@
           "completion_micros_per_mtok": 4400000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 2250000,
-          "cached_prompt_micros_per_mtok": 562500,
-          "completion_micros_per_mtok": 7187500
+          "prompt_micros_per_mtok": 2100000,
+          "cached_prompt_micros_per_mtok": 520000,
+          "completion_micros_per_mtok": 6500000
         }
       },
       "uncensored": false,
@@ -569,7 +569,8 @@
           "default_reasoning_effort": "high",
           "included": {
             "from": "free",
-            "quota": "messages"
+            "quota": "messages",
+            "characters": true
           },
           "max_output_tokens": 1048575,
           "openrouter_id": "z-ai/glm-5.3-flash",
@@ -600,7 +601,8 @@
           "default_reasoning_effort": "high",
           "included": {
             "from": "free",
-            "quota": "messages"
+            "quota": "messages",
+            "characters": true
           },
           "max_output_tokens": 196608,
           "openrouter_id": "z-ai/glm-5.3-flash",
@@ -630,7 +632,8 @@
           "default_reasoning_effort": "high",
           "included": {
             "from": "free",
-            "quota": "messages"
+            "quota": "messages",
+            "characters": true
           },
           "max_output_tokens": 1048575,
           "openrouter_id": "z-ai/glm-5.3-flash",
@@ -661,7 +664,8 @@
           "default_reasoning_effort": "high",
           "included": {
             "from": "free",
-            "quota": "messages"
+            "quota": "messages",
+            "characters": true
           },
           "max_output_tokens": 131072,
           "provider_name": "near",
@@ -817,14 +821,14 @@
           "completion_micros_per_mtok": 1200000
         },
         "tee": {
-          "prompt_micros_per_mtok": 750000,
-          "cached_prompt_micros_per_mtok": 12500,
-          "completion_micros_per_mtok": 1812500
+          "prompt_micros_per_mtok": 700000,
+          "cached_prompt_micros_per_mtok": 12000,
+          "completion_micros_per_mtok": 1700000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 750000,
-          "cached_prompt_micros_per_mtok": 12500,
-          "completion_micros_per_mtok": 1812500
+          "prompt_micros_per_mtok": 700000,
+          "cached_prompt_micros_per_mtok": 12000,
+          "completion_micros_per_mtok": 1700000
         }
       },
       "uncensored": false,
@@ -1266,9 +1270,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 500000,
-          "cached_prompt_micros_per_mtok": 50000,
-          "completion_micros_per_mtok": 1500000
+          "prompt_micros_per_mtok": 450000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 1450000
         }
       },
       "uncensored": true,
@@ -1632,9 +1636,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 225000,
-          "cached_prompt_micros_per_mtok": 75000,
-          "completion_micros_per_mtok": 1000000
+          "prompt_micros_per_mtok": 220000,
+          "cached_prompt_micros_per_mtok": 70000,
+          "completion_micros_per_mtok": 900000
         }
       },
       "uncensored": true,
@@ -1684,9 +1688,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 500000,
-          "cached_prompt_micros_per_mtok": 175000,
-          "completion_micros_per_mtok": 1750000
+          "prompt_micros_per_mtok": 490000,
+          "cached_prompt_micros_per_mtok": 165000,
+          "completion_micros_per_mtok": 1700000
         }
       },
       "uncensored": true,
@@ -1737,9 +1741,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 5000000,
-          "cached_prompt_micros_per_mtok": 500000,
-          "completion_micros_per_mtok": 18750000
+          "prompt_micros_per_mtok": 4500000,
+          "cached_prompt_micros_per_mtok": 450000,
+          "completion_micros_per_mtok": 17000000
         }
       },
       "uncensored": true,
@@ -1786,14 +1790,14 @@
       ],
       "prices": {
         "tee": {
-          "prompt_micros_per_mtok": 1750000,
-          "cached_prompt_micros_per_mtok": 300000,
-          "completion_micros_per_mtok": 5000000
+          "prompt_micros_per_mtok": 1600000,
+          "cached_prompt_micros_per_mtok": 280000,
+          "completion_micros_per_mtok": 4800000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 1750000,
-          "cached_prompt_micros_per_mtok": 300000,
-          "completion_micros_per_mtok": 5000000
+          "prompt_micros_per_mtok": 1600000,
+          "cached_prompt_micros_per_mtok": 280000,
+          "completion_micros_per_mtok": 4800000
         }
       },
       "uncensored": true,
@@ -1850,19 +1854,19 @@
       "open_weights": true,
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 500000,
-          "cached_prompt_micros_per_mtok": 50000,
-          "completion_micros_per_mtok": 1500000
+          "prompt_micros_per_mtok": 450000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 1450000
         },
         "tee": {
-          "prompt_micros_per_mtok": 500000,
-          "cached_prompt_micros_per_mtok": 50000,
-          "completion_micros_per_mtok": 1500000
+          "prompt_micros_per_mtok": 450000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 1450000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 500000,
-          "cached_prompt_micros_per_mtok": 50000,
-          "completion_micros_per_mtok": 1500000
+          "prompt_micros_per_mtok": 450000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 1450000
         }
       },
       "uncensored": true,
@@ -2019,9 +2023,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 75000,
-          "cached_prompt_micros_per_mtok": 15000,
-          "completion_micros_per_mtok": 225000
+          "prompt_micros_per_mtok": 70000,
+          "cached_prompt_micros_per_mtok": 14000,
+          "completion_micros_per_mtok": 210000
         }
       },
       "uncensored": false,
@@ -2035,8 +2039,7 @@
           "default_reasoning_effort": "minimal",
           "included": {
             "from": "free",
-            "quota": "messages",
-            "characters": true
+            "quota": "messages"
           },
           "max_output_tokens": 32768,
           "owned_by": "inclusionAI",
@@ -2074,9 +2077,9 @@
           "completion_micros_per_mtok": 10000000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 5000000,
-          "cached_prompt_micros_per_mtok": 500000,
-          "completion_micros_per_mtok": 25000000
+          "prompt_micros_per_mtok": 4500000,
+          "cached_prompt_micros_per_mtok": 450000,
+          "completion_micros_per_mtok": 23000000
         }
       },
       "uncensored": false,
@@ -2813,9 +2816,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 625000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 2750000
+          "prompt_micros_per_mtok": 600000,
+          "cached_prompt_micros_per_mtok": 120000,
+          "completion_micros_per_mtok": 2500000
         }
       },
       "uncensored": false,
@@ -2856,9 +2859,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 75000,
-          "cached_prompt_micros_per_mtok": 37500,
-          "completion_micros_per_mtok": 200000
+          "prompt_micros_per_mtok": 70000,
+          "cached_prompt_micros_per_mtok": 35000,
+          "completion_micros_per_mtok": 180000
         }
       },
       "uncensored": false,
@@ -2906,9 +2909,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 187500,
-          "cached_prompt_micros_per_mtok": 25000,
-          "completion_micros_per_mtok": 625000
+          "prompt_micros_per_mtok": 170000,
+          "cached_prompt_micros_per_mtok": 23000,
+          "completion_micros_per_mtok": 600000
         }
       },
       "uncensored": false,
@@ -2956,9 +2959,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 46250,
-          "cached_prompt_micros_per_mtok": 46250,
-          "completion_micros_per_mtok": 212500
+          "prompt_micros_per_mtok": 43000,
+          "cached_prompt_micros_per_mtok": 43000,
+          "completion_micros_per_mtok": 200000
         }
       },
       "uncensored": false,
@@ -3003,9 +3006,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 37500,
-          "cached_prompt_micros_per_mtok": 37500,
-          "completion_micros_per_mtok": 175000
+          "prompt_micros_per_mtok": 35000,
+          "cached_prompt_micros_per_mtok": 35000,
+          "completion_micros_per_mtok": 160000
         }
       },
       "uncensored": false,
@@ -3050,9 +3053,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 125000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 187500
+          "prompt_micros_per_mtok": 120000,
+          "cached_prompt_micros_per_mtok": 120000,
+          "completion_micros_per_mtok": 170000
         }
       },
       "uncensored": false,
@@ -3101,9 +3104,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 93750,
-          "cached_prompt_micros_per_mtok": 18750,
-          "completion_micros_per_mtok": 275000
+          "prompt_micros_per_mtok": 85000,
+          "cached_prompt_micros_per_mtok": 17000,
+          "completion_micros_per_mtok": 250000
         }
       },
       "uncensored": false,
@@ -3143,9 +3146,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 375000,
-          "cached_prompt_micros_per_mtok": 50000,
-          "completion_micros_per_mtok": 1500000
+          "prompt_micros_per_mtok": 350000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 1400000
         }
       },
       "uncensored": false,
@@ -3192,9 +3195,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 375000,
-          "cached_prompt_micros_per_mtok": 50000,
-          "completion_micros_per_mtok": 1500000
+          "prompt_micros_per_mtok": 350000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 1400000
         }
       },
       "uncensored": false,
@@ -3236,9 +3239,9 @@
       "reasoning_efforts": [],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 125000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 375000
+          "prompt_micros_per_mtok": 120000,
+          "cached_prompt_micros_per_mtok": 120000,
+          "completion_micros_per_mtok": 350000
         }
       },
       "uncensored": false,
@@ -3286,9 +3289,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 250000,
-          "cached_prompt_micros_per_mtok": 250000,
-          "completion_micros_per_mtok": 500000
+          "prompt_micros_per_mtok": 230000,
+          "cached_prompt_micros_per_mtok": 230000,
+          "completion_micros_per_mtok": 450000
         }
       },
       "uncensored": false,
@@ -3410,9 +3413,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 550000,
-          "cached_prompt_micros_per_mtok": 17500,
-          "completion_micros_per_mtok": 1650000
+          "prompt_micros_per_mtok": 500000,
+          "cached_prompt_micros_per_mtok": 16000,
+          "completion_micros_per_mtok": 1500000
         }
       },
       "uncensored": false,
@@ -3596,9 +3599,9 @@
       "tools": false,
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 36250,
-          "cached_prompt_micros_per_mtok": 36250,
-          "completion_micros_per_mtok": 37500
+          "prompt_micros_per_mtok": 33000,
+          "cached_prompt_micros_per_mtok": 33000,
+          "completion_micros_per_mtok": 35000
         }
       },
       "uncensored": false,
@@ -3691,9 +3694,9 @@
       "reasoning_efforts": [],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 125000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 400000
+          "prompt_micros_per_mtok": 120000,
+          "cached_prompt_micros_per_mtok": 120000,
+          "completion_micros_per_mtok": 370000
         }
       },
       "uncensored": false,
@@ -3741,9 +3744,9 @@
       "tools": false,
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 93750,
-          "cached_prompt_micros_per_mtok": 93750,
-          "completion_micros_per_mtok": 500000
+          "prompt_micros_per_mtok": 85000,
+          "cached_prompt_micros_per_mtok": 85000,
+          "completion_micros_per_mtok": 450000
         }
       },
       "uncensored": false,
@@ -3843,9 +3846,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 375000,
-          "cached_prompt_micros_per_mtok": 37500,
-          "completion_micros_per_mtok": 1250000
+          "prompt_micros_per_mtok": 350000,
+          "cached_prompt_micros_per_mtok": 35000,
+          "completion_micros_per_mtok": 1200000
         }
       },
       "uncensored": false,
@@ -3894,9 +3897,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 175000,
-          "cached_prompt_micros_per_mtok": 43750,
-          "completion_micros_per_mtok": 725000
+          "prompt_micros_per_mtok": 160000,
+          "cached_prompt_micros_per_mtok": 40000,
+          "completion_micros_per_mtok": 670000
         }
       },
       "uncensored": false,
@@ -3937,9 +3940,9 @@
       "tools": false,
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 25000,
-          "cached_prompt_micros_per_mtok": 25000,
-          "completion_micros_per_mtok": 50000
+          "prompt_micros_per_mtok": 23000,
+          "cached_prompt_micros_per_mtok": 23000,
+          "completion_micros_per_mtok": 45000
         }
       },
       "uncensored": false,
@@ -4082,9 +4085,9 @@
       "reasoning_efforts": [],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 375000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 1250000
+          "prompt_micros_per_mtok": 350000,
+          "cached_prompt_micros_per_mtok": 120000,
+          "completion_micros_per_mtok": 1200000
         }
       },
       "uncensored": false,
@@ -4561,9 +4564,9 @@
       "reasoning_efforts": [],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 62500,
-          "cached_prompt_micros_per_mtok": 62500,
-          "completion_micros_per_mtok": 125000
+          "prompt_micros_per_mtok": 60000,
+          "cached_prompt_micros_per_mtok": 60000,
+          "completion_micros_per_mtok": 120000
         }
       },
       "uncensored": false,
@@ -4609,9 +4612,9 @@
       "reasoning_efforts": [],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 62500,
-          "cached_prompt_micros_per_mtok": 62500,
-          "completion_micros_per_mtok": 187500
+          "prompt_micros_per_mtok": 60000,
+          "cached_prompt_micros_per_mtok": 60000,
+          "completion_micros_per_mtok": 170000
         }
       },
       "uncensored": false,
@@ -4657,9 +4660,9 @@
       "reasoning_efforts": [],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 100000,
-          "cached_prompt_micros_per_mtok": 100000,
-          "completion_micros_per_mtok": 200000
+          "prompt_micros_per_mtok": 90000,
+          "cached_prompt_micros_per_mtok": 90000,
+          "completion_micros_per_mtok": 180000
         }
       },
       "uncensored": false,
@@ -4703,9 +4706,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 1625000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 3250000
+          "prompt_micros_per_mtok": 1500000,
+          "cached_prompt_micros_per_mtok": 120000,
+          "completion_micros_per_mtok": 3000000
         }
       },
       "uncensored": false,
@@ -4932,9 +4935,9 @@
       "reasoning_efforts": [],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 450000,
-          "cached_prompt_micros_per_mtok": 450000,
-          "completion_micros_per_mtok": 500000
+          "prompt_micros_per_mtok": 410000,
+          "cached_prompt_micros_per_mtok": 410000,
+          "completion_micros_per_mtok": 450000
         }
       },
       "uncensored": false,
@@ -4972,14 +4975,14 @@
       "reasoning_efforts": [],
       "prices": {
         "tee": {
-          "prompt_micros_per_mtok": 125000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 250000
+          "prompt_micros_per_mtok": 120000,
+          "cached_prompt_micros_per_mtok": 120000,
+          "completion_micros_per_mtok": 230000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 125000,
-          "cached_prompt_micros_per_mtok": 125000,
-          "completion_micros_per_mtok": 250000
+          "prompt_micros_per_mtok": 120000,
+          "cached_prompt_micros_per_mtok": 120000,
+          "completion_micros_per_mtok": 230000
         }
       },
       "uncensored": false,
@@ -5046,14 +5049,14 @@
       ],
       "prices": {
         "tee": {
-          "prompt_micros_per_mtok": 350000,
-          "cached_prompt_micros_per_mtok": 62500,
-          "completion_micros_per_mtok": 1750000
+          "prompt_micros_per_mtok": 330000,
+          "cached_prompt_micros_per_mtok": 60000,
+          "completion_micros_per_mtok": 1700000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 350000,
-          "cached_prompt_micros_per_mtok": 62500,
-          "completion_micros_per_mtok": 1750000
+          "prompt_micros_per_mtok": 330000,
+          "cached_prompt_micros_per_mtok": 60000,
+          "completion_micros_per_mtok": 1700000
         }
       },
       "uncensored": true,
@@ -5211,19 +5214,19 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 200000,
-          "cached_prompt_micros_per_mtok": 75000,
-          "completion_micros_per_mtok": 700000
+          "prompt_micros_per_mtok": 150000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 550000
         },
         "tee": {
-          "prompt_micros_per_mtok": 200000,
-          "cached_prompt_micros_per_mtok": 75000,
-          "completion_micros_per_mtok": 700000
+          "prompt_micros_per_mtok": 150000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 550000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 75000,
-          "cached_prompt_micros_per_mtok": 3750,
-          "completion_micros_per_mtok": 450000
+          "prompt_micros_per_mtok": 70000,
+          "cached_prompt_micros_per_mtok": 3500,
+          "completion_micros_per_mtok": 410000
         }
       },
       "uncensored": true,
@@ -5341,14 +5344,14 @@
       ],
       "prices": {
         "tee": {
-          "prompt_micros_per_mtok": 175000,
-          "cached_prompt_micros_per_mtok": 62500,
-          "completion_micros_per_mtok": 850000
+          "prompt_micros_per_mtok": 170000,
+          "cached_prompt_micros_per_mtok": 60000,
+          "completion_micros_per_mtok": 800000
         },
         "e2ee": {
-          "prompt_micros_per_mtok": 175000,
-          "cached_prompt_micros_per_mtok": 62500,
-          "completion_micros_per_mtok": 850000
+          "prompt_micros_per_mtok": 170000,
+          "cached_prompt_micros_per_mtok": 60000,
+          "completion_micros_per_mtok": 800000
         }
       },
       "uncensored": true,
@@ -5944,9 +5947,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 375000,
-          "cached_prompt_micros_per_mtok": 75000,
-          "completion_micros_per_mtok": 1125000
+          "prompt_micros_per_mtok": 350000,
+          "cached_prompt_micros_per_mtok": 70000,
+          "completion_micros_per_mtok": 1050000
         }
       },
       "uncensored": false,
@@ -5988,9 +5991,9 @@
       ],
       "prices": {
         "private": {
-          "prompt_micros_per_mtok": 93750,
-          "cached_prompt_micros_per_mtok": 18750,
-          "completion_micros_per_mtok": 275000
+          "prompt_micros_per_mtok": 85000,
+          "cached_prompt_micros_per_mtok": 17000,
+          "completion_micros_per_mtok": 250000
         }
       },
       "uncensored": false,
