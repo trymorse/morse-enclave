@@ -286,6 +286,9 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		Stream: req.Stream, Compaction: compaction, Tag: tag, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
 		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly, AppChat: appChat(o, surviving),
 	}
+	if !o.inEnclave() && p.scheme == nil {
+		admission.SettingNames = slices.Concat(firstCand.settings, firstCand.droppedParameters)
+	}
 	if multiModel {
 		attachFallbacks(&admission, surviving, primaryErr)
 	}

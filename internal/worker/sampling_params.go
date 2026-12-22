@@ -199,14 +199,23 @@ func narrowDroppingUnsupported(routes []chatRoute, req *chat.Request, set []stri
 // discourages repeats, and while the one host taking them for 1017 Uncensored was busy every such key chat was refused.
 var lastResortSettings = []string{"frequency_penalty", "presence_penalty"}
 
+// why: on Dec 20, 2026 the Ultra GPU host alone took these for 1214 Uncensored, and while it failed every key chat
+// setting one got a 502, though Lyber and OpenUncensored were up. They follow only behind GPU hosts: a vendor that
+// takes the setting serves it as asked, so past one the chat stays strict.
+var podLastResortSettings = []string{"top_k", "min_p", "repetition_penalty", "logit_bias"}
+
 func withLastResorts(narrowed, routes []chatRoute, req *chat.Request, applied []string) []chatRoute {
+	droppable := lastResortSettings
+	if !slices.ContainsFunc(narrowed, func(r chatRoute) bool { return !r.UltraPod }) {
+		droppable = slices.Concat(lastResortSettings, podLastResortSettings)
+	}
 	out := narrowed
 	for _, r := range routes {
 		if slices.ContainsFunc(narrowed, func(n chatRoute) bool { return n.endpoint == r.endpoint }) {
 			continue
 		}
 		missing := slices.DeleteFunc(slices.Clone(applied), func(name string) bool { return routeSupportsSetting(r, name, req) })
-		if len(missing) == 0 || slices.ContainsFunc(missing, func(name string) bool { return !slices.Contains(lastResortSettings, name) }) {
+		if len(missing) == 0 || slices.ContainsFunc(missing, func(name string) bool { return !slices.Contains(droppable, name) }) {
 			continue
 		}
 		r.sentWithout = missing

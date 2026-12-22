@@ -184,6 +184,33 @@ func (a providerAsk) quantized() narrowing {
 	return keeping(a.quantizations.Set(), func(r chatRoute) bool { return a.quantizations.Admits(r.Quantization) }, a.quantizationUnmet)
 }
 
+const quantizationsField = "provider.quantizations"
+
+// why: a filter of nvfp4 or fp4 left only the Ultra GPU host for 1214 Uncensored, so while it failed such a key chat
+// got a 502 though Lyber and OpenUncensored were up. Behind GPU hosts alone, the hosts the chat reaches without the
+// filter follow, sent without it; a vendor serving an admitted precision keeps the chat strict.
+func (c candidateOpenCtx) withQuantizationLastResorts(strict, reached []chatRoute, name chatName, req *chat.Request) []chatRoute {
+	if !c.want.quantizations.Set() || slices.ContainsFunc(strict, func(r chatRoute) bool { return !r.UltraPod }) {
+		return strict
+	}
+	unfiltered := c
+	unfiltered.want.quantizations = 0
+	var ns narrowedSettings
+	others, err := narrowed(reached, plaintextNarrowings(name, unfiltered, req, &ns))
+	if err != nil {
+		return strict
+	}
+	out := strict
+	for _, r := range others {
+		if slices.ContainsFunc(strict, func(s chatRoute) bool { return s.endpoint == r.endpoint }) {
+			continue
+		}
+		r.sentWithout = append(slices.Clip(r.sentWithout), quantizationsField)
+		out = append(slices.Clip(out), r)
+	}
+	return out
+}
+
 func (a providerAsk) quantizationUnmet(routes []chatRoute) error {
 	var served catalog.Quantizations
 	for _, r := range routes {

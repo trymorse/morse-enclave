@@ -220,6 +220,9 @@ type ChatAdmission struct {
 	PinBytes        int `json:",omitempty"`
 	Attachments     int `json:",omitempty"`
 	AttachmentBytes int `json:",omitempty"`
+	// why: the proxy logs these setting names on a refused chat's line, so they stay empty for a sealed chat and one
+	// opened in the enclave, whose body the proxy never saw, and carry no value.
+	SettingNames []string `json:",omitempty"`
 }
 
 func (a ChatAdmission) HeldPrompt() int {
