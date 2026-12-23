@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/chat"
+	"morse/backend/internal/dialect"
 	"morse/backend/internal/media"
 	"morse/backend/internal/seal"
 	"morse/backend/internal/upstream"
@@ -526,6 +528,19 @@ func (c *chunkedReply) Write(p []byte) (int, error) {
 	}
 	c.writeHeaderLocked(http.StatusOK)
 	return c.ResponseWriter.Write(p)
+}
+
+var _ dialect.RefusalNoter = (*chunkedReply)(nil)
+
+func (c *chunkedReply) NoteRefusal(refusal apierr.Error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.wroteHeader || refusal.Status < http.StatusBadRequest {
+		return
+	}
+	if code := cmp.Or(refusal.Code, refusal.Type); code != "" {
+		c.Header().Set(headerRefusalCode, code)
+	}
 }
 
 func (c *chunkedReply) Unwrap() http.ResponseWriter { return c.ResponseWriter }

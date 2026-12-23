@@ -45,7 +45,7 @@ type PrivacyVeil struct {
 
 	mu         sync.Mutex
 	scanning   int
-	failures   map[VeilFailure]int
+	failures   map[VeilFailed]int
 	heldIn     map[string]int
 	unknown    int
 	backlog    int
@@ -103,11 +103,11 @@ func (p *PrivacyVeil) admit(n int) (release func(), ok bool) {
 	}, true
 }
 
-func (p *PrivacyVeil) failed(f VeilFailure) {
+func (p *PrivacyVeil) failed(f VeilFailed) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.failures == nil {
-		p.failures = map[VeilFailure]int{}
+		p.failures = map[VeilFailed]int{}
 	}
 	p.failures[f]++
 }
@@ -132,21 +132,25 @@ func (p *PrivacyVeil) SelfChecks() map[string]int {
 // Failures takes the counts of Veils that failed since it last ran, by reason: the chats the Veil could not serve. The
 // worker's log reports them once a minute, never one request at a time, so the host cannot tell which request held a
 // detail. The prod alarm sums them.
-func (p *PrivacyVeil) Failures() map[string]int { return p.take(VeilFailure.outage) }
+func (p *PrivacyVeil) Failures() map[VeilFailed]int { return p.take(VeilFailure.outage) }
 
 // Refusals takes the counts of Veils the chat itself ended since it last ran, by reason: a chat too large to scan, and
 // a client that left during its scan. They say nothing of the filter's health, so the alarm leaves them out.
 func (p *PrivacyVeil) Refusals() map[string]int {
-	return p.take(func(f VeilFailure) bool { return !f.outage() })
+	counts := map[string]int{}
+	for f, n := range p.take(func(f VeilFailure) bool { return !f.outage() }) {
+		counts[f.Reason.String()] += n
+	}
+	return counts
 }
 
-func (p *PrivacyVeil) take(which func(VeilFailure) bool) map[string]int {
+func (p *PrivacyVeil) take(which func(VeilFailure) bool) map[VeilFailed]int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	counts := map[string]int{}
+	counts := map[VeilFailed]int{}
 	for f, n := range p.failures {
-		if which(f) {
-			counts[f.String()] = n
+		if which(f.Reason) {
+			counts[f] = n
 			delete(p.failures, f)
 		}
 	}
@@ -236,7 +240,7 @@ func (p *PrivacyVeil) keepReply(ns privacyveil.Namespace, partition []byte, text
 		scanned, err := privacyveil.Scan(ctx, p.Filter, lanes, 1, segments, nil, pieces)
 		p.unknownLabels(scanned.Usage.UnknownLabels)
 		if err != nil {
-			p.replyScanned(scanFailure(err, context.Background(), ctx).String(), scanned.Usage)
+			p.replyScanned(scanFailure(err, context.Background(), ctx).Reason.String(), scanned.Usage)
 			return
 		}
 		for i, spans := range scanned.Fresh {
@@ -290,6 +294,21 @@ const (
 var veilFailureNames = enum.Names[VeilFailure]{VeilOK: "ok", VeilUnattested: "unattested", VeilUnreachable: "unreachable", VeilOverloaded: "overloaded",
 	VeilTimeout: "timeout", VeilMalformed: "malformed", VeilSelfCheck: "self_check", VeilFailedOther: "other", VeilTooLarge: "too_large", VeilCut: "cut"}
 
+func (f VeilFailure) FilterFailed() bool {
+	switch f {
+	case VeilUnattested, VeilUnreachable, VeilTimeout:
+		return true
+	case VeilOK, VeilOverloaded, VeilMalformed, VeilSelfCheck, VeilFailedOther, VeilTooLarge, VeilCut:
+		return false
+	}
+	return false
+}
+
+type VeilFailed struct {
+	Reason       VeilFailure
+	FilterStatus int
+}
+
 func (f VeilFailure) String() string { return veilFailureNames.String(f) }
 
 func (f VeilFailure) MarshalText() ([]byte, error) { return veilFailureNames.MarshalText(f) }
@@ -303,7 +322,7 @@ func (f *VeilFailure) UnmarshalText(text []byte) error {
 }
 
 var (
-	errVeilUnavailable   = apierr.Error{Status: http.StatusServiceUnavailable, Type: "server_error", Code: "privacy_veil_unavailable", Message: "The Privacy Veil can't serve this chat now, so it was not sent. Send it again later, or without privacy_veil."}
+	ErrVeilUnavailable   = apierr.Error{Status: http.StatusServiceUnavailable, Type: "server_error", Code: "privacy_veil_unavailable", Message: "The Privacy Veil can't serve this chat now, so it was not sent. Send it again later, or without privacy_veil."}
 	errVeilTooLarge      = apierr.Invalid(http.StatusRequestEntityTooLarge, "privacy_veil_too_large", "The Privacy Veil scans at most "+kib(defaultVeilMaxBytes)+" of text the filter has not seen in a chat. Send less text, or the chat without privacy_veil.")
 	errVeilMisplaced     = apierr.Invalid(http.StatusBadRequest, "privacy_veil_misplaced", "A sealed chat asks for the Privacy Veil in the seal's head, where the relay can't drop it, not in its body. Update morse-seal, or the client that sealed it.")
 	errVeilRequired      = apierr.Invalid(http.StatusBadRequest, "privacy_veil_required", "This key requires the Privacy Veil, so privacy_veil may not be false.").Naming("key.privacy_veil")
@@ -349,7 +368,7 @@ func (w *InProcess) veilAsk(o Opening, p protocol, req *chat.Request) (*privacyv
 	case p.scheme != nil:
 		return nil, errVeilNotApplicable
 	case !o.PrivacyVeil.Enabled || w.privacyVeil == nil:
-		return nil, errVeilUnavailable
+		return nil, ErrVeilUnavailable
 	}
 	return &ask, nil
 }
@@ -404,7 +423,7 @@ func (w *InProcess) planVeil(o Opening, ask privacyveil.Ask, original *chat.Requ
 	needs := func(i int) bool { _, hit := v.cached[i]; return !hit }
 	whole := privacyveil.Plan(v.segments, needs)
 	if privacyveil.Bytes(whole) > w.privacyVeil.maxBytes() {
-		w.privacyVeil.failed(VeilTooLarge)
+		w.privacyVeil.failed(VeilFailed{Reason: VeilTooLarge})
 		return nil, errVeilTooLarge
 	}
 	v.pieces = privacyveil.Spread(v.segments, needs, whole)
@@ -434,10 +453,11 @@ func (o *openedChat) applyVeil(ctx context.Context, w *InProcess, rw http.Respon
 	v, pv := o.veil, w.privacyVeil
 	started := w.now()
 	m := &VeilMeasure{}
-	fail := func(f VeilFailure) (Measured, bool) {
+	fail := func(failed VeilFailed) (Measured, bool) {
+		f := failed.Reason
 		m.Failed, m.Millis = f, w.now().Sub(started).Milliseconds()
-		pv.failed(f)
-		refusal := errVeilUnavailable
+		pv.failed(failed)
+		refusal := ErrVeilUnavailable
 		if f == VeilOverloaded || f == VeilUnreachable || f == VeilTimeout {
 			rw.Header().Set("Retry-After", "5")
 		}
@@ -446,7 +466,7 @@ func (o *openedChat) applyVeil(ctx context.Context, w *InProcess, rw http.Respon
 	}
 	release, ok := pv.admit(privacyveil.Bytes(v.pieces))
 	if !ok {
-		return fail(VeilOverloaded)
+		return fail(VeilFailed{Reason: VeilOverloaded})
 	}
 	defer release()
 	scanCtx, cancel := context.WithTimeout(ctx, pv.deadline())
@@ -464,11 +484,11 @@ func (o *openedChat) applyVeil(ctx context.Context, w *InProcess, rw http.Respon
 	veil := privacyveil.New(v.segments, scanned.Spans)
 	veiled, err := o.call.Request.Veiled(veil.Substitute)
 	if err != nil {
-		return fail(VeilMalformed)
+		return fail(VeilFailed{Reason: VeilMalformed})
 	}
 	if field, held := veil.HoldsJSON(veiled.Forwarded()); held {
 		pv.selfCheckIn(field)
-		return fail(VeilSelfCheck)
+		return fail(VeilFailed{Reason: VeilSelfCheck})
 	}
 	o.call.Request, v.veil, m.Millis = veiled, veil, w.now().Sub(started).Milliseconds()
 	o.veilMeasure = m
@@ -477,18 +497,19 @@ func (o *openedChat) applyVeil(ctx context.Context, w *InProcess, rw http.Respon
 	return Measured{}, false
 }
 
-func scanFailure(err error, ctx, scanCtx context.Context) VeilFailure {
+func scanFailure(err error, ctx, scanCtx context.Context) VeilFailed {
 	switch {
 	case errors.Is(err, privacyveil.ErrUnattested), errors.Is(err, apierr.ErrUnattested):
-		return VeilUnattested
+		return VeilFailed{Reason: VeilUnattested}
 	case errors.Is(err, privacyveil.ErrSpan), errors.Is(err, privacyveil.ErrMalformed):
-		return VeilMalformed
+		return VeilFailed{Reason: VeilMalformed}
 	case ctx.Err() != nil:
-		return VeilCut
+		return VeilFailed{Reason: VeilCut}
 	case errors.Is(scanCtx.Err(), context.DeadlineExceeded):
-		return VeilTimeout
+		return VeilFailed{Reason: VeilTimeout}
 	}
-	return VeilUnreachable
+	refused, _ := errors.AsType[privacyveil.FilterRefused](err)
+	return VeilFailed{Reason: VeilUnreachable, FilterStatus: refused.Status}
 }
 
 func (o *openedChat) keepReply(w *InProcess, rv *replyVeil) {
@@ -503,7 +524,7 @@ func (o *openedChat) keepReply(w *InProcess, rv *replyVeil) {
 // egressRefused ends a run whose sender's final body still held a detail, so nothing was sent. The Veil failed on
 // Morse's side, and the vendor's health is not judged by it.
 func (o *openedChat) egressRefused(w *InProcess, rw *replyWriter, ran Measured, refused error) Measured {
-	w.privacyVeil.failed(VeilSelfCheck)
+	w.privacyVeil.failed(VeilFailed{Reason: VeilSelfCheck})
 	field := privacyveil.HeldInOther
 	if leak, ok := errors.AsType[*privacyveil.Leak](refused); ok {
 		field = leak.Field
@@ -511,11 +532,11 @@ func (o *openedChat) egressRefused(w *InProcess, rw *replyWriter, ran Measured, 
 	w.privacyVeil.selfCheckIn(field)
 	if rw.phase() == keptAlive {
 		es := &eventStream{w: rw, rc: http.NewResponseController(rw)}
-		_ = es.events(o.reply().Failed(errVeilUnavailable))
+		_ = es.events(o.reply().Failed(ErrVeilUnavailable))
 	} else {
 		rw.Header().Del(HeaderPrivacyVeil)
 		clearWalkHeaders(rw.Header())
-		apierr.WriteError(rw, errVeilUnavailable)
+		apierr.WriteError(rw, ErrVeilUnavailable)
 	}
 	m := VeilMeasure{Failed: VeilSelfCheck}
 	if o.veilMeasure != nil {

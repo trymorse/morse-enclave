@@ -3,6 +3,7 @@ package privacyveil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -38,6 +39,12 @@ var (
 	// ErrMalformed is a filter reply this package cannot read.
 	ErrMalformed = errors.New("privacyveil: the filter's reply is malformed")
 )
+
+type FilterRefused struct{ Status int }
+
+func (r FilterRefused) Error() string {
+	return fmt.Sprintf("privacyveil: the filter answered %d", r.Status)
+}
 
 // Scanned is a scan's spans for each segment, the ones fresh from the filter for the cache, and its cost.
 type Scanned struct {

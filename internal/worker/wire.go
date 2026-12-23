@@ -31,6 +31,7 @@ const (
 	headerMeasured      = "Worker-Measured"
 	headerDeferred      = "Worker-Deferred"
 	headerContentLength = "Worker-Content-Length"
+	headerRefusalCode   = "Worker-Refusal-Code"
 	headerVendorStatus  = "Worker-Vendor-Status"
 	headerKeyID         = "Worker-Key-Id"
 	headerXWingKey      = "Worker-XWing-Key"

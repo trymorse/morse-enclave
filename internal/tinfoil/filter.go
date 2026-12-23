@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 
@@ -39,7 +38,7 @@ func NewFilter(baseURL, apiKey string, pinned *http.Client, gate Gate, sealTo fu
 
 // refuseRedaction names the status alone: the filter's error body can quote the text it was sent.
 func refuseRedaction(r upstream.Reply) error {
-	return fmt.Errorf("tinfoil: the privacy filter answered %d", r.Status)
+	return privacyveil.FilterRefused{Status: r.Status}
 }
 
 func (f *Filter) Redact(ctx context.Context, text string) (privacyveil.Redaction, error) {

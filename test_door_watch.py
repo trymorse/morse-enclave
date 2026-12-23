@@ -87,7 +87,7 @@ class Watched:
     alert: str
     label: str
     title: str
-    hours: str
+    key: str
     body: str
     summary: str
     slept: list
@@ -102,7 +102,7 @@ class Watcher:
         self.root = Path(root)
         (self.root / "stand_in.py").write_text(STAND_IN)
 
-    def run(self, *attempts, alerts=True, restored=True, setup=None, sent=True, restored_at=None):
+    def run(self, *attempts, alerts=True, restored=True, setup=None, restored_at=None):
         (self.root / "script.json").write_text(json.dumps(list(attempts)))
         for name in ("outputs", "summary", "alert.md", "ct-alert.md"):
             (self.root / name).unlink(missing_ok=True)
@@ -122,12 +122,7 @@ class Watcher:
         if left and setup is None:
             raise AssertionError(f"door_watch.py left {len(left)} attempts unrun")
         outputs = dict(line.split("=", 1) for line in self.read("outputs").splitlines())
-        if sent and outputs.get("ct_alert"):
-            streaks = json.loads(self.read("door-state/ct-streak"))
-            for source in outputs["ct_alert"].split(","):
-                streaks[source]["alerted"] = True
-            (self.root / "door-state" / "ct-streak").write_text(json.dumps(streaks))
-        return Watched(code, out.getvalue(), outputs.get("alert", ""), outputs.get("label", ""), outputs.get("title", ""), outputs.get("hours", ""),
+        return Watched(code, out.getvalue(), outputs.get("alert", ""), outputs.get("label", ""), outputs.get("title", ""), outputs.get("key", ""),
                        self.read("alert.md"), self.read("summary"), slept, outputs.get("ct_alert", ""), outputs.get("ct_title", ""), self.read("ct-alert.md"), outputs)
 
     def read(self, name):
@@ -152,7 +147,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_failed_check_alerts_at_once_under_its_own_label(self):
         w = self.watcher.run(failed())
-        self.assertEqual((w.code, w.alert, w.label, w.hours, w.title), (1, "failed", "door-watch-failed", "0", "The inference door's watcher failed a check for inference.trymorse.ai"))
+        self.assertEqual((w.code, w.alert, w.label, w.key, w.title), (1, "failed", "door-watch-failed", "failed check 1 for inference.trymorse.ai", "The inference door's watcher failed a check for inference.trymorse.ai"))
         self.assertEqual(w.body, f"check-door.py exited 1 and failed check 1. A certificate for inference.trymorse.ai whose key no verified record attests can be a rogue certificate: read check 1 first, in {RUN_URL}\n\n```\n{FAILED}```\n")
 
     def test_a_failed_check_6_alone_points_at_check_6_not_check_1(self):
@@ -165,18 +160,19 @@ class WatchTest(unittest.TestCase):
 
     def test_a_run_failing_checks_1_and_6_names_both_and_check_1_first(self):
         w = self.watcher.run(failed(6, 1))
+        self.assertEqual(w.key, "failed check 1, check 6 for inference.trymorse.ai")
         self.assertIn("failed check 1, check 6. A certificate", w.body)
         self.assertLess(w.body.index("read check 1 first"), w.body.index("Check 6 failing usually means"))
 
     def test_a_failed_check_outranks_lost_state_and_says_the_state_was_lost(self):
         w = self.watcher.run(failed(), restored=False)
-        self.assertEqual((w.code, w.alert, w.label, w.hours), (1, "failed", "door-watch-failed", "0"))
+        self.assertEqual((w.code, w.alert, w.label), (1, "failed", "door-watch-failed"))
         self.assertIn(f"read check 1 first. It also {door_watch.LOST}, in {RUN_URL}", w.body)
 
     def test_a_run_with_no_kept_state_alerts_lost_whatever_it_found(self):
         for attempts, exited, code in (([passed()], 0, 0), ([unread()] * 3, 1, 1), ([unenforced(6)], 2, 0), ([crashed()], 1, 1)):
             w = self.watcher.run(*attempts, restored=False)
-            self.assertEqual((w.code, w.alert, w.label, w.hours, w.title), (code, "lost", "door-watch", "1", "The inference door's watcher lost its kept state"))
+            self.assertEqual((w.code, w.alert, w.label, w.key, w.title), (code, "lost", "door-watch", "state lost", "The inference door's watcher lost its kept state"))
             self.assertEqual(w.body, f"check-door.py exited {exited} and {door_watch.LOST}, in {RUN_URL}\n\n```\n{attempts[-1]['output']}```\n")
 
     def test_a_run_that_could_not_read_its_evidence_alerts_on_the_third_in_a_row(self):
@@ -188,7 +184,7 @@ class WatchTest(unittest.TestCase):
                 setup = (128, "fatal: repository not found\n") if run is None else None
                 runs = [self.watcher.run(*(run if isinstance(run, list) else [run] if run else []), setup=setup) for _ in range(4)]
                 self.assertEqual([(w.code, w.alert) for w in runs], [(1, ""), (1, ""), (1, "unread"), (1, "unread")])
-                self.assertEqual((runs[2].label, runs[2].hours, runs[2].title), ("door-watch", "1", "The inference door's watcher could not read its evidence"))
+                self.assertEqual((runs[2].label, runs[2].key, runs[2].title), ("door-watch", "evidence unread", "The inference door's watcher could not read its evidence"))
                 self.assertIn("could not read its evidence on three runs in a row, so it checked nothing for about 15 minutes, in " + RUN_URL, runs[2].body)
         self.assertIn("fatal: repository not found", runs[2].body)
         self.assertTrue(runs[2].body.startswith("check-door.py exited 128 and"))
@@ -200,7 +196,7 @@ class WatchTest(unittest.TestCase):
                 self.watcher = Watcher(tempfile.mkdtemp(dir=self.tmp.name))
                 runs = self.runs(*[unenforced(*checks, output=output)] * 3)
                 self.assertEqual([(w.code, w.alert) for w in runs], [(0, ""), (0, ""), (0, "unenforced")])
-                self.assertEqual((runs[2].label, runs[2].hours, runs[2].title), ("door-watch", "1", f"The inference door's watcher has not enforced {named}"))
+                self.assertEqual((runs[2].label, runs[2].key, runs[2].title), ("door-watch", f"unenforced {named}", f"The inference door's watcher has not enforced {named}"))
                 self.assertIn(f"exited 2 and left {named} unenforced on three runs in a row, as its NOT ENFORCED lines say", runs[2].body)
                 self.assertEqual("EventBridge's ClockEvery5Minutes" in runs[2].body, event_bridge)
                 self.assertIn(output, runs[2].body)
@@ -261,9 +257,10 @@ class WatchTest(unittest.TestCase):
         self.assertEqual({(w.code, w.alert, w.ct_alert, w.ct_body) for w in runs}, {(0, "", "", "")})
         self.assertIn(f"crt.sh could not be read or parsed for at least one of the door's names on {door_watch.CT_ALERT_AFTER - 1} run(s) in a row.", runs[-1].summary)
 
-    def test_a_ct_source_down_on_the_threshold_alerts_once_under_its_own_label(self):
+    # why: the alarm keeper rings once for each source it does not already hold, so the watch names a source on every run it is down.
+    def test_a_ct_source_down_from_the_threshold_on_is_named_on_every_run_under_its_own_label(self):
         runs = self.crtsh_down(door_watch.CT_ALERT_AFTER + 5)
-        self.assertEqual([i for i, w in enumerate(runs, 1) if w.ct_alert], [door_watch.CT_ALERT_AFTER])
+        self.assertEqual([i for i, w in enumerate(runs, 1) if w.ct_alert], list(range(door_watch.CT_ALERT_AFTER, door_watch.CT_ALERT_AFTER + 6)))
         w = runs[door_watch.CT_ALERT_AFTER - 1]
         self.assertEqual((w.code, w.alert, w.ct_alert, w.ct_title), (0, "", "crt.sh", f"The inference door's watcher could not read crt.sh on {door_watch.CT_ALERT_AFTER} or more runs in a row"))
         since = json.loads(self.watcher.read("door-state/ct-streak"))["crt.sh"]["since"]
@@ -322,18 +319,18 @@ class WatchTest(unittest.TestCase):
     def test_alerts_turned_on_after_the_threshold_alert_on_the_next_run_with_its_count(self):
         self.crtsh_down(door_watch.CT_ALERT_AFTER + 4, alerts=False)
         runs = self.crtsh_down(3)
-        self.assertEqual([w.ct_alert for w in runs], ["crt.sh", "", ""])
+        self.assertEqual([w.ct_alert for w in runs], ["crt.sh"] * 3)
         self.assertTrue(runs[0].ct_body.startswith(f"crt.sh could not be read on {door_watch.CT_ALERT_AFTER + 5} door-watch runs in a row"), runs[0].ct_body)
 
     def test_an_alert_that_was_not_sent_is_decided_again_on_the_next_run(self):
         self.crtsh_down(door_watch.CT_ALERT_AFTER - 1)
-        runs = self.crtsh_down(2, sent=False) + self.crtsh_down(3)
-        self.assertEqual([w.ct_alert for w in runs], ["crt.sh", "crt.sh", "crt.sh", "", ""])
+        runs = self.crtsh_down(2) + self.runs([unread()] * 3) + self.crtsh_down(1)
+        self.assertEqual([w.ct_alert for w in runs], ["crt.sh", "crt.sh", "", "crt.sh"])
 
     def test_a_source_that_reads_again_alerts_again_on_its_next_outage(self):
         first = self.crtsh_down(door_watch.CT_ALERT_AFTER + 2)
         later = self.runs(passed()) + self.crtsh_down(door_watch.CT_ALERT_AFTER + 2)
-        self.assertEqual(([i for i, w in enumerate(first, 1) if w.ct_alert], [i for i, w in enumerate(later) if w.ct_alert]), ([door_watch.CT_ALERT_AFTER], [door_watch.CT_ALERT_AFTER]))
+        self.assertEqual(([i for i, w in enumerate(first, 1) if w.ct_alert], [i for i, w in enumerate(later) if w.ct_alert]), ([36, 37, 38], [36, 37, 38]))
 
     def test_a_source_the_watch_no_longer_asks_is_dropped_from_the_counts_once_a_run_reads_evidence(self):
         self.crtsh_down(door_watch.CT_ALERT_AFTER)

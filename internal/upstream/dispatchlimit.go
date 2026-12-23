@@ -67,7 +67,7 @@ func readUsed(path string) (int, int64, error) {
 
 // why: the final body's bytes are priced as prompt tokens and its output limit as completion tokens, which bounds a
 // vendor's bill only if it adds no prompt tokens and bills no output past the limit; Phala's and NEAR's terms state
-// neither (verify/features/e2ee.md), so the count bounds what is sent, not what is charged.
+// neither, so the count bounds what is sent, not what is charged.
 func (l *DispatchLimit) reserve(req *http.Request) error {
 	if req.GetBody == nil {
 		return fmt.Errorf("%w: a body that cannot be read twice", ErrDispatchLimit)

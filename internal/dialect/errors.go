@@ -25,6 +25,22 @@ type RefusalNoter interface {
 	NoteRefusal(apierr.Error)
 }
 
+// why: response wrappers can sit between Errors and the writer recording refusal codes, so the notification unwraps
+// until the first RefusalNoter and stops there to keep sealed and door-direct boundaries intact.
+func NoteRefusal(w http.ResponseWriter, refusal apierr.Error) {
+	for w != nil {
+		if noter, ok := w.(RefusalNoter); ok {
+			noter.NoteRefusal(refusal)
+			return
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = u.Unwrap()
+	}
+}
+
 type errorWriter struct {
 	http.ResponseWriter
 	envelope func(apierr.Error) []byte
@@ -59,9 +75,7 @@ func (w *errorWriter) Write(p []byte) (int, error) {
 	}
 	body := w.held
 	if refusal, ok := ParseEnvelope(w.status, bytes.TrimSpace(body)); ok {
-		if noter, ok := w.ResponseWriter.(RefusalNoter); ok {
-			noter.NoteRefusal(refusal)
-		}
+		NoteRefusal(w.ResponseWriter, refusal)
 		body = w.envelope(refusal)
 	}
 	if err := w.release(body); err != nil {

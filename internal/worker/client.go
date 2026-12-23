@@ -23,6 +23,7 @@ import (
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
+	"morse/backend/internal/dialect"
 	"morse/backend/internal/health"
 	"morse/backend/internal/jobs"
 	"morse/backend/internal/media"
@@ -405,6 +406,11 @@ func (c *Client) relay(ctx context.Context, path string, body any, h Handle, rep
 		}
 		if length := resp.Header.Get(headerContentLength); length != "" {
 			header.Set("Content-Length", length)
+		}
+		if resp.StatusCode >= http.StatusBadRequest {
+			if code := resp.Header.Get(headerRefusalCode); code != "" {
+				dialect.NoteRefusal(reply, apierr.Error{Status: resp.StatusCode, Code: code})
+			}
 		}
 		reply.WriteHeader(resp.StatusCode)
 		copyFlushing(reply, resp.Body)

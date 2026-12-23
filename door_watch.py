@@ -9,12 +9,11 @@ verdict, or one whose exit code is not the verdict's, could not watch the door. 
 runs in a row had it in <dir>/streak. It also keeps, in <dir>/ct-streak, how many runs in a row each CT source could
 not be read and since when: a run that read the source restarts it, and a run that read no evidence leaves it as it
 was. A run that read evidence drops the count of a source it did not ask. With --alerts it writes the alert's label,
-title and comment hours to GITHUB_OUTPUT and its body to
+title and key, which names what is wrong, to GITHUB_OUTPUT and its body to
 --alert-body, and exits 1 when the run failed a check or could not read its evidence. On each run that finds a CT
-source's count at CT_ALERT_AFTER or more and its entry not marked "alerted" it also writes ct_alert and ct_title to
-GITHUB_OUTPUT and that alert's body to --ct-alert-body. The workflow's step that sends that alert marks the entry
-"alerted" once the alert is sent, so a send that fails is tried again on the next run, and each time the source goes
-down alerts once. A run that passed with its state restored writes resolved=true, and a run that read every CT source
+source's count at CT_ALERT_AFTER or more it also writes ct_alert, the sources, and ct_title to GITHUB_OUTPUT and that
+alert's body to --ct-alert-body. It names an alert on every run it still holds, and whoever sends it rings once for each
+key and source. A run that passed with its state restored writes resolved=true, and a run that read every CT source
 writes ct_resolved=true, so the workflow closes the alerts they recover from.
 """
 
@@ -55,7 +54,7 @@ class Run:
 class Alert:
     label: str
     title: str
-    hours: int
+    key: str
     body: str
 
 
@@ -127,7 +126,7 @@ def ct_streaks(path, ct, now, ct_hosts=()):
 
 
 def ct_down(streaks, run):
-    return {source: streaks[source] for source, why in run.ct if why is not None and streaks[source]["count"] >= CT_ALERT_AFTER and not streaks[source].get("alerted")}
+    return {source: streaks[source] for source, why in run.ct if why is not None and streaks[source]["count"] >= CT_ALERT_AFTER}
 
 
 def other_reads(source, run):
@@ -160,7 +159,7 @@ def compose_ct(down, run, run_url):
                          f"A certificate that only {source} returns goes unseen until it reads again. Check 1's NOT ENFORCED lines in the run below say which names it could not judge. "
                          f"Its last error: {kept['why']}")
     title = f"The inference door's watcher could not read {', '.join(labels)} on {CT_ALERT_AFTER} or more runs in a row"
-    return Alert("door-watch-ct", title, 0, "\n\n".join(lines) + f"\n\nThe last of those runs is {run_url}\n\n```\n{run.output}```\n")
+    return Alert("door-watch-ct", title, ",".join(down), "\n\n".join(lines) + f"\n\nThe last of those runs is {run_url}\n\n```\n{run.output}```\n")
 
 
 def alert_for(kind, count, restored):
@@ -184,17 +183,19 @@ def restored_note(restored, restored_at, run_url, now):
 
 
 def compose(alert, run, restored, run_url, restored_at="", now=None):
-    label, hours = "door-watch", 1
+    label = "door-watch"
     saved = restored_note(restored, restored_at, run_url, now or datetime.now(timezone.utc)) if restored and restored_at else None
     stale = saved is not None and saved[1] > RUN_GAP_MINUTES
     origin = f" This run restored its state from {saved[0]}, saved {saved[1]} minutes before it started." if saved else ""
     hosts = " and ".join(run.hosts)
+    of_hosts = f" for {hosts}" if hosts else ""
     match alert:
         case "failed":
-            label, hours = "door-watch-failed", 0
-            title = "The inference door's watcher failed a check" + (f" for {hosts}" if hosts else "")
+            label = "door-watch-failed"
+            title = f"The inference door's watcher failed a check{of_hosts}"
             failed = sorted(set(run.failed))
             what = f"failed {', '.join(f'check {n}' for n in failed) or 'a check'}"
+            key = what + of_hosts
             if 1 in failed:
                 what += f". A certificate for {' and '.join(run.certificate_hosts) or 'a name of the door'} whose key no verified record attests can be a rogue certificate: read check 1 first"
             if 6 in failed:
@@ -203,10 +204,12 @@ def compose(alert, run, restored, run_url, restored_at="", now=None):
                 what += f". It also {LOST}"
         case "unread":
             title = "The inference door's watcher could not read its evidence"
+            key = "evidence unread"
             what = "could not read its evidence on three runs in a row, so it checked nothing for about 15 minutes"
         case "unenforced":
             checks = ", ".join(f"check {n}" for n in sorted(set(run.unenforced)))
-            title = f"The inference door's watcher has not enforced {checks}" + (f" for {hosts}" if hosts else "")
+            title = f"The inference door's watcher has not enforced {checks}{of_hosts}"
+            key = f"unenforced {checks}{of_hosts}"
             what = f"left {checks} unenforced on three runs in a row, as its NOT ENFORCED lines say"
             if 6 in run.unenforced:
                 what += f". Check 6 unenforced means the last state this watcher kept is more than {RUN_GAP_MINUTES} minutes older than this run, and a boot listed only between the two without a record cannot show{origin}"
@@ -215,8 +218,8 @@ def compose(alert, run, restored, run_url, restored_at="", now=None):
                 else:
                     what += ". Check that EventBridge's ClockEvery5Minutes starts the clock workflow, which dispatches this one"
         case "lost":
-            title, what = "The inference door's watcher lost its kept state", LOST
-    return Alert(label, title, hours, f"check-door.py exited {run.code} and {what}, in {run_url}\n\n```\n{run.output}```\n")
+            title, what, key = "The inference door's watcher lost its kept state", LOST, "state lost"
+    return Alert(label, title, key, f"check-door.py exited {run.code} and {what}, in {run_url}\n\n```\n{run.output}```\n")
 
 
 def append(path, text):
@@ -233,7 +236,7 @@ def main(argv=None):
     parser.add_argument("--restored-at", default="", help="when the run named by --restored saved its state, as GitHub gives it, so an alert can say how old the restored state was")
     parser.add_argument("--run-url", default="", help="the run's URL, for the alert's body")
     parser.add_argument("--alert-body", required=True, help="the file to write the alert's body to")
-    parser.add_argument("--ct-alert-body", required=True, help="the file to write the alert's body to when a CT source could not be read on CT_ALERT_AFTER or more runs in a row and has not been alerted")
+    parser.add_argument("--ct-alert-body", required=True, help="the file to write the alert's body to when a CT source could not be read on CT_ALERT_AFTER or more runs in a row")
     parser.add_argument("--setup-code", type=int, default=0, help="the exit code of the setup before check-door.py; when not 0 check-door.py does not run and the run could not watch")
     parser.add_argument("--setup-log", help="the setup's output, which stands in for check-door.py's when the setup failed")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- and then the check-door.py command")
@@ -267,7 +270,7 @@ def main(argv=None):
     if alert:
         sent = compose(alert, run, args.restored, args.run_url, args.restored_at)
         Path(args.alert_body).write_text(sent.body)
-        append(os.environ.get("GITHUB_OUTPUT"), f"alert={alert}\nlabel={sent.label}\ntitle={sent.title}\nhours={sent.hours}\n")
+        append(os.environ.get("GITHUB_OUTPUT"), f"alert={alert}\nlabel={sent.label}\ntitle={sent.title}\nkey={sent.key}\n")
     return 1 if run.kind in ("failed", "unread") else 0
 
 

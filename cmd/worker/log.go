@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -534,10 +535,12 @@ func (l *logger) privacyFilterLabelsUnknown(n int) {
 	l.log(privacyFilterLabelUnknown, fields{Count: n})
 }
 
-// privacyVeilFailures logs the minute's failed Veils, one line for each reason.
-func (l *logger) privacyVeilFailures(counts map[string]int) {
-	for _, reason := range slices.Sorted(maps.Keys(counts)) {
-		l.log(privacyVeilUnavailable, fields{Reason: reason, Count: counts[reason]})
+func (l *logger) privacyVeilFailures(counts map[worker.VeilFailed]int) {
+	inOrder := func(a, b worker.VeilFailed) int {
+		return cmp.Or(cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.FilterStatus, b.FilterStatus))
+	}
+	for _, failed := range slices.SortedFunc(maps.Keys(counts), inOrder) {
+		l.log(privacyVeilUnavailable, fields{Reason: failed.Reason.String(), Status: failed.FilterStatus, Count: counts[failed]})
 	}
 }
 
