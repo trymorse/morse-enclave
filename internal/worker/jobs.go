@@ -63,7 +63,7 @@ func (o *openedVideo) submit(w *InProcess, g JobGrant, reply http.ResponseWriter
 		if err := o.unconsented(g); err != nil {
 			return media.Submitted{}, err
 		}
-		if err := w.screen(ctx, g.PromptCheck && o.screened.Uncensored, o.screened, promptcheck.Video, o.req.Prompt()); err != nil {
+		if err := o.screen(ctx, w, g); err != nil {
 			return media.Submitted{}, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, w.videoSubmit)
@@ -77,8 +77,28 @@ func (o *openedVideo) submit(w *InProcess, g JobGrant, reply http.ResponseWriter
 			}
 			queued.ClipKey = key.Encode()
 		}
-		return o.generator.SubmitVideo(ctx, o.req, media.Submission{Deadline: g.Deadline, UploadURL: upload})
+		return o.generator.SubmitVideo(ctx, o.req, media.Submission{Deadline: g.Deadline, UploadURL: upload, Filtered: g.StoreBuild})
 	})
+}
+
+func (o *openedVideo) screen(ctx context.Context, w *InProcess, g JobGrant) error {
+	switch {
+	case g.StoreBuild:
+		return w.screenStore(ctx, promptcheck.Video, o.req.Prompt(), o.uploads())
+	case g.PromptCheck && o.screened.Uncensored:
+		return w.screen(ctx, promptcheck.Video, promptcheck.Ask{Prompt: o.req.Prompt(), Rule: o.screened.rule()})
+	}
+	return nil
+}
+
+func (o *openedVideo) uploads() []string {
+	uploads := o.req.ReferenceImages()
+	for _, frame := range []string{o.req.FirstFrame(), o.req.LastFrame()} {
+		if frame != "" {
+			uploads = append(uploads, frame)
+		}
+	}
+	return uploads
 }
 
 func (o *openedVideo) unconsented(g JobGrant) error {
@@ -150,7 +170,7 @@ func (o *openedRead) run(_ context.Context, w *InProcess, _ Handle, g Grant, rep
 	rw := newReplyWriter(reply)
 	switch g := g.(type) {
 	case VideoReadGrant:
-		return w.streamVideo(o.cuts.run, rw, g, o.id, o.clipKey)
+		return w.streamVideo(o.cuts.run, rw, g, askedClip{o.id, o.clipKey})
 	case ResearchReadGrant:
 		return w.readResearch(o.cuts.run, rw, o.id, g)
 	case ResearchEventsGrant:
@@ -159,26 +179,55 @@ func (o *openedRead) run(_ context.Context, w *InProcess, _ Handle, g Grant, rep
 	return unrunnable(rw)
 }
 
-func (w *InProcess) streamVideo(ctx context.Context, rw *replyWriter, g VideoReadGrant, id, clipKey string) Measured {
+type askedClip struct{ id, key string }
+
+type openClip struct {
+	closer io.Closer
+	body   io.Reader
+	size   int64
+}
+
+func (w *InProcess) streamVideo(ctx context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) Measured {
+	if g.StoreBuild {
+		return w.sendCheckedClip(ctx, rw, g, clip)
+	}
+	return w.sendClip(ctx, rw, g, clip)
+}
+
+func (w *InProcess) sendClip(ctx context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) Measured {
+	opened, failed := w.openClip(ctx, rw, g, clip)
+	if failed != nil {
+		return *failed
+	}
+	defer opened.closer.Close()
+	return copyClip(rw, opened.body, opened.size)
+}
+
+func (w *InProcess) openClip(ctx context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) (openClip, *Measured) {
 	rc, size, err := w.videos[g.Route].OpenVideo(ctx, g.Output)
 	w.reportLinkRefused(g.Route, err)
 	switch {
 	case errors.Is(err, media.ErrVideoGone):
 		apierr.WriteError(rw, ErrVideoExpired)
-		return Measured{Measurement: measure.Measurement{Outcome: measure.Rejected}, ResultRefused: health.WhyRefused(err)}
+		return openClip{}, &Measured{Measurement: measure.Measurement{Outcome: measure.Rejected}, ResultRefused: health.WhyRefused(err)}
 	case err != nil:
 		apierr.WriteError(rw, apierr.ErrUpstream)
-		return Measured{Measurement: measure.Measurement{Outcome: measure.Failed}}
+		return openClip{}, &Measured{Measurement: measure.Measurement{Outcome: measure.Failed}}
 	}
-	defer rc.Close()
-	var body io.Reader = rc
-	if w.sealsClipsOf(g.Route) {
-		if body, size, err = w.clips.open(id, clipKey, rc, size); err != nil {
-			refusal, _ := apierr.Refusal(err, errClipUnopened)
-			apierr.WriteError(rw, refusal)
-			return Measured{Measurement: measure.Measurement{Outcome: measure.Failed}}
-		}
+	if !w.sealsClipsOf(g.Route) {
+		return openClip{rc, rc, size}, nil
 	}
+	body, size, err := w.clips.open(clip.id, clip.key, rc, size)
+	if err != nil {
+		rc.Close()
+		refusal, _ := apierr.Refusal(err, errClipUnopened)
+		apierr.WriteError(rw, refusal)
+		return openClip{}, &Measured{Measurement: measure.Measurement{Outcome: measure.Failed}}
+	}
+	return openClip{rc, body, size}, nil
+}
+
+func copyClip(rw *replyWriter, body io.Reader, size int64) Measured {
 	rw.Header().Set("Content-Type", "video/mp4")
 	rw.Header().Set("Cache-Control", "no-store")
 	if size > 0 {

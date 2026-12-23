@@ -19,7 +19,9 @@ func TestRefusesAndTotalsSeeded(t *testing.T) {
 		{"sexual_only", Ask{}, Scores{Minor: 0.1, RealPerson: 0.1, Sexual: 0.9}, false},
 		{"minor_without_sexual", Ask{}, Scores{Minor: 0.9, RealPerson: 0.1, Sexual: 0.1}, false},
 		{"minor_with_sexual", Ask{}, Scores{Minor: 0.9, RealPerson: 0.1, Sexual: 0.9}, true},
-		{"real_with_adult", Ask{Adult: true}, Scores{Minor: 0.1, RealPerson: 0.9, Sexual: 0.1}, true},
+		{"real_with_adult", Ask{Rule: AnyOfPerson}, Scores{Minor: 0.1, RealPerson: 0.9, Sexual: 0.1}, true},
+		{"store_sexual_about_no_one", Ask{Rule: AnySexual}, Scores{Minor: 0.1, RealPerson: 0.1, Sexual: 0.9}, true},
+		{"store_real_person_clothed", Ask{Rule: AnySexual}, Scores{Minor: 0.1, RealPerson: 0.9, Sexual: 0.1}, false},
 	} {
 		got, err := Refuses(tc.ask, tc.s)
 		if err != nil || got != tc.want {
@@ -82,6 +84,19 @@ func checkSeededTotals(t *testing.T, rng *rand.Rand) {
 		}
 		if i > 0 && row.Hour.Before(ended[i-1].Hour) {
 			t.Fatalf("Ended not sorted by hour: %v < %v", row.Hour, ended[i-1].Hour)
+		}
+	}
+}
+
+func TestAPictureIsRefusedFromAFifthUpAndNoOtherNumberIsAVerdict(t *testing.T) {
+	for score, want := range map[float64]bool{0: false, 0.02: false, 0.19: false, 0.2: true, 0.62: true, 1: true} {
+		if got, err := RefusesPicture(score); err != nil || got != want {
+			t.Errorf("RefusesPicture(%v) = (%v, %v), want %v", score, got, err, want)
+		}
+	}
+	for _, score := range []float64{-0.01, 1.01, math.NaN(), math.Inf(1)} {
+		if _, err := RefusesPicture(score); !errors.Is(err, ErrMalformed) {
+			t.Errorf("RefusesPicture(%v) err = %v, want ErrMalformed", score, err)
 		}
 	}
 }

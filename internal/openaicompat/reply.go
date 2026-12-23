@@ -62,7 +62,18 @@ func (p *Provider) decodeReply(object []byte) (reply, error) {
 
 func (r reply) errorObject() (json.RawMessage, bool) {
 	object, ok := r.value("error")
-	return object, ok && string(object) != "null"
+	if !ok {
+		return nil, false
+	}
+	trimmed := bytes.TrimSpace(object)
+	if len(trimmed) == 0 {
+		return nil, false
+	}
+	if trimmed[0] == '{' {
+		return object, true
+	}
+	var msg string
+	return object, trimmed[0] == '"' && json.Unmarshal(trimmed, &msg) == nil && msg != ""
 }
 
 func (r reply) holdsOnlyAnError() bool {

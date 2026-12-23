@@ -59,6 +59,7 @@ type InProcess struct {
 	pinLists          pinLists
 	privacyVeil       *PrivacyVeil
 	promptCheck       *PromptCheck
+	holdingClips      chan struct{}
 	screened          map[string]Screened
 	instance          string
 	clips             *SealedClips
@@ -176,7 +177,7 @@ func NewInProcess(cfg Config) (*InProcess, error) {
 		searches: map[string]web.Searcher{}, sealedSearches: map[string]bool{}, fetches: map[string]web.Fetcher{}, researchers: map[string]research.Researcher{}, transcribers: map[string]transcriber{},
 		speakers:  map[string]speech.Speaker{},
 		endpoints: map[string]catalog.EndpointID{},
-		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, routesDigest: cfg.RoutesDigest, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt, cutRecord: cfg.CutRecord,
+		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, routesDigest: cfg.RoutesDigest, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, holdingClips: make(chan struct{}, clipsHeld), screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt, cutRecord: cfg.CutRecord,
 		now: cfg.Now, keepaliveEvery: cmp.Or(cfg.Keepalive, keepalive), videoSubmit: cmp.Or(cfg.VideoSubmit, videoSubmitTimeout), proofBudget: cmp.Or(cfg.ProofBudget, proofBudget), retryAloneWait: cmp.Or(cfg.RetryAloneWait, aloneRetryWait), opened: map[Handle]*entry{},
 		tiers: map[string]catalog.Tier{}, runs: map[Handle]*taskRun{}, taskLife: taskrun.RunLife,
 	}

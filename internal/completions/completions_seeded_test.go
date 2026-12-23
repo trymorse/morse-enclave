@@ -13,9 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/completions"
+	"morse/backend/internal/sse"
 	"morse/backend/internal/upstream"
 )
 
@@ -301,4 +303,109 @@ func mutateReasoningState(t *testing.T, state string, edit func(map[string]any))
 		t.Fatalf("marshal mutated state: %v", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(out)
+}
+
+type plainRefusalCase struct {
+	name, ct, body string
+	want           apierr.Error
+}
+
+func checkPlainRefusal(t *testing.T, p *completions.Provider, call chat.Call, tc plainRefusalCase) {
+	t.Helper()
+	const secret = "VENDOR-SECRET-8525"
+	for _, stream := range []bool{true, false} {
+		var callErr error
+		if stream {
+			_, callErr = p.Stream(context.Background(), call, func(chat.Chunk) error { return nil })
+		} else {
+			_, _, callErr = p.Complete(context.Background(), call)
+		}
+		var got apierr.Error
+		if !errors.As(callErr, &got) || got != tc.want {
+			t.Fatalf("%s (readsToEnd=%t stream=%t): err = %v, want %v", tc.name, p.ReadsToEnd, stream, callErr, tc.want)
+		}
+		if strings.Contains(callErr.Error(), secret) || strings.Contains(string(got.Envelope()), secret) {
+			t.Fatalf("%s: vendor secret leaked: %v %s", tc.name, callErr, got.Envelope())
+		}
+	}
+}
+
+func TestSeededCompletionsPlainErrorBodyClassification(t *testing.T) {
+	t.Log("intent: completions.Provider classifies error-only plain JSON 200 bodies as sanitized refusals and leaves other plain or cut bodies ErrTruncated (MORS-8525)")
+	const secret = "VENDOR-SECRET-8525"
+	var replyCT, replyBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", replyCT)
+		_, _ = io.WriteString(w, replyBody)
+	}))
+	defer srv.Close()
+
+	req, err := chat.ParseRequest(strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := chat.Call{Request: req, OutputLimit: 512}
+
+	refusals := []plainRefusalCase{
+		{"openai 500 json", "application/json", `{"error":{"message":"` + secret + `","type":"server_error","code":500}}`, apierr.ErrUpstream},
+		{"openai 500 under sse content type", "text/event-stream", `{"error":{"message":"` + secret + `","type":"server_error","code":500}}`, apierr.ErrUpstream},
+		{"pretty multiline", "application/json", "\n{\n  \"error\": {\n    \"message\": \"" + secret + "\",\n    \"code\": 500\n  }\n}\n", apierr.ErrUpstream},
+		{"anthropic api_error", "application/json", `{"type":"error","error":{"type":"api_error","message":"` + secret + `"}}`, apierr.ErrUpstream},
+		{"anthropic overloaded", "application/json", `{"type":"error","error":{"type":"overloaded_error","message":"` + secret + `"}}`, apierr.ErrUpstreamBusy},
+		{"responses flat rate limit", "application/json", `{"type":"error","code":"rate_limit_exceeded","message":"` + secret + `"}`, apierr.ErrUpstreamBusy},
+		{"responses flat server error", "application/json", `{"type":"error","code":"server_error","message":"` + secret + `"}`, apierr.ErrUpstream},
+		{"responses flat message only", "application/json", `{"type":"error","message":"` + secret + `"}`, apierr.ErrUpstream},
+		{"responses context overflow", "application/json", `{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"` + secret + `"}}`, apierr.ErrContextLengthExceeded},
+		{"gemini 500 object", "application/json", `{"error":{"code":500,"message":"` + secret + `","status":"INTERNAL"}}`, apierr.ErrUpstream},
+		{"gemini 500 array", "application/json", `[{"error":{"code":500,"message":"` + secret + `","status":"INTERNAL"}}]`, apierr.ErrUpstream},
+		{"gemini 429", "application/json", `{"error":{"code":429,"message":"` + secret + `","status":"RESOURCE_EXHAUSTED"}}`, apierr.ErrUpstreamBusy},
+		{"gemini 400", "application/json", `{"error":{"code":400,"message":"` + secret + `","status":"INVALID_ARGUMENT"}}`, apierr.ErrInvalidRequest},
+		{"string error", "application/json", `{"code":"server_error","error":"` + secret + `"}`, apierr.ErrUpstream},
+	}
+	for _, readsToEnd := range []bool{false, true} {
+		p := &completions.Provider{
+			Endpoint:   upstream.Endpoint{BaseURL: srv.URL, HTTP: srv.Client()},
+			Translator: seededTranslator{},
+			ReadsToEnd: readsToEnd,
+		}
+		for _, tc := range refusals {
+			replyCT, replyBody = tc.ct, tc.body
+			checkPlainRefusal(t, p, call, tc)
+		}
+	}
+
+	nonErrors := []struct {
+		name, body string
+	}{
+		{"null error", `{"error":null}`},
+		{"empty string error", `{"error":""}`},
+		{"false error", `{"error":false}`},
+		{"numeric error", `{"error":0}`},
+		{"array error", `{"error":[]}`},
+		{"empty object", `{}`},
+		{"bare type error", `{"type":"error"}`},
+		{"type error with null error", `{"type":"error","error":null}`},
+		{"other event type", `{"type":"ping","error":{"code":500}}`},
+		{"choices with error", `{"choices":[],"error":{"code":500}}`},
+		{"candidates with error", `{"candidates":[],"error":{"code":500}}`},
+		{"content with error", `{"content":[],"error":{"type":"api_error"}}`},
+		{"output with error", `{"output":[],"error":{"code":"server_error"}}`},
+		{"response with error", `{"response":{},"error":{"code":"server_error"}}`},
+		{"message object with error", `{"message":{"role":"assistant"},"error":{"type":"api_error"}}`},
+		{"two-element array", `[{"error":{"code":500}},{"error":{"code":500}}]`},
+		{"empty array", `[]`},
+		{"truncated json", `{"error":{"code":500`},
+		{"html", `<html>502 Bad Gateway</html>`},
+		{"keepalive", ": keepalive\n\n"},
+		{"empty", ""},
+	}
+	p := &completions.Provider{Endpoint: upstream.Endpoint{BaseURL: srv.URL, HTTP: srv.Client()}, Translator: seededTranslator{}}
+	for _, tc := range nonErrors {
+		replyCT, replyBody = "application/json", tc.body
+		_, callErr := p.Stream(context.Background(), call, func(chat.Chunk) error { return nil })
+		if !errors.Is(callErr, sse.ErrTruncated) || errors.As(callErr, new(apierr.Error)) {
+			t.Fatalf("%s: err = %v, want non-refusal ErrTruncated", tc.name, callErr)
+		}
+	}
 }

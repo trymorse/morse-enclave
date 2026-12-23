@@ -183,6 +183,7 @@ func (r VideoRequest) readReferences() (VideoRequest, error) {
 type Submission struct {
 	Deadline  time.Time
 	UploadURL string
+	Filtered  bool
 }
 
 type Submitted struct{ VendorID string }
@@ -199,6 +200,18 @@ type VideoGenerator interface {
 	SubmitVideo(ctx context.Context, req *VideoRequest, s Submission) (Submitted, error)
 	PollVideo(ctx context.Context, vendorID string) (jobs.Poll, error)
 	OpenVideo(ctx context.Context, out Output) (io.ReadCloser, int64, error)
+}
+
+type Verdict uint8
+
+const (
+	Unjudged Verdict = iota
+	Cleared
+	Flagged
+)
+
+type VideoJudge interface {
+	JudgedVideo(ctx context.Context, vendorID string) Verdict
 }
 
 type FrameConsentGated interface {

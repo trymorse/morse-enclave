@@ -12,7 +12,7 @@ import (
 	"morse/backend/internal/upstream"
 )
 
-var moderationMarkers = []string{"nsfw", "moderat", "safety", "contentpolicy", "content_policy", "prohibited", "sensitivecontent", "invalidprovidercontent"}
+var moderationMarkers = []string{"nsfw", "moderat", "safety", "contentpolicy", "content_policy", "prohibited", "sensitivecontent", "invalidprovidercontent", "rejectedcontent"}
 
 type result struct {
 	TaskType        string      `json:"taskType"`
@@ -24,6 +24,23 @@ type result struct {
 	VideoUUID       string      `json:"videoUUID"`
 	VideoURL        string      `json:"videoURL"`
 	Cost            json.Number `json:"cost"`
+	NSFW            *bool       `json:"NSFWContent"`
+}
+
+func (r result) flagged() bool { return r.NSFW != nil && *r.NSFW }
+
+// why: Runware's schemas (2026-12-23) take this pair on every image and video model here and not on its utility tasks.
+// blockContent let a nude painting through as a reference picture, so it stands beside Morse's own check of uploads.
+type safety struct {
+	CheckContent bool `json:"checkContent"`
+	BlockContent bool `json:"blockContent"`
+}
+
+func safetyOf(filtered bool) *safety {
+	if !filtered {
+		return nil
+	}
+	return &safety{CheckContent: true, BlockContent: true}
 }
 
 type vendorError struct {

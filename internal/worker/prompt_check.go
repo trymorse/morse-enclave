@@ -16,34 +16,44 @@ const (
 )
 
 type PromptCheck struct {
-	Scorer  promptcheck.Scorer
-	Timeout time.Duration
-	totals  promptcheck.Totals
+	Scorer   promptcheck.Scorer
+	Pictures promptcheck.PictureScorer
+	Timeout  time.Duration
+	Pause    time.Duration
+	totals   promptcheck.Totals
 }
 
 type Screened struct{ Uncensored, Adult bool }
 
-func (w *InProcess) screen(ctx context.Context, asked bool, s Screened, kind promptcheck.Kind, prompt string) error {
-	if !asked {
-		return nil
+func (s Screened) rule() promptcheck.Rule {
+	if s.Adult {
+		return promptcheck.AnyOfPerson
 	}
+	return promptcheck.SexualOfPerson
+}
+
+func (w *InProcess) screen(ctx context.Context, kind promptcheck.Kind, ask promptcheck.Ask) error {
 	check := w.promptCheck
 	if check == nil || check.Scorer == nil {
 		return apierr.ErrPromptCheckDown
 	}
-	ask := promptcheck.Ask{Prompt: prompt, Adult: s.Adult}
 	refused, err := check.refuses(ctx, ask)
+	return w.verdict(ctx, kind, refused, err, apierr.ErrPromptRefused)
+}
+
+func (w *InProcess) verdict(ctx context.Context, kind promptcheck.Kind, refused bool, err error, refusal apierr.Error) error {
+	totals := &w.promptCheck.totals
 	switch {
-	case err != nil && ctx.Err() != nil:
+	case err != nil && ctx.Err() != nil && !errors.Is(context.Cause(ctx), errClipCheckSlow):
 		return ctx.Err()
 	case err != nil:
-		check.totals.Add(w.now(), kind, promptcheck.Unavailable)
+		totals.Add(w.now(), kind, promptcheck.Unavailable)
 		return apierr.ErrPromptCheckDown
 	case refused:
-		check.totals.Add(w.now(), kind, promptcheck.Refused)
-		return apierr.ErrPromptRefused
+		totals.Add(w.now(), kind, promptcheck.Refused)
+		return refusal
 	}
-	check.totals.Add(w.now(), kind, promptcheck.Allowed)
+	totals.Add(w.now(), kind, promptcheck.Allowed)
 	return nil
 }
 
@@ -61,7 +71,7 @@ func (c *PromptCheck) refuses(ctx context.Context, ask promptcheck.Ask) (bool, e
 func (c *PromptCheck) once(ctx context.Context, ask promptcheck.Ask) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(c.Timeout, promptCheckTimeout))
 	defer cancel()
-	scores, err := c.Scorer.Score(ctx, ask.Prompt)
+	scores, err := c.Scorer.Score(ctx, ask)
 	if err != nil {
 		return false, err
 	}

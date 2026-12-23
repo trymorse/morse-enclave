@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -217,7 +218,9 @@ type ChatAdmission struct {
 	SealedNonce string         `json:",omitempty"`
 	// why: a sealed Phala chat's pinned session ids reach the gateway, never the model, so the prompt estimate and
 	// its hold leave them out; PromptSize keeps them, since it bounds what a smaller host must carry.
-	PinBytes        int `json:",omitempty"`
+	PinBytes int `json:",omitempty"`
+	// why: Phala and NEAR send sealed message text as hex, so the hold and prompt bound decode it before sizing tokens.
+	SealedHexBytes  int `json:",omitempty"`
 	Attachments     int `json:",omitempty"`
 	AttachmentBytes int `json:",omitempty"`
 	// why: the proxy logs these setting names on a refused chat's line, so they stay empty for a sealed chat and one
@@ -226,7 +229,7 @@ type ChatAdmission struct {
 }
 
 func (a ChatAdmission) HeldPrompt() int {
-	return a.PromptSize - a.PinBytes - a.AttachmentBytes + a.Attachments*measure.AttachmentTokens
+	return a.PromptSize - a.PinBytes - a.SealedHexBytes + hex.DecodedLen(a.SealedHexBytes) - a.AttachmentBytes + a.Attachments*measure.AttachmentTokens
 }
 
 func (ChatAdmission) kind() admissionKind { return admitsChat }
@@ -329,6 +332,7 @@ type MediaGrant struct {
 	Units           int
 	ConsentedFrames []frameconsent.Digest `json:",omitempty"`
 	PromptCheck     bool                  `json:",omitempty"`
+	StoreBuild      bool                  `json:",omitempty"`
 	UseKeyPool      bool                  `json:",omitempty"`
 }
 
@@ -347,11 +351,13 @@ type JobGrant struct {
 	UploadURL       string
 	ConsentedFrames []frameconsent.Digest `json:",omitempty"`
 	PromptCheck     bool                  `json:",omitempty"`
+	StoreBuild      bool                  `json:",omitempty"`
 }
 
 type VideoReadGrant struct {
-	Route  string
-	Output media.Output
+	Route      string
+	Output     media.Output
+	StoreBuild bool `json:",omitempty"`
 }
 
 func (VideoReadGrant) kind() grantKind { return grantsVideoRead }

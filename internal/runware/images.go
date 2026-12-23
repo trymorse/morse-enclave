@@ -3,12 +3,14 @@ package runware
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/media"
 	"morse/backend/internal/strictjson"
 	"morse/backend/internal/upstream"
@@ -176,6 +178,7 @@ type imageTask struct {
 	DeliveryMethod string         `json:"deliveryMethod"`
 	Inputs         *imageInputs   `json:"inputs,omitempty"`
 	Settings       *imageSettings `json:"settings,omitempty"`
+	Safety         *safety        `json:"safety,omitempty"`
 }
 
 func (p *Images) GenerateImages(ctx context.Context, req *media.ImageRequest) (media.Images, error) {
@@ -185,7 +188,7 @@ func (p *Images) GenerateImages(ctx context.Context, req *media.ImageRequest) (m
 		NegativePrompt: req.NegativePrompt(), Seed: req.Seed, Width: dims.Width, Height: dims.Height, Steps: p.steps, CFGScale: p.cfg, Scheduler: p.scheduler, NumberResults: req.N,
 		// Runware prices by compute, not by request: the same request cost $0.0013 and then $0.0019
 		// (2026-10-03).
-		OutputType: "base64Data", OutputFormat: "JPG", IncludeCost: true, DeliveryMethod: "async",
+		OutputType: "base64Data", OutputFormat: "JPG", IncludeCost: true, DeliveryMethod: "async", Safety: safetyOf(req.Filtered),
 	}
 	if refs := req.References(); len(refs) > 0 {
 		task.Inputs = &imageInputs{ReferenceImages: refs}
@@ -210,6 +213,9 @@ func (p *Images) GenerateImages(ctx context.Context, req *media.ImageRequest) (m
 				continue
 			}
 			seen[key] = true
+			if req.Filtered && item.flagged() {
+				return true, apierr.ErrContentFilter
+			}
 			img, err := media.NewImage(item.ImageBase64Data)
 			if err != nil {
 				return true, err
@@ -219,5 +225,8 @@ func (p *Images) GenerateImages(ctx context.Context, req *media.ImageRequest) (m
 		}
 		return final || len(out.List) >= req.N, err
 	})
+	if errors.Is(err, apierr.ErrContentFilter) && req.Filtered {
+		return media.Images{}, err
+	}
 	return out.Partial(req.N, err)
 }

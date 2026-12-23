@@ -39,6 +39,7 @@ var sentinelOutcomes = map[string]struct {
 	"ErrModelPaused":           {apierr.ErrModelPaused, ClientError},
 	"ErrInvalidBody":           {apierr.ErrInvalidBody, ClientError},
 	"ErrPromptRefused":         {apierr.ErrPromptRefused, ContentFilter},
+	"ErrPictureRefused":        {apierr.ErrPictureRefused, ContentFilter},
 	"ErrPromptCheckDown":       {apierr.ErrPromptCheckDown, ClientError},
 	"ErrUnavailable":           {apierr.ErrUnavailable, Shutdown},
 	"ErrShuttingDown":          {apierr.ErrShuttingDown, Shutdown},

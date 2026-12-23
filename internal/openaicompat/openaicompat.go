@@ -111,6 +111,9 @@ func (p *Provider) Stream(ctx context.Context, c chat.Call, emit func(chat.Chunk
 	ctx, keep := admitting(ctx, c)
 	defer func() { failure = keep(failure) }()
 	if err := p.Sender.Stream(ctx, body, p.headers(c), s.event); err != nil {
+		if refused := s.plainError(err); refused != nil {
+			return s.usage, refused
+		}
 		// why: a finish held for the usage chunk that never came is the reply's only finish_reason; an error
 		// after it must not take it from the client.
 		if sendErr := s.sendHeldFinish(); sendErr != nil {
@@ -192,6 +195,22 @@ func (s *stream) failure(event chat.ErrorChunk) error {
 		return event
 	}
 	return fmt.Errorf("%w: %w", apierr.ErrUpstream, event)
+}
+
+func (s *stream) plainError(err error) error {
+	plain, ok := errors.AsType[sse.PlainBodyError](err)
+	if !ok {
+		return nil
+	}
+	r, decodeErr := s.p.decodeReply(plain.Body)
+	if decodeErr != nil || !r.holdsOnlyAnError() {
+		return nil
+	}
+	if r.usage != nil {
+		s.usage = r.usage.Domain()
+	}
+	errEvent, _ := r.errorObject()
+	return s.failure(chat.ErrorChunkOf(errEvent))
 }
 
 // why: a host sends a stream's usage in a chunk after the one that finishes the reply, and only the usage says

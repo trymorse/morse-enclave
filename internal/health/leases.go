@@ -18,6 +18,7 @@ const (
 	LeaseNotCreditVeil
 	LeaseNotCreditIncludedQuota
 	LeaseNotCreditNegativeHold
+	LeaseNotCreditUnderHeldSealed
 	LeaseNotCreditUse
 	LeaseNotInference
 	LeaseSealedNonce
@@ -43,7 +44,7 @@ var leaseNames = enum.Names[Lease]{
 	LeaseHit: "hit", LeaseOff: "off", LeaseNoListener: "no_listener", LeaseNotKey: "not_key",
 	LeaseNotCreditUltraPool: "not_credit_ultra_pool", LeaseNotCreditVeil: "not_credit_veil",
 	LeaseNotCreditIncludedQuota: "not_credit_included_quota", LeaseNotCreditNegativeHold: "not_credit_negative_hold",
-	LeaseNotCreditUse: "not_credit_use",
+	LeaseNotCreditUnderHeldSealed: "not_credit_under_held_sealed", LeaseNotCreditUse: "not_credit_use",
 	LeaseNotInference: "not_inference", LeaseSealedNonce: "sealed_nonce", LeaseNone: "none", LeaseExpired: "expired",
 	LeasePlanChanged: "plan_changed", LeaseLowFunds: "low_funds", LeaseNoCalls: "no_calls", LeaseNoSlot: "no_slot", LeaseNoVeil: "no_veil",
 	LeaseWarming: "warming", LeaseCheckoutStanding: "checkout_standing", LeaseCheckoutIneligible: "checkout_ineligible",

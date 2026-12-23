@@ -116,6 +116,9 @@ func (p *Provider) run(ctx context.Context, conv Conversation, w *Writer) (chat.
 	if p.ReadsToEnd && w.finished && errors.Is(err, sse.ErrTruncated) {
 		err = nil
 	}
+	if refused := plainError(err, w); refused != nil {
+		err = refused
+	}
 	return w.usage.Normalized(), w.detailed, err
 }
 

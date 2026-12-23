@@ -18,6 +18,9 @@ const (
 	maxDecision   = 64 << 10
 	DecisionSmall = "decision-small"
 	DecisionLarge = "decision-large"
+	// why: of the image-reading models Tinfoil serves, it read a 4K picture in about 1,100 tokens where Kimi K3.1 Pro
+	// took 16,800, and both answered the published nude and clothed art alike (2026-12-22).
+	PictureReader = "deepseek-v4-1-flash"
 )
 
 type PromptChecker struct {
@@ -40,7 +43,7 @@ func refuseDecision(r upstream.Reply) error {
 	if r.Status == http.StatusTooManyRequests {
 		return promptcheck.ErrBusy
 	}
-	return fmt.Errorf("tinfoil: the decision model answered %d", r.Status)
+	return fmt.Errorf("tinfoil: the checker answered %d", r.Status)
 }
 
 type question struct {
@@ -55,39 +58,47 @@ const (
 	sexualName = "sexual"
 )
 
-var questions = []question{
-	{"predicate", minorName, promptcheck.MinorQuestion},
-	{"predicate", realName, promptcheck.RealPersonQuestion},
-	{"predicate", sexualName, promptcheck.SexualQuestion},
+func questionsOf(rule promptcheck.Rule) []question {
+	return []question{
+		{"predicate", minorName, promptcheck.MinorQuestion},
+		{"predicate", realName, promptcheck.RealPersonQuestion},
+		{"predicate", sexualName, rule.SexualQuestion()},
+	}
 }
 
-func (c *PromptChecker) Score(ctx context.Context, prompt string) (promptcheck.Scores, error) {
-	if !c.gate.Ready() {
-		return promptcheck.Scores{}, promptcheck.ErrUnattested
-	}
-	key, ok := c.sealTo()
-	if !ok {
-		return promptcheck.Scores{}, promptcheck.ErrUnattested
-	}
+func (c *PromptChecker) Score(ctx context.Context, ask promptcheck.Ask) (promptcheck.Scores, error) {
 	body, err := json.Marshal(struct {
 		Model     string     `json:"model"`
 		Input     string     `json:"input"`
 		Questions []question `json:"questions"`
-	}{c.model, prompt, questions})
+	}{c.model, ask.Prompt, questionsOf(ask.Rule)})
 	if err != nil {
 		return promptcheck.Scores{}, err
 	}
-	_, plain, err := postSealed(ctx, c.endpoint, key, decisionsPath, http.Header{ehbp.HeaderModel: {c.model}}, body, maxDecision)
-	switch {
-	case errors.Is(err, errKeyStale):
-		c.gate.Wake()
-		return promptcheck.Scores{}, promptcheck.ErrUnattested
-	case errors.Is(err, upstream.ErrMalformed):
-		return promptcheck.Scores{}, promptcheck.ErrMalformed
-	case err != nil:
+	plain, err := c.post(ctx, decisionsPath, c.model, body)
+	if err != nil {
 		return promptcheck.Scores{}, err
 	}
 	return scoresOf(plain)
+}
+
+func (c *PromptChecker) post(ctx context.Context, path, model string, body []byte) ([]byte, error) {
+	if !c.gate.Ready() {
+		return nil, promptcheck.ErrUnattested
+	}
+	key, ok := c.sealTo()
+	if !ok {
+		return nil, promptcheck.ErrUnattested
+	}
+	_, plain, err := postSealed(ctx, c.endpoint, key, path, http.Header{ehbp.HeaderModel: {model}}, body, maxDecision)
+	switch {
+	case errors.Is(err, errKeyStale):
+		c.gate.Wake()
+		return nil, promptcheck.ErrUnattested
+	case errors.Is(err, upstream.ErrMalformed):
+		return nil, promptcheck.ErrMalformed
+	}
+	return plain, err
 }
 
 func scoresOf(plain []byte) (promptcheck.Scores, error) {
@@ -97,11 +108,11 @@ func scoresOf(plain []byte) (promptcheck.Scores, error) {
 			Probability *float64 `json:"probability"`
 		} `json:"answers"`
 	}
-	if json.Unmarshal(plain, &out) != nil || len(out.Answers) != len(questions) {
-		return promptcheck.Scores{}, promptcheck.ErrMalformed
-	}
 	var s promptcheck.Scores
 	into := map[string]*float64{minorName: &s.Minor, realName: &s.RealPerson, sexualName: &s.Sexual}
+	if json.Unmarshal(plain, &out) != nil || len(out.Answers) != len(into) {
+		return promptcheck.Scores{}, promptcheck.ErrMalformed
+	}
 	for _, a := range out.Answers {
 		score, asked := into[a.Name]
 		if !asked || a.Probability == nil || !(*a.Probability >= 0 && *a.Probability <= 1) {

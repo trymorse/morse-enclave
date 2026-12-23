@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -66,5 +67,86 @@ func TestSeededSSEEachAndFramesRespectLimitsAndFraming(t *testing.T) {
 			t.Fatalf("seed %d: Each err=%v got=%v want=%v", i, err, got, want)
 		}
 		assertSSELimits(t, i, 8+rng.IntN(16))
+	}
+}
+
+type chunkedReader struct {
+	data []byte
+	rng  *rand.Rand
+	err  error
+}
+
+func (c *chunkedReader) Read(p []byte) (int, error) {
+	if len(c.data) == 0 {
+		if c.err != nil {
+			return 0, c.err
+		}
+		return 0, io.EOF
+	}
+	step := min(len(p), len(c.data), 1+c.rng.IntN(17))
+	n := copy(p, c.data[:step])
+	c.data = c.data[n:]
+	return n, nil
+}
+
+func TestSeededSSEPlainBodyCaptureDistinguishesPlainJSONFromCutStreams(t *testing.T) {
+	t.Log("intent: sse.Each keeps a small plain JSON body without data lines as PlainBodyError wrapping ErrTruncated and leaves cut or non-JSON streams plain ErrTruncated (MORS-8525)")
+	rng := rand.New(rand.NewPCG(8525, 1))
+	const secret = "VENDOR-SECRET-8525"
+	plainBodies := []string{
+		`{"error":{"message":"` + secret + `","type":"server_error","code":500}}`,
+		"  \r\n\t{\n  \"error\": {\n    \"message\": \"" + secret + "\",\n    \"code\": 500\n  }\n}\n",
+		`[{"error":{"code":500,"message":"` + secret + `","status":"INTERNAL"}}]`,
+	}
+	for i, raw := range plainBodies {
+		err := sse.Each(&chunkedReader{data: []byte(raw), rng: rng}, 1<<20, sse.Refuse, func([]byte) (bool, error) {
+			t.Fatalf("plain[%d]: event callback ran on non-SSE body", i)
+			return false, nil
+		})
+		plain, ok := errors.AsType[sse.PlainBodyError](err)
+		if !ok || !errors.Is(err, sse.ErrTruncated) {
+			t.Fatalf("plain[%d]: err = %T %v, want PlainBodyError wrapping ErrTruncated", i, err, err)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("plain[%d]: Error() leaked body text: %s", i, err.Error())
+		}
+		if got, want := strings.TrimSpace(string(plain.Body)), strings.TrimSpace(raw); got != want {
+			t.Fatalf("plain[%d]: body = %q, want %q", i, got, want)
+		}
+	}
+
+	cutStreams := []struct {
+		name  string
+		body  string
+		limit int
+	}{
+		{"empty", "", 4096},
+		{"whitespace", "  \r\n\t ", 4096},
+		{"keepalive comment", ": keepalive\n\n", 4096},
+		{"event field without data", "event: message_start\n\n", 4096},
+		{"html error", "<html>502 Bad Gateway</html>", 4096},
+		{"cut after data", "data: {\"choices\":[]}\n\n", 4096},
+		{"json line then data then cut", "{\"a\":1}\ndata: {\"choices\":[]}\n\n", 4096},
+		{"json over limit", `{"error":{"message":"` + strings.Repeat("x", 64) + `"}}`, 32},
+		{"json over plain cap", `{"error":{"message":"` + strings.Repeat("x", 70<<10) + `"}}`, 1 << 20},
+	}
+	for _, tc := range cutStreams {
+		err := sse.Each(&chunkedReader{data: []byte(tc.body), rng: rng}, tc.limit, sse.Refuse, func([]byte) (bool, error) {
+			return false, nil
+		})
+		if !errors.Is(err, sse.ErrTruncated) {
+			t.Fatalf("%s: err = %v, want ErrTruncated", tc.name, err)
+		}
+		if _, isPlain := errors.AsType[sse.PlainBodyError](err); isPlain {
+			t.Fatalf("%s: returned PlainBodyError, want plain ErrTruncated", tc.name)
+		}
+	}
+
+	readErr := errors.New("connection reset")
+	err := sse.Each(&chunkedReader{data: []byte(`{"error":`), rng: rng, err: readErr}, 4096, sse.Refuse, func([]byte) (bool, error) {
+		return false, nil
+	})
+	if !errors.Is(err, readErr) || errors.Is(err, sse.ErrTruncated) {
+		t.Fatalf("read error: got %v, want %v", err, readErr)
 	}
 }

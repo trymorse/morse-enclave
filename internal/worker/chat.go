@@ -296,7 +296,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 	admission := ChatAdmission{
 		Model: firstCand.model, Candidates: endpointsOf(routes), LastResort: lastResorts(routes), PodExcludedBy: firstCand.podExcludedBy, Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
 		PromptSize: promptSize, PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, fitsSmallerHost(surviving, promptSize)), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
-		Stream: req.Stream, Compaction: compaction, Tag: tag, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req),
+		Stream: req.Stream, Compaction: compaction, Tag: tag, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req), SealedHexBytes: route.sealedHexBytes(oc.call.Request),
 		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly, AppChat: appChat(o, surviving),
 	}
 	if !o.inEnclave() && p.scheme == nil {

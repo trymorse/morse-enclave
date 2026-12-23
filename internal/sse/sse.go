@@ -15,6 +15,76 @@ var (
 	errDone      = errors.New("sse: the terminal event")
 )
 
+const maxPlainBody = 64 << 10
+
+// why: a vendor asked to stream can answer 200 with a plain JSON error instead of SSE frames; keeping a small
+// non-SSE body lets callers tell that refusal from a cut stream while ErrTruncated checks still match.
+type PlainBodyError struct {
+	Body []byte
+}
+
+func (PlainBodyError) Error() string { return ErrTruncated.Error() }
+
+func (PlainBodyError) Unwrap() error { return ErrTruncated }
+
+type plainState uint8
+
+const (
+	plainWaiting plainState = iota
+	plainReading
+	plainDropped
+)
+
+type plainSniffer struct {
+	r     io.Reader
+	cap   int
+	buf   []byte
+	state plainState
+}
+
+func (s *plainSniffer) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if n > 0 {
+		s.observe(p[:n])
+	}
+	return n, err
+}
+
+func (s *plainSniffer) observe(chunk []byte) {
+	switch s.state {
+	case plainDropped:
+		return
+	case plainWaiting:
+		trimmed := bytes.TrimLeft(chunk, " \t\r\n")
+		if len(trimmed) == 0 {
+			return
+		}
+		if trimmed[0] != '{' && trimmed[0] != '[' {
+			s.drop()
+			return
+		}
+		s.state = plainReading
+		chunk = trimmed
+	case plainReading:
+	}
+	if len(s.buf)+len(chunk) > s.cap {
+		s.drop()
+		return
+	}
+	s.buf = append(s.buf, chunk...)
+}
+
+func (s *plainSniffer) drop() {
+	s.buf, s.state = nil, plainDropped
+}
+
+func (s *plainSniffer) body() []byte {
+	if s.state != plainReading || len(s.buf) == 0 {
+		return nil
+	}
+	return s.buf
+}
+
 type Oversize uint8
 
 const (
@@ -106,20 +176,27 @@ func frames(r io.Reader, limit int, oversize Oversize, raw bool, each func(Frame
 }
 
 func Each(r io.Reader, limit int, oversize Oversize, each func(data []byte) (done bool, err error)) error {
-	err := frames(r, limit, oversize, false, func(f Frame) error {
+	sawData := false
+	sniff := &plainSniffer{r: r, cap: min(limit, maxPlainBody)}
+	err := frames(sniff, limit, oversize, false, func(f Frame) error {
 		if f.Data == nil {
 			return nil
 		}
+		sawData = true
+		sniff.drop()
 		done, err := each(f.Data)
 		if done && err == nil {
 			return errDone
 		}
 		return err
 	})
-	switch err {
-	case nil:
+	switch {
+	case err == nil:
+		if body := sniff.body(); !sawData && len(body) > 0 {
+			return PlainBodyError{Body: body}
+		}
 		return ErrTruncated
-	case errDone:
+	case errors.Is(err, errDone):
 		return nil
 	}
 	return err

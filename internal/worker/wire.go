@@ -205,8 +205,8 @@ func (p pollRequest) context(ctx context.Context) (context.Context, context.Canc
 	return context.WithDeadline(ctx, p.Deadline)
 }
 
-// why: WireVersion moves with every field a relay must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool.
-const WireVersion = 9
+// why: WireVersion moves with every field a relay or a worker must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool. 10 is the StoreBuild of the media, job and video read grants, which an older worker would drop and then show a store app pictures nobody read.
+const WireVersion = 10
 
 const headerWire = "X-Worker-Wire"
 

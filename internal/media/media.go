@@ -63,6 +63,7 @@ type ImageRequest struct {
 	Size          Size
 	Quality       string
 	Seed          *int64
+	Filtered      bool
 	prompt        string
 	images        []dataurl.URL
 	dims          []Dims
@@ -78,8 +79,8 @@ func (r ImageRequest) Prompt() string                 { return r.prompt }
 func (r ImageRequest) NegativePrompt() string         { return r.negative }
 func (r ImageRequest) ReferenceImages() []dataurl.URL { return r.images }
 
-// why: a filtered route's prompt reaches Morse's prompt check only when the person's own app asks for it in the
-// sealed body, so the relay alone can never send a filtered prompt to the checker.
+// why: outside a phone-store build, a filtered route's prompt reaches Morse's prompt check only when the person's own
+// app asks for it in the sealed body, so the relay can't send another caller's filtered prompt to the checker.
 func (r ImageRequest) AsksPromptCheck() bool { return r.promptCheck }
 
 func (r ImageRequest) ReferenceDigests() []frameconsent.Digest { return slices.Clone(r.digests) }
@@ -427,6 +428,10 @@ func ImageOf(data []byte) (Image, error) {
 
 // Qwen on fal labelled PNG bytes image/jpeg.
 func (i Image) MIME() string { return http.DetectContentType(i.data) }
+
+func (i Image) DataURL() string {
+	return "data:" + i.MIME() + ";base64," + base64.StdEncoding.EncodeToString(i.data)
+}
 
 type Images struct {
 	List    []Image

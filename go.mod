@@ -4,8 +4,10 @@ go 1.27.5
 
 require (
 	filippo.io/edwards25519 v1.2.0
+	github.com/Eyevinn/mp4ff v0.65.0
 	github.com/dlclark/regexp2 v1.12.0
 	github.com/fxamacker/cbor/v2 v2.2.0
+	github.com/go-avkit/h264 v0.10.0
 	github.com/google/go-sev-guest v0.15.0
 	github.com/google/go-tdx-guest v0.3.2-0.20261014222600-23b3eac9db39
 	go.yaml.in/yaml/v3 v3.0.6
@@ -17,6 +19,7 @@ require (
 )
 
 require (
+	github.com/go-avkit/bitstream v0.3.1 // indirect
 	github.com/google/logger v1.1.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/stretchr/testify v1.11.1 // indirect

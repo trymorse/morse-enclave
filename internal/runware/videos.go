@@ -174,12 +174,13 @@ type videoTask struct {
 	Inputs           *videoInputs           `json:"inputs,omitempty"`
 	Settings         *videoSettings         `json:"settings,omitempty"`
 	ProviderSettings *videoProviderSettings `json:"providerSettings,omitempty"`
+	Safety           *safety                `json:"safety,omitempty"`
 }
 
-func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, _ media.Submission) (media.Submitted, error) {
+func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, s media.Submission) (media.Submitted, error) {
 	task := videoTask{
 		TaskType: "videoInference", TaskUUID: uuid.Format(uuid.New()), Model: p.model, PositivePrompt: req.Prompt(), Duration: req.Seconds,
-		NumberResults: 1, OutputType: "URL", OutputFormat: "MP4", IncludeCost: true, DeliveryMethod: "async", TTL: videoTTL,
+		NumberResults: 1, OutputType: "URL", OutputFormat: "MP4", IncludeCost: true, DeliveryMethod: "async", TTL: videoTTL, Safety: safetyOf(s.Filtered),
 	}
 	if first := req.FirstFrame(); first != "" {
 		task.Inputs = &videoInputs{FrameImages: []frameImage{{Image: first, Frame: "first"}}}
@@ -219,6 +220,11 @@ func (p *Videos) PollVideo(ctx context.Context, vendorID string) (jobs.Poll, err
 	for _, item := range r.Data {
 		switch item.Status {
 		case "success":
+			// why: the poll reports no cost here, so a clip nobody will see is not charged for.
+			if item.flagged() {
+				poll.Status, poll.Failure = jobs.Failed, jobs.ContentFilter
+				return poll, nil
+			}
 			poll.Cost = cost(item)
 			if !p.Accepts(item.VideoURL) {
 				poll.Status, poll.Failure, poll.Why, poll.Link = jobs.Failed, jobs.UpstreamError, media.LinkRefusal(item.VideoURL), health.LinkOf(item.VideoURL)
@@ -231,4 +237,23 @@ func (p *Videos) PollVideo(ctx context.Context, vendorID string) (jobs.Poll, err
 		}
 	}
 	return poll, nil
+}
+
+// why: a finished task answers getResponse again with the verdict it finished with (probed 2026-12-23), so the clip's
+// verdict is read from Runware when it is watched rather than kept with the job.
+func (p *Videos) JudgedVideo(ctx context.Context, vendorID string) media.Verdict {
+	r, err := send(ctx, p.vendor, pollTask(vendorID), media.MaxReplyBody)
+	if err != nil {
+		return media.Unjudged
+	}
+	verdict := media.Unjudged
+	for _, item := range r.Data {
+		switch {
+		case item.flagged():
+			return media.Flagged
+		case item.Status == "success" && item.NSFW != nil:
+			verdict = media.Cleared
+		}
+	}
+	return verdict
 }

@@ -88,7 +88,7 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	var imgs media.Images
 	err := o.unconsented(mg)
 	if err == nil {
-		err = w.screen(ctx, mg.PromptCheck && (o.screened.Uncensored || o.req.AsksPromptCheck()), o.screened, promptcheck.Image, o.req.Prompt())
+		err = o.screen(ctx, w, mg)
 	}
 	canceller, cancels := o.generator.(media.Canceller)
 	switch {
@@ -99,6 +99,13 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 		imgs, err = o.generator.GenerateImages(ctx, o.req)
 	}
 	returned := time.Now()
+	if err == nil && mg.StoreBuild {
+		// why: withheld pictures leave their cost behind with them. The person got nothing, so nothing is charged, and a
+		// cost beside no picture would tell the relay what a sealed reply hides from it: that the check refused.
+		if err = w.screenResults(ctx, imgs.List); err != nil {
+			imgs = media.Images{}
+		}
+	}
 	delivered := 0
 	if err == nil {
 		delivered = len(imgs.List)
@@ -132,6 +139,17 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 		refuse(ctx, rw, err)
 	}
 	return m
+}
+
+func (o *openedImages) screen(ctx context.Context, w *InProcess, g MediaGrant) error {
+	switch {
+	case g.StoreBuild:
+		o.req.Filtered = true
+		return w.screenStore(ctx, promptcheck.Image, storeWords(o.req.Prompt(), o.req.NegativePrompt()), o.req.References())
+	case g.PromptCheck && (o.screened.Uncensored || o.req.AsksPromptCheck()):
+		return w.screen(ctx, promptcheck.Image, promptcheck.Ask{Prompt: o.req.Prompt(), Rule: o.screened.rule()})
+	}
+	return nil
 }
 
 func (o *openedImages) unconsented(g MediaGrant) error {
