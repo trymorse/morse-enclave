@@ -31,14 +31,22 @@ func isClientSideFailure(ctx context.Context, err error, clientErr bool) bool {
 
 // why: a key serves every model of its vendor, so a vendor that stopped serving one model refused the endpoint, not the
 // key: EndpointGone neither opens the key's circuit nor moves the call to another key, which would be refused the same.
+// A request the vendor refused inside its stream is likewise no fault of the key.
 func classifyError(err error, began bool) health.Outcome {
 	switch {
 	case err == nil:
 		return health.OK
 	case errors.Is(err, apierr.ErrEndpointGone):
 		return health.EndpointGone
+	case !began && refusesRequest(err):
+		return health.ClientError
 	}
 	return health.Classify(health.Evidence{Err: err, Began: began})
+}
+
+func refusesRequest(err error) bool {
+	chunk, ok := errors.AsType[chat.ErrorChunk](err)
+	return ok && chunk.RefusesRequest()
 }
 
 func isUnretryableSealError(err error) bool {

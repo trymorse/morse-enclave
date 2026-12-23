@@ -317,13 +317,14 @@ var limitFields = map[catalog.Tier]openaicompat.LimitField{catalog.Anon: openaic
 func chatServed(rt routes.Route, c routes.Chat) (worker.Chat, error) {
 	served := worker.Chat{ChatTerms: c.ChatTerms}
 	if c.Tokenizer == "" {
+		served.Tokens = worker.EstimatingTokenizer{TokenCounter: tokenizer.Any{}}
 		return served, nil
 	}
 	counter, err := tokenizer.Load(c.Tokenizer)
 	if err != nil {
 		return worker.Chat{}, fmt.Errorf("route %q names %w", rt.Model, err)
 	}
-	served.Counter = counter
+	served.Tokens = worker.ModelTokenizer{TokenCounter: counter}
 	return served, nil
 }
 

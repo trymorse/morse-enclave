@@ -9,7 +9,15 @@ import (
 type RawCount struct {
 	Prompt, Messages, Visible int
 	Plain                     bool
+	PromptBy                  PromptTokenizer
 }
+
+type PromptTokenizer uint8
+
+const (
+	ModelsTokenizer PromptTokenizer = iota
+	OtherTokenizers
+)
 
 const TemplateTokensPerMessage = 32
 
@@ -18,21 +26,37 @@ func (l Learned) Counted(route string, e Evidence, raw RawCount) Counted {
 }
 
 func (f RouteFigures) Counted(e Evidence, raw RawCount) Counted {
-	var c Counted
-	switch {
-	case raw.Prompt <= 0 || e.SealedWhole:
-	case f.PromptOverhead.Learned && raw.Plain:
-		c.Prompt = Reading{Tokens: max(raw.Prompt+f.PromptOverhead.Offset, 0), Method: MethodCalibrated}
-	case raw.Prompt+TemplateTokensPerMessage*(raw.Messages+2) < e.promptEstimate().Tokens:
-		c.Prompt = Reading{Tokens: raw.Prompt + TemplateTokensPerMessage*(raw.Messages+2), Method: MethodCounted}
-	}
+	c := Counted{Prompt: f.countedPrompt(e, raw)}
 	if raw.Visible > 0 {
 		c.Completion = Reading{Tokens: raw.Visible, Method: MethodCounted}
 		if f.CompletionOffset.Learned && !e.HidesReasoning {
-			c.Completion = Reading{Tokens: max(raw.Visible+f.CompletionOffset.Offset, 0), Method: MethodCalibrated}
+			most := max(raw.Visible, e.OutputLimit, e.ReasoningCap)
+			c.Completion = Reading{Tokens: min(max(raw.Visible+f.CompletionOffset.Offset, 0), most), Method: MethodCalibrated}
 		}
 	}
 	return c
+}
+
+func (f RouteFigures) countedPrompt(e Evidence, raw RawCount) Reading {
+	if raw.Prompt <= 0 || e.SealedWhole {
+		return Reading{}
+	}
+	tokens := raw.Prompt + TemplateTokensPerMessage*(raw.Messages+2) + e.Attachments*AttachmentTokens
+	fits := tokens < e.promptEstimate().Tokens
+	switch raw.PromptBy {
+	case ModelsTokenizer:
+		if f.PromptOverhead.Learned && raw.Plain {
+			return Reading{Tokens: max(raw.Prompt+f.PromptOverhead.Offset, 0), Method: MethodCalibrated}
+		}
+		if fits {
+			return Reading{Tokens: tokens, Method: MethodCounted}
+		}
+	case OtherTokenizers:
+		if fits {
+			return Reading{Tokens: tokens, Method: MethodRequestBytes}
+		}
+	}
+	return Reading{}
 }
 
 func (e Evidence) Samples(route string, raw RawCount) []Sample {

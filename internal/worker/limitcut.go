@@ -36,8 +36,8 @@ func newLimitCut(ctx context.Context, r chatRoute, c chat.Call) *limitCut {
 		return nil
 	}
 	l := &limitCut{ctx: ctx, limit: c.OutputLimit}
-	if r.Counter != nil {
-		l.count = r.Counter.Count
+	if own, ok := r.Tokens.(ModelTokenizer); ok {
+		l.count = own.Count
 	}
 	return l
 }

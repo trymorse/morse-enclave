@@ -12,6 +12,10 @@ func (e ErrorChunk) Error() string {
 	return "chat: the upstream stream carried an error chunk, code " + e.Code.String()
 }
 
+// why: Relace opens a stream with 200 and then sends the 400 it would have answered a whole request as the first event,
+// so the code alone says the vendor judged the request and did not break (MORS-8457).
+func (e ErrorChunk) RefusesRequest() bool { return e.Code == Status400 }
+
 type ErrorCode uint8
 
 const (

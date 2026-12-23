@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/capped"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
@@ -60,6 +61,8 @@ var limitFieldNames = [...][]string{MaxCompletionTokens: {"max_completion_tokens
 
 var (
 	errNotAnObject = errors.New("openaicompat: upstream sent a reply that is not a JSON object")
+	// why: as an apierr.Error it ends the call refused, so it is billed as stream.failure says.
+	errOnlyAnError = fmt.Errorf("%w: openaicompat: upstream answered 200 with only an error", apierr.ErrUpstream)
 )
 
 type Sender interface {
@@ -152,8 +155,8 @@ func (s *stream) event(data []byte) (bool, error) {
 		s.usage, s.final = r.usage.Domain(), slices.Clone(data)
 		s.fixes.spent = s.usage.CompletionTokens
 	}
-	if errEvent, ok := r.value("error"); ok && string(errEvent) != "null" {
-		return false, chat.ErrorChunkOf(errEvent)
+	if errEvent, ok := r.errorObject(); ok {
+		return false, s.failure(chat.ErrorChunkOf(errEvent))
 	}
 	if err := s.sendHeldFinish(); err != nil {
 		return false, err
@@ -180,6 +183,15 @@ func (s *stream) event(data []byte) (bool, error) {
 		return false, err
 	}
 	return false, s.send(r)
+}
+
+// why: a host whose stream holds only an error did no work to bill, like one that answers an HTTP error, so the call
+// ends refused and settles at the usage the host reported, if any. After a chunk the host has run the prompt.
+func (s *stream) failure(event chat.ErrorChunk) error {
+	if s.spoke {
+		return event
+	}
+	return fmt.Errorf("%w: %w", apierr.ErrUpstream, event)
 }
 
 // why: a host sends a stream's usage in a chunk after the one that finishes the reply, and only the usage says
@@ -327,6 +339,14 @@ func (p *Provider) Complete(ctx context.Context, c chat.Call) (_ chat.Chunk, _ c
 		return chat.Chunk{}, chat.Usage{}, err
 	}
 	fixes := p.replyFixes(c)
+	var usage chat.Usage
+	if r.usage != nil {
+		usage = r.usage.Domain()
+		fixes.spent = usage.CompletionTokens
+	}
+	if !p.KeepEnvelope && r.holdsOnlyAnError() {
+		return chat.Chunk{}, usage, errOnlyAnError
+	}
 	text, ok, err := fixes.edit(&r, messagePart)
 	if err != nil {
 		return chat.Chunk{}, chat.Usage{}, err
@@ -335,11 +355,6 @@ func (p *Provider) Complete(ctx context.Context, c chat.Call) (_ chat.Chunk, _ c
 		if err := r.answer(text); err != nil {
 			return chat.Chunk{}, chat.Usage{}, err
 		}
-	}
-	var usage chat.Usage
-	if r.usage != nil {
-		usage = r.usage.Domain()
-		fixes.spent = usage.CompletionTokens
 	}
 	body, err = p.disguise(r, morseHead{id: chat.NewReplyID(), model: c.Model, object: "chat.completion", created: time.Now().Unix()}, nil, &fixes)
 	if err != nil {

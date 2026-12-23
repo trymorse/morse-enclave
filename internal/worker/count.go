@@ -25,11 +25,9 @@ func transcriptLimit(c chat.Call) int {
 	return min(maxTranscript, max(c.OutputLimit, 1)*transcriptPerTok)
 }
 
-type counter func(ctx context.Context, text string) (int, error)
-
 type pendingCount struct {
 	route      string
-	count      counter
+	tokens     TokenSource
 	evidence   measure.Evidence
 	call       chat.Call
 	transcript *chat.Transcript
@@ -114,7 +112,7 @@ func (w *InProcess) startProof(h Handle, e measure.Evidence, u unproven) <-chan 
 func (w *InProcess) startSample(h Handle, p *pendingCount) <-chan Count {
 	return w.counts(h, func(ctx context.Context) Count {
 		var raw measure.RawCount
-		if p.count != nil {
+		if p.tokens != nil {
 			var ok bool
 			if raw, ok = w.count(ctx, p, sampledPrompt); !ok {
 				return Count{}
@@ -161,29 +159,39 @@ func (w *InProcess) count(ctx context.Context, p *pendingCount, prompt promptOf)
 }
 
 func (p *pendingCount) raw(ctx context.Context, prompt promptOf) (measure.RawCount, error) {
-	var raw measure.RawCount
-	sum := func(texts []string) (int, error) {
-		n := 0
-		for _, text := range texts {
-			tokens, err := p.count(ctx, text)
-			if err != nil {
-				return 0, err
-			}
-			n += tokens
-		}
-		return n, nil
-	}
-	if texts, messages, plain, ok := prompt(p.call); ok {
-		n, err := sum(texts)
+	switch tokens := p.tokens.(type) {
+	case ModelTokenizer:
+		raw, err := p.rawPrompt(ctx, tokens, prompt)
 		if err != nil {
 			return measure.RawCount{}, err
 		}
-		raw.Prompt, raw.Messages, raw.Plain = n, messages, plain
+		raw.Visible, err = sumOf(ctx, tokens, p.transcript.Texts())
+		return raw, err
+	case EstimatingTokenizer:
+		raw, err := p.rawPrompt(ctx, tokens, prompt)
+		raw.PromptBy = measure.OtherTokenizers
+		return raw, err
 	}
-	n, err := sum(p.transcript.Texts())
-	if err != nil {
-		return measure.RawCount{}, err
+	return measure.RawCount{}, nil
+}
+
+func (p *pendingCount) rawPrompt(ctx context.Context, tokens TokenCounter, prompt promptOf) (measure.RawCount, error) {
+	texts, messages, plain, ok := prompt(p.call)
+	if !ok {
+		return measure.RawCount{}, nil
 	}
-	raw.Visible = n
-	return raw, nil
+	n, err := sumOf(ctx, tokens, texts)
+	return measure.RawCount{Prompt: n, Messages: messages, Plain: plain}, err
+}
+
+func sumOf(ctx context.Context, tokens TokenCounter, texts []string) (int, error) {
+	n := 0
+	for _, text := range texts {
+		counted, err := tokens.Count(ctx, text)
+		if err != nil {
+			return 0, err
+		}
+		n += counted
+	}
+	return n, nil
 }

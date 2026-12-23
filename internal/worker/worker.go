@@ -300,7 +300,8 @@ type ChatGrant struct {
 	OutputLimit   int
 	ReasoningCap  int
 	Budgeted      bool
-	RetryAlone    bool `json:",omitempty"`
+	TurnKey       string `json:",omitempty"`
+	RetryAlone    bool   `json:",omitempty"`
 	Figures       measure.RouteFigures
 	Sample        bool
 	CacheKeys     map[catalog.EndpointID]string `json:",omitempty"`

@@ -11,6 +11,7 @@
     { "name": "dstack-0.6.7", "os_image_hash": "e6cd2f2dad00b90830f6e4b647d98056e580590adbf70b3449830c6e69de7ca5" },
     { "name": "dstack-0.5.16", "os_image_hash": "f8b445756ada74ee11c01adde02064e846d718ee2c59f3ebaa741c9aa4369cc7" },
     { "name": "dstack-nvidia-0.5.16", "os_image_hash": "d9837689d1ee4bc898eecc2391e44a5a442e4ad78da2cc1dd49798e201055081" },
-    { "name": "dstack-nvidia-0.5.15", "os_image_hash": "3bb7d262416f47db06855d7b7cf7d380538747206014b3c0adcddfef9b7c4ef2" }
+    { "name": "dstack-nvidia-0.5.15", "os_image_hash": "3bb7d262416f47db06855d7b7cf7d380538747206014b3c0adcddfef9b7c4ef2" },
+    { "name": "dstack-0.6.8", "os_image_hash": "c85866a6d545383b7dfd3d8b87196b441a6db420074e7d63ba67bf1b8025785b" }
   ]
 }

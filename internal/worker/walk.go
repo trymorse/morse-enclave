@@ -79,7 +79,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	// why: a last resort drops a setting the chat asked for, so it waits for the routes before it to fail and never
 	// races one that is only silent.
 	races := func(i int) bool {
-		return g.PodScheduling.IsZero() && i < len(granted) && !granted[i].lastResort() && granted[i].hedge(o.call).Races()
+		return g.PodScheduling.IsZero() && i < len(granted) && !granted[i].lastResort() && !o.givesLess(granted, i, g) && granted[i].hedge(o.call).Races()
 	}
 	oneTier := singleTier(granted)
 	if oneTier {
@@ -226,6 +226,12 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 		m.Late, m.Lingers = lingering(w.reports, ended, len(flying)), true
 	}
 	return *final
+}
+
+func (o *openedChat) givesLess(granted []chatRoute, i int, g ChatGrant) bool {
+	return o.asked > 0 && slices.ContainsFunc(granted[:i], func(r chatRoute) bool {
+		return r.clamp(g.OutputLimit, o.asked) > granted[i].clamp(g.OutputLimit, o.asked)
+	})
 }
 
 func (e legEnd) failedOver() bool {

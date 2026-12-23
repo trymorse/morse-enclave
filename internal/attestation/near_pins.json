@@ -285,6 +285,10 @@
       {
         "name": "dstack-nvidia-0.5.12-f0f303d1-32e60a84",
         "compose_hash": "32e60a8437f1b78d3e1624020dabe28282308e6bdcdc2b4f60da681357db10fc"
+      },
+      {
+        "name": "dstack-nvidia-0.5.15-13c4fa81",
+        "compose_hash": "13c4fa81a54fa5744f004aa82ee8ce299deb45f0fdc25dac138db2f741930905"
       }
     ],
     "images": [
@@ -359,6 +363,38 @@
         "rtmr0": "bc122d143ab768565ba5c3774ff5f03a63c89a4df7c1f5ea38d3bd173409d14f8cbdcc36d40e703cccb996a9d9687590",
         "rtmr1": "0aeb0837dcfd2af038f52fad4a51f559c4b296eece5105d2ab21367ac33ef3dfbe0f030b781cc0c4404bf98c8f0b99e8",
         "rtmr2": "4e8adae85dba1d4caaa781906f6c10c45bac1cd847342dd68fdb73e6a1b9035a9c419f4722ccd284cc865179f46e8366"
+      },
+      {
+        "name": "dstack-0.6.7 64cpu 2048GiB 8gpu",
+        "os_image_hash": "e6cd2f2dad00b90830f6e4b647d98056e580590adbf70b3449830c6e69de7ca5",
+        "mrtd": "83baf004a06c83f6371d4d9e19c8bb1ead734ba7696e56d6b52271011394a6f24efecc27af3b5c1da41594dbfa706e97",
+        "rtmr0": "bc122d143ab768565ba5c3774ff5f03a63c89a4df7c1f5ea38d3bd173409d14f8cbdcc36d40e703cccb996a9d9687590",
+        "rtmr1": "21d36d7a206505748362d8d6621add7d1ffd286f9f0621a9186f78f4cf83d7534453349f8ba88e4855e43c083628c33a",
+        "rtmr2": "d234c5ee806a40c0290470f72eba805ef56d002a03b671b663370d9567a4fde7e0e9b16860a12bf4c5bbafa75f5a85a6"
+      },
+      {
+        "name": "dstack-0.6.7 12cpu 200GiB 1gpu",
+        "os_image_hash": "e6cd2f2dad00b90830f6e4b647d98056e580590adbf70b3449830c6e69de7ca5",
+        "mrtd": "83baf004a06c83f6371d4d9e19c8bb1ead734ba7696e56d6b52271011394a6f24efecc27af3b5c1da41594dbfa706e97",
+        "rtmr0": "f0f303d15fb7619b87ec60daf0db241e937b30a4e1f2c405b5420f14b27c6e301735094feea9693a33b868d00eeb07f9",
+        "rtmr1": "21d36d7a206505748362d8d6621add7d1ffd286f9f0621a9186f78f4cf83d7534453349f8ba88e4855e43c083628c33a",
+        "rtmr2": "d234c5ee806a40c0290470f72eba805ef56d002a03b671b663370d9567a4fde7e0e9b16860a12bf4c5bbafa75f5a85a6"
+      },
+      {
+        "name": "dstack-0.6.8 64cpu 2048GiB 8gpu",
+        "os_image_hash": "c85866a6d545383b7dfd3d8b87196b441a6db420074e7d63ba67bf1b8025785b",
+        "mrtd": "83baf004a06c83f6371d4d9e19c8bb1ead734ba7696e56d6b52271011394a6f24efecc27af3b5c1da41594dbfa706e97",
+        "rtmr0": "bc122d143ab768565ba5c3774ff5f03a63c89a4df7c1f5ea38d3bd173409d14f8cbdcc36d40e703cccb996a9d9687590",
+        "rtmr1": "4c3239e73b9c939ac889c0edf769accc69e3e2ddbc20851c9bb59760f2b0607a8bf4ba33d5a9f01486fa1380130f0891",
+        "rtmr2": "b21c4d93c00acdda53178417a45f3196fbd2a879802f477ad3e968b451c9201ebc5359a1825af19b43d3bec5dc5824c9"
+      },
+      {
+        "name": "dstack-0.6.8 12cpu 200GiB 1gpu",
+        "os_image_hash": "c85866a6d545383b7dfd3d8b87196b441a6db420074e7d63ba67bf1b8025785b",
+        "mrtd": "83baf004a06c83f6371d4d9e19c8bb1ead734ba7696e56d6b52271011394a6f24efecc27af3b5c1da41594dbfa706e97",
+        "rtmr0": "f0f303d15fb7619b87ec60daf0db241e937b30a4e1f2c405b5420f14b27c6e301735094feea9693a33b868d00eeb07f9",
+        "rtmr1": "4c3239e73b9c939ac889c0edf769accc69e3e2ddbc20851c9bb59760f2b0607a8bf4ba33d5a9f01486fa1380130f0891",
+        "rtmr2": "b21c4d93c00acdda53178417a45f3196fbd2a879802f477ad3e968b451c9201ebc5359a1825af19b43d3bec5dc5824c9"
       }
     ]
   }

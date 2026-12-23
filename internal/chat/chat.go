@@ -329,6 +329,28 @@ func (m Message) Text() (string, bool) {
 	return joined.String(), true
 }
 
+func (m Message) textBesideImages() (string, bool) {
+	var joined strings.Builder
+	for _, p := range m.parts {
+		if p.carriesFile() || !p.isText() && p.ImageURL() == nil {
+			return "", false
+		}
+		if p.Text != nil {
+			joined.WriteString(*p.Text)
+		}
+	}
+	return joined.String(), true
+}
+
+func (p Part) isText() bool { return p.Text != nil && (p.Type == "text" || p.fields == nil) }
+
+func (p Part) carriesFile() bool {
+	return slices.ContainsFunc(attachmentKeys, func(key string) bool {
+		_, ok := p.fields[key]
+		return ok && key != "image_url"
+	})
+}
+
 func (m Message) TextBytes() int {
 	n := 0
 	for _, p := range m.parts {
@@ -396,7 +418,7 @@ func (r *Request) RenderedPromptTexts() ([]string, int, bool) {
 		texts = append(texts, string(tools))
 	}
 	for _, m := range msgs {
-		text, ok := m.Text()
+		text, ok := m.textBesideImages()
 		if !ok {
 			return nil, 0, false
 		}

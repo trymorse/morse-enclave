@@ -49,8 +49,18 @@ type Chat struct {
 	SilentWhileReasoning bool
 	OutputLimit          chat.LimitKeeping
 	UltraPod             bool
-	Counter              TokenCounter
+	Tokens               TokenSource
 }
+
+//sumtype:decl
+type TokenSource interface{ isTokenSource() }
+
+type ModelTokenizer struct{ TokenCounter }
+
+type EstimatingTokenizer struct{ TokenCounter }
+
+func (ModelTokenizer) isTokenSource()      {}
+func (EstimatingTokenizer) isTokenSource() {}
 
 type TokenCounter interface {
 	Count(ctx context.Context, text string) (int, error)

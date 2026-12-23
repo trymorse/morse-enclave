@@ -60,6 +60,17 @@ func (p *Provider) decodeReply(object []byte) (reply, error) {
 	return r, nil
 }
 
+func (r reply) errorObject() (json.RawMessage, bool) {
+	object, ok := r.value("error")
+	return object, ok && string(object) != "null"
+}
+
+func (r reply) holdsOnlyAnError() bool {
+	_, failed := r.errorObject()
+	_, answered := r.value("choices")
+	return failed && !answered
+}
+
 func parseReply(object []byte) (reply, bool) {
 	if !json.Valid(object) {
 		return reply{}, false

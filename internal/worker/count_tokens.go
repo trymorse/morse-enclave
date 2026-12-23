@@ -80,10 +80,12 @@ func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
 		}
 	}
 	routes := slices.Concat(name.named, name.plaintext)
-	counted := slices.IndexFunc(routes, func(r chatRoute) bool { return r.Counter != nil })
 	oc := &openedTokenCount{cuts: newCuts(), request: req, successor: successor, ultra1214Differs: ultra1214Differs}
-	if counted >= 0 {
-		oc.counter = routes[counted].Counter
+	for _, r := range routes {
+		if own, ok := r.Tokens.(ModelTokenizer); ok {
+			oc.counter = own
+			break
+		}
 	}
 	return TokenCountAdmission{admitted: admitted{w.keep(o, oc)}, Model: name.model, Candidates: endpointsOf(routes)}, nil
 }
@@ -116,7 +118,7 @@ func (o *openedTokenCount) inputTokens(ctx context.Context) int {
 	}
 	estimate := measure.BytesEstimate(o.request.Size()-attachmentBytes) + attachments*measure.AttachmentTokens
 	if n, ok := o.tokenized(ctx); ok {
-		return min(n, estimate)
+		return min(n+attachments*measure.AttachmentTokens, estimate)
 	}
 	return estimate
 }

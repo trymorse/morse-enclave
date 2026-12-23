@@ -50,7 +50,7 @@ type chatRoute struct {
 	SilentWhileReasoning bool
 	OutputLimit          chat.LimitKeeping
 	UltraPod             bool
-	Counter              TokenCounter
+	Tokens               TokenSource
 	model                catalog.ModelID
 	endpoint             catalog.EndpointID
 	attester             string
@@ -66,7 +66,7 @@ type chatRoute struct {
 }
 
 func (c Chat) route(model catalog.ModelID, vendor Model) chatRoute {
-	return chatRoute{ChatTerms: c.ChatTerms, Upstream: c.Upstream, Reasoning: c.Reasoning, ReasoningUncapped: c.ReasoningUncapped, SilentWhileReasoning: c.SilentWhileReasoning, OutputLimit: c.OutputLimit, UltraPod: c.UltraPod, Counter: c.Counter, model: model, endpoint: vendor.Endpoint, attester: vendor.Attester, speaks: c.Upstream.Speaks(), tier: vendor.Tier, retention: vendor.Retention, order: vendor.Order}
+	return chatRoute{ChatTerms: c.ChatTerms, Upstream: c.Upstream, Reasoning: c.Reasoning, ReasoningUncapped: c.ReasoningUncapped, SilentWhileReasoning: c.SilentWhileReasoning, OutputLimit: c.OutputLimit, UltraPod: c.UltraPod, Tokens: c.Tokens, model: model, endpoint: vendor.Endpoint, attester: vendor.Attester, speaks: c.Upstream.Speaks(), tier: vendor.Tier, retention: vendor.Retention, order: vendor.Order}
 }
 
 func vendorFor(vendors []chatRoute, p protocol) chatRoute {
@@ -614,7 +614,7 @@ func (o *openedChat) run(called context.Context, w *InProcess, h Handle, g Grant
 	switch {
 	case got.unproven != nil && e.Outcome == measure.Completed:
 		m.Follow, m.Counted = FollowCount, w.startProof(h, e, *got.unproven)
-	case p != nil && p.count != nil && e.NeedsCount():
+	case p != nil && p.tokens != nil && e.NeedsCount():
 		m.Follow, m.Counted = FollowCount, w.startCount(h, p, cg.Figures)
 	case p != nil && cg.Sample && e.Outcome == measure.Completed:
 		m.Follow, m.Counted = FollowSample, w.startSample(h, p)
@@ -638,6 +638,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 		end = verdictOf(got.callErr)
 	}
 	e := got.evidence(end, a, g)
+	e.CachedByEarlierCall = w.cachedByEarlierCall(a, g.TurnKey, e, opened)
 	m := Measured{Measurement: e.Measure(), Cut: end.cut(), Served: got.callErr == nil, Refusal: end.refusal(got.callErr), Endpoint: a.route.endpoint}
 	m.Health = rw.observed(ctx, got.callErr, false, opened, returned)
 	m.Health.PodPressure = pressure()
@@ -662,6 +663,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	m.Health.EndpointGone = isRefusal && m.Health.Outcome == health.UpstreamUnavailable && errors.Is(refused, apierr.ErrEndpointGone)
 	if chunk, ok := errors.AsType[chat.ErrorChunk](got.callErr); ok {
 		w.reports.UpstreamErrorChunk(a.call.Model, chunk.Code)
+		m.Health.RequestRefused = m.Health.Outcome == health.UpstreamError && chunk.RefusesRequest()
 	}
 	return got, e, m
 }
@@ -762,7 +764,7 @@ func (o *openedChat) compact(cast chat.Cast) error {
 
 func (u Plain) serve(ctx context.Context, w *InProcess, o *openedChat, a attempt, reply *replyWriter) served {
 	var transcript *chat.Transcript
-	if a.route.Counter != nil {
+	if _, own := a.route.Tokens.(ModelTokenizer); own {
 		transcript = chat.NewTranscript(transcriptLimit(a.call))
 	}
 	var clock *thinkingClock
@@ -785,8 +787,15 @@ func (u Plain) serve(ctx context.Context, w *InProcess, o *openedChat, a attempt
 
 func (Plain) count(a attempt, e measure.Evidence, got served) *pendingCount {
 	count := &pendingCount{route: a.call.Model, evidence: e, call: a.call}
-	if got.transcript.Complete() {
-		count.count, count.transcript = a.route.Counter.Count, got.transcript
+	switch tokens := a.route.Tokens.(type) {
+	case ModelTokenizer:
+		if got.transcript.Complete() {
+			count.tokens, count.transcript = tokens, got.transcript
+		}
+	case EstimatingTokenizer:
+		if e.Upstream.PromptTokens <= 0 {
+			count.tokens = tokens
+		}
 	}
 	return count
 }
@@ -815,6 +824,7 @@ func (s served) evidence(end ending, a attempt, g ChatGrant) measure.Evidence {
 	}
 	return measure.Evidence{
 		SealedWhole:        errors.Is(err, chat.ErrSealedBody),
+		SealedHexBytes:     r.sealedHexBytes(c.Request),
 		Outcome:            end.outcome(),
 		Cut:                end.cut(),
 		Unsent:             errors.Is(s.callErr, upstream.ErrNotSent),

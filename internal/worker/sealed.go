@@ -456,3 +456,19 @@ func listedFailureCode(code string) string {
 	}
 	return code
 }
+
+// why: the Phala and NEAR schemes send a sealed message's text as hex, while parts of its tools can travel in the clear.
+func (r chatRoute) sealedHexBytes(req *chat.Request) int {
+	if r.speaks == nil {
+		return 0
+	}
+	msgs, err := req.Messages()
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, m := range msgs {
+		n += m.TextBytes()
+	}
+	return n
+}

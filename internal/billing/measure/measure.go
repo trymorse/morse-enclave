@@ -1,6 +1,7 @@
 package measure
 
 import (
+	"encoding/hex"
 	"math"
 	"time"
 
@@ -26,27 +27,29 @@ func (c Cut) MarshalText() ([]byte, error) { return cutNames.MarshalText(c) }
 func (c *Cut) UnmarshalText(text []byte) error { return cutNames.UnmarshalText(c, text) }
 
 type Evidence struct {
-	Outcome            Outcome
-	Cut                Cut
-	Unsent             bool
-	Upstream           chat.Usage
-	Counted            Counted
-	PromptBytes        int
-	Attachments        int
-	PromptBound        int
-	Budgeted           bool
-	SealedWhole        bool
-	Reply              Reply
-	Finish             chat.Finish
-	Unanswered         bool
-	Answer             Answer
-	ReasoningRequested bool
-	HidesReasoning     bool
-	OutputLimit        int
-	ReplyBytesPerToken float64
-	ReasoningCap       int
-	Thinking           ThinkingTime
-	ReasonedAgain      bool
+	Outcome             Outcome
+	Cut                 Cut
+	Unsent              bool
+	Upstream            chat.Usage
+	Counted             Counted
+	PromptBytes         int
+	Attachments         int
+	PromptBound         int
+	Budgeted            bool
+	CachedByEarlierCall int
+	SealedWhole         bool
+	SealedHexBytes      int
+	Reply               Reply
+	Finish              chat.Finish
+	Unanswered          bool
+	Answer              Answer
+	ReasoningRequested  bool
+	HidesReasoning      bool
+	OutputLimit         int
+	ReplyBytesPerToken  float64
+	ReasoningCap        int
+	Thinking            ThinkingTime
+	ReasonedAgain       bool
 	// AtLimit marks a reply the worker ended at OutputLimit on a host that generates past the limit it is sent. The host
 	// sent no usage, since it never reached its last chunk, and it may have generated a few tokens more than the client
 	// was shown. The completion is billed at most OutputLimit, which is what the hold reserved.
@@ -241,6 +244,8 @@ func (e Evidence) Measure() Measurement {
 	u := chat.Usage{PromptTokens: prompt.Tokens, CompletionTokens: completion.Tokens + hidden.Tokens}
 	if prompt.Method == MethodReported {
 		u.CachedPromptTokens, u.CacheWritePromptTokens = reported.CachedPromptTokens, reported.CacheWritePromptTokens
+	} else {
+		u.CachedPromptTokens = min(e.CachedByEarlierCall, u.PromptTokens)
 	}
 	if completion.Method == MethodReported {
 		u.ReasoningTokens = reported.ReasoningTokens
@@ -272,9 +277,9 @@ func (m Measurement) unmeasured() UsageSource {
 // no real prompt is denser than, since a count follows on a cut; a body sealed whole can never be
 // counted and may be any text, so it, like a budgeted prompt, is billed a token a byte.
 func (e Evidence) promptEstimate() Reading {
-	text := e.PromptBytes
-	if !e.Budgeted && !e.SealedWhole {
-		text = BytesEstimate(text)
+	text := BytesEstimate(e.PromptBytes)
+	if e.Budgeted || e.SealedWhole {
+		text = e.PromptBytes - e.SealedHexBytes + hex.DecodedLen(e.SealedHexBytes)
 	}
 	return reading(min(text+e.Attachments*AttachmentTokens, e.PromptBound), MethodRequestBytes)
 }
