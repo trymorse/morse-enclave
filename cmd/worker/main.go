@@ -475,6 +475,9 @@ func logVeilFailures(ctx context.Context, veil *worker.PrivacyVeil, log *logger)
 			if counts := veil.Failures(); len(counts) > 0 {
 				log.privacyVeilFailures(counts)
 			}
+			if n := veil.Scanned(); n > 0 {
+				log.privacyVeilScanned(n)
+			}
 			if counts := veil.Refusals(); len(counts) > 0 {
 				log.privacyVeilRefusals(counts)
 			}

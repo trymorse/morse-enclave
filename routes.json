@@ -2010,53 +2010,6 @@
       ]
     },
     {
-      "id": "inclusionai/ling-3.0-flash",
-      "answers_in_reasoning": true,
-      "input_modalities": [
-        "text"
-      ],
-      "lab": "inclusionAI",
-      "label": "Ling 3.0 Flash",
-      "open_weights": true,
-      "reasoning_efforts": [
-        "minimal"
-      ],
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 70000,
-          "cached_prompt_micros_per_mtok": 14000,
-          "completion_micros_per_mtok": 210000
-        }
-      },
-      "uncensored": false,
-      "endpoints": [
-        {
-          "id": "novita",
-          "api_key_env": "NOVITA_API_KEY",
-          "base_url": "https://api.novita.ai/openai",
-          "context_tokens": 262144,
-          "default_max_tokens": 32768,
-          "default_reasoning_effort": "minimal",
-          "included": {
-            "from": "free",
-            "quota": "messages"
-          },
-          "max_output_tokens": 32768,
-          "owned_by": "inclusionAI",
-          "provider": "novita",
-          "provider_name": "novita",
-          "quantization": "unknown",
-          "retention": "zdr",
-          "sampling": [
-            "logit_bias",
-            "top_k"
-          ],
-          "tier": "private",
-          "upstream_model": "inclusionai/ling-3.0-flash"
-        }
-      ]
-    },
-    {
       "id": "moonshotai/kimi-k3.1-pro",
       "input_modalities": [
         "text",
@@ -3086,46 +3039,6 @@
           ],
           "tier": "private",
           "upstream_model": "Qwen/Qwen3.5-9B"
-        }
-      ]
-    },
-    {
-      "id": "inclusionai/ling-3.0-flash-vl",
-      "answers_in_reasoning": true,
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "lab": "inclusionAI",
-      "label": "Ling 3.0 Flash VL",
-      "open_weights": true,
-      "reasoning_efforts": [
-        "minimal"
-      ],
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 85000,
-          "cached_prompt_micros_per_mtok": 17000,
-          "completion_micros_per_mtok": 250000
-        }
-      },
-      "uncensored": false,
-      "endpoints": [
-        {
-          "id": "novita",
-          "api_key_env": "NOVITA_API_KEY",
-          "base_url": "https://api.novita.ai/openai",
-          "context_tokens": 262144,
-          "default_max_tokens": 32768,
-          "default_reasoning_effort": "minimal",
-          "max_output_tokens": 32768,
-          "owned_by": "inclusionAI",
-          "provider": "novita",
-          "provider_name": "novita",
-          "quantization": "unknown",
-          "retention": "zdr",
-          "tier": "private",
-          "upstream_model": "inclusionai/ling-3.0-flash-vl"
         }
       ]
     },
@@ -5974,51 +5887,6 @@
           ],
           "tier": "private",
           "upstream_model": "inclusionai/ling-3.1-flash"
-        }
-      ]
-    },
-    {
-      "id": "inclusionai/ling-3.0-flash-fin",
-      "answers_in_reasoning": true,
-      "input_modalities": [
-        "text"
-      ],
-      "lab": "inclusionAI",
-      "label": "Ling 3.0 Flash Fin",
-      "open_weights": true,
-      "reasoning_efforts": [
-        "minimal"
-      ],
-      "prices": {
-        "private": {
-          "prompt_micros_per_mtok": 85000,
-          "cached_prompt_micros_per_mtok": 17000,
-          "completion_micros_per_mtok": 250000
-        }
-      },
-      "uncensored": false,
-      "endpoints": [
-        {
-          "id": "novita",
-          "api_key_env": "NOVITA_API_KEY",
-          "base_url": "https://api.novita.ai/openai",
-          "context_tokens": 262144,
-          "default_max_tokens": 32768,
-          "default_reasoning_effort": "minimal",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 32768,
-          "owned_by": "inclusionAI",
-          "provider": "novita",
-          "provider_name": "novita",
-          "quantization": "unknown",
-          "retention": "zdr",
-          "sampling": [
-            "logit_bias"
-          ],
-          "tier": "private",
-          "upstream_model": "inclusionai/ling-3.0-flash-fin"
         }
       ]
     },
@@ -10693,11 +10561,6 @@
       "endpoint": "heabsy"
     },
     {
-      "name": "ling-3.0-flash",
-      "model": "inclusionai/ling-3.0-flash",
-      "endpoint": "novita"
-    },
-    {
       "name": "kimi-k3.1-pro",
       "model": "moonshotai/kimi-k3.1-pro",
       "endpoint": "novita"
@@ -10791,11 +10654,6 @@
       "name": "qwen3.5-9b",
       "model": "qwen/qwen3.5-9b",
       "endpoint": "deepinfra"
-    },
-    {
-      "name": "ling-3.0-flash-vl",
-      "model": "inclusionai/ling-3.0-flash-vl",
-      "endpoint": "novita"
     },
     {
       "name": "muse-glimmer-30b",
@@ -11681,11 +11539,6 @@
       "name": "ling-3.1-flash",
       "model": "inclusionai/ling-3.1-flash",
       "endpoint": "novita"
-    },
-    {
-      "name": "ling-3.0-flash-fin",
-      "model": "inclusionai/ling-3.0-flash-fin",
-      "endpoint": "novita"
     }
   ],
   "retired": [
@@ -11980,6 +11833,36 @@
       "since": "2026-12-15"
     },
     {
+      "name": "inclusionai/ling-3.0-flash",
+      "to": "z-ai/glm-5.3-flash",
+      "since": "2026-12-23"
+    },
+    {
+      "name": "ling-3.0-flash",
+      "to": "glm-5.3-flash",
+      "since": "2026-12-23"
+    },
+    {
+      "name": "inclusionai/ling-3.0-flash-fin",
+      "to": "z-ai/glm-5.3-flash",
+      "since": "2026-12-23"
+    },
+    {
+      "name": "ling-3.0-flash-fin",
+      "to": "glm-5.3-flash",
+      "since": "2026-12-23"
+    },
+    {
+      "name": "inclusionai/ling-3.0-flash-vl",
+      "to": "z-ai/glm-5.3-flash",
+      "since": "2026-12-23"
+    },
+    {
+      "name": "ling-3.0-flash-vl",
+      "to": "glm-5.3-flash",
+      "since": "2026-12-23"
+    },
+    {
       "name": "nokeepai/inkling-2-mini-unbound-v3",
       "to": "thinkingmachines/inkling-2-mini-uncensored",
       "since": "2026-11-29"
@@ -12107,7 +11990,6 @@
         "glm-5.3-flash-uncensored",
         "mimo-v2.6-flash-uncensored",
         "deepseek-v4.1-flash",
-        "ling-3.0-flash",
         "glm-5.3",
         "glm-5.2",
         "deepseek-v4-pro",
@@ -12131,7 +12013,6 @@
         "gpt-oss-120b",
         "gpt-oss-20b",
         "qwen3.5-9b",
-        "ling-3.0-flash-vl",
         "muse-glimmer-30b",
         "llama-4-scout",
         "deepseek-v4-flash",

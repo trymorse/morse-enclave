@@ -69,6 +69,7 @@ const (
 	routesDataWouldLoad
 	routesDataRecheckPanicked
 	privacyVeilUnavailable
+	privacyVeilScanned
 	privacyVeilRefused
 	privacyFilterLabelUnknown
 	privacyVeilReplyScans
@@ -126,6 +127,7 @@ var messages = [...]struct {
 	routesDataRecheckPanicked: {"routes re-check panicked (log mode), serving the image's own", slog.LevelError},
 	// Once a minute, never per request: a line timed to one request would tell the host it held a detail.
 	privacyVeilUnavailable:    {"privacy veil unavailable", slog.LevelWarn},
+	privacyVeilScanned:        {"privacy veil scanned", slog.LevelInfo},
 	privacyVeilRefused:        {"privacy veil refused", slog.LevelInfo},
 	privacyFilterLabelUnknown: {"privacy filter label unknown", slog.LevelWarn},
 	privacyVeilReplyScans:     {"privacy veil reply scans", slog.LevelInfo},
@@ -537,11 +539,15 @@ func (l *logger) privacyFilterLabelsUnknown(n int) {
 
 func (l *logger) privacyVeilFailures(counts map[worker.VeilFailed]int) {
 	inOrder := func(a, b worker.VeilFailed) int {
-		return cmp.Or(cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.FilterStatus, b.FilterStatus))
+		return cmp.Or(cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.FilterStatus, b.FilterStatus), cmp.Compare(a.FilterCode, b.FilterCode))
 	}
 	for _, failed := range slices.SortedFunc(maps.Keys(counts), inOrder) {
-		l.log(privacyVeilUnavailable, fields{Reason: failed.Reason.String(), Status: failed.FilterStatus, Count: counts[failed]})
+		l.log(privacyVeilUnavailable, fields{Reason: failed.Reason.String(), Status: failed.FilterStatus, VendorCode: failed.FilterCode.String(), Count: counts[failed]})
 	}
+}
+
+func (l *logger) privacyVeilScanned(n int) {
+	l.log(privacyVeilScanned, fields{Count: n})
 }
 
 func (l *logger) privacyVeilReplyScans(r worker.ReplyScans) {

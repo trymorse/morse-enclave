@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/privacyveil"
 	"morse/backend/internal/upstream"
 )
@@ -36,9 +37,36 @@ func NewFilter(baseURL, apiKey string, pinned *http.Client, gate Gate, sealTo fu
 	return &Filter{endpoint: upstream.Endpoint{BaseURL: baseURL, Auth: upstream.Bearer(apiKey), HTTP: pinned, Refuse: refuseRedaction}, gate: gate, sealTo: sealTo}
 }
 
-// refuseRedaction names the status alone: the filter's error body can quote the text it was sent.
+// why: the filter's error body can quote the chat, so refuseRedaction extracts only a fixed refusal code and drops every other byte.
 func refuseRedaction(r upstream.Reply) error {
-	return privacyveil.FilterRefused{Status: r.Status}
+	var code privacyveil.FilterCode
+	if r.BodyErr == nil {
+		code = filterRefusalCode(r.Body)
+	}
+	return privacyveil.FilterRefused{Status: r.Status, Code: code}
+}
+
+func filterRefusalCode(body []byte) privacyveil.FilterCode {
+	if code := privacyveil.ParseFilterCode(apierr.VendorCodeToLog(body)); code != privacyveil.FilterCodeNone {
+		return code
+	}
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+			Type string `json:"type"`
+		} `json:"error"`
+		Code string `json:"code"`
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(body, &envelope) != nil {
+		return privacyveil.FilterCodeNone
+	}
+	for _, candidate := range []string{envelope.Error.Code, envelope.Error.Type, envelope.Code, envelope.Type} {
+		if code := privacyveil.ParseFilterCode(candidate); code != privacyveil.FilterCodeNone {
+			return code
+		}
+	}
+	return privacyveil.FilterCodeNone
 }
 
 func (f *Filter) Redact(ctx context.Context, text string) (privacyveil.Redaction, error) {

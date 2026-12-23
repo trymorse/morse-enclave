@@ -45,6 +45,7 @@ type PrivacyVeil struct {
 
 	mu         sync.Mutex
 	scanning   int
+	scanned    int
 	failures   map[VeilFailed]int
 	heldIn     map[string]int
 	unknown    int
@@ -101,6 +102,20 @@ func (p *PrivacyVeil) admit(n int) (release func(), ok bool) {
 		p.scanning -= n
 		p.mu.Unlock()
 	}, true
+}
+
+func (p *PrivacyVeil) recordScan() {
+	p.mu.Lock()
+	p.scanned++
+	p.mu.Unlock()
+}
+
+func (p *PrivacyVeil) Scanned() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := p.scanned
+	p.scanned = 0
+	return n
 }
 
 func (p *PrivacyVeil) failed(f VeilFailed) {
@@ -307,6 +322,19 @@ func (f VeilFailure) FilterFailed() bool {
 type VeilFailed struct {
 	Reason       VeilFailure
 	FilterStatus int
+	FilterCode   privacyveil.FilterCode
+}
+
+func (f VeilFailed) retryable() bool {
+	switch f.Reason {
+	case VeilOverloaded, VeilTimeout:
+		return true
+	case VeilUnreachable:
+		return f.FilterStatus == 0 || f.FilterStatus >= http.StatusInternalServerError || (f.FilterStatus == http.StatusTooManyRequests && f.FilterCode.Retryable())
+	case VeilOK, VeilUnattested, VeilMalformed, VeilSelfCheck, VeilFailedOther, VeilTooLarge, VeilCut:
+		return false
+	}
+	return false
 }
 
 func (f VeilFailure) String() string { return veilFailureNames.String(f) }
@@ -458,7 +486,7 @@ func (o *openedChat) applyVeil(ctx context.Context, w *InProcess, rw http.Respon
 		m.Failed, m.Millis = f, w.now().Sub(started).Milliseconds()
 		pv.failed(failed)
 		refusal := ErrVeilUnavailable
-		if f == VeilOverloaded || f == VeilUnreachable || f == VeilTimeout {
+		if failed.retryable() {
 			rw.Header().Set("Retry-After", "5")
 		}
 		apierr.WriteError(rw, refusal)
@@ -493,6 +521,9 @@ func (o *openedChat) applyVeil(ctx context.Context, w *InProcess, rw http.Respon
 	o.call.Request, v.veil, m.Millis = veiled, veil, w.now().Sub(started).Milliseconds()
 	o.veilMeasure = m
 	o.veilEntities = len(veil.Entities())
+	if len(v.pieces) > 0 {
+		pv.recordScan()
+	}
 	rw.Header().Set(HeaderPrivacyVeil, v.header())
 	return Measured{}, false
 }
@@ -509,7 +540,7 @@ func scanFailure(err error, ctx, scanCtx context.Context) VeilFailed {
 		return VeilFailed{Reason: VeilTimeout}
 	}
 	refused, _ := errors.AsType[privacyveil.FilterRefused](err)
-	return VeilFailed{Reason: VeilUnreachable, FilterStatus: refused.Status}
+	return VeilFailed{Reason: VeilUnreachable, FilterStatus: refused.Status, FilterCode: refused.Code}
 }
 
 func (o *openedChat) keepReply(w *InProcess, rv *replyVeil) {

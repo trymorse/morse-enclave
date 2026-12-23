@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"morse/backend/internal/enum"
 )
 
 // A Filter finds personal details in text. Redact's spans are at byte offsets into the text it was given.
@@ -40,9 +42,65 @@ var (
 	ErrMalformed = errors.New("privacyveil: the filter's reply is malformed")
 )
 
-type FilterRefused struct{ Status int }
+type FilterCode uint8
+
+const (
+	FilterCodeNone FilterCode = iota
+	FilterInsufficientQuota
+	FilterCreditBalanceExhausted
+	FilterRateLimitExceeded
+	FilterRateLimitError
+	FilterInvalidAPIKey
+	FilterAuthenticationError
+	FilterOverloadedError
+	FilterServerOverloaded
+)
+
+var filterCodeNames = enum.Names[FilterCode]{
+	FilterInsufficientQuota:      "insufficient_quota",
+	FilterCreditBalanceExhausted: "credit_balance_exhausted",
+	FilterRateLimitExceeded:      "rate_limit_exceeded",
+	FilterRateLimitError:         "rate_limit_error",
+	FilterInvalidAPIKey:          "invalid_api_key",
+	FilterAuthenticationError:    "authentication_error",
+	FilterOverloadedError:        "overloaded_error",
+	FilterServerOverloaded:       "server_is_overloaded",
+}
+
+func ParseFilterCode(raw string) FilterCode {
+	code, ok := filterCodeNames.Parse(raw)
+	if !ok {
+		return FilterCodeNone
+	}
+	return code
+}
+
+func (c FilterCode) String() string {
+	if c == FilterCodeNone {
+		return ""
+	}
+	return filterCodeNames.String(c)
+}
+
+func (c FilterCode) Retryable() bool {
+	switch c {
+	case FilterRateLimitExceeded, FilterRateLimitError, FilterOverloadedError, FilterServerOverloaded:
+		return true
+	case FilterCodeNone, FilterInsufficientQuota, FilterCreditBalanceExhausted, FilterInvalidAPIKey, FilterAuthenticationError:
+		return false
+	}
+	return false
+}
+
+type FilterRefused struct {
+	Status int
+	Code   FilterCode
+}
 
 func (r FilterRefused) Error() string {
+	if r.Code != FilterCodeNone {
+		return fmt.Sprintf("privacyveil: the filter answered %d %s", r.Status, r.Code)
+	}
 	return fmt.Sprintf("privacyveil: the filter answered %d", r.Status)
 }
 

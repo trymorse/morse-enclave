@@ -21,6 +21,18 @@ func postSealed(ctx context.Context, endpoint upstream.Endpoint, key [32]byte, p
 	}
 	header.Set(ehbp.HeaderEncapsulatedKey, sealed.EncapsulatedHex())
 	header.Set("Content-Type", "application/json")
+	endpoint.OpenRefusal = func(r upstream.Reply) []byte {
+		opener, err := sealed.Reply(r.Header.Get(ehbp.HeaderResponseNonce))
+		if err != nil {
+			// why: a refusal before the enclave opens the request, such as a 401, 402, 422 key-config or 429 key cap, arrives in the clear.
+			return r.Body
+		}
+		plain, err := opener.OpenAll(bytes.NewReader(r.Body))
+		if err != nil {
+			return nil
+		}
+		return plain
+	}
 	reply, err := endpoint.Call(ctx, upstream.Request{Method: http.MethodPost, Path: path, Header: header, Body: wire}, limit)
 	switch {
 	case err != nil:
