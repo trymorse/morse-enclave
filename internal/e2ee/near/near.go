@@ -23,7 +23,7 @@ const (
 	ProtocolV3        = "near-ed25519-v3"
 )
 
-var RequestHeaders = [...]string{HeaderSigningAlgo, HeaderClientKey, HeaderModelKey, HeaderVersion, HeaderAllFields}
+var RequestHeaders = [...]string{HeaderSigningAlgo, HeaderClientKey, HeaderModelKey, HeaderVersion, HeaderAllFields, HeaderKeyMode, HeaderMaxOutput}
 
 type Params struct {
 	Client ed25519.PublicKey
@@ -32,9 +32,9 @@ type Params struct {
 }
 
 var (
-	ErrHeaderMissing  = &e2ee.Error{Type: "e2ee_header_missing", Message: "NEAR E2EE needs X-Signing-Algo, X-Client-Pub-Key, X-Model-Pub-Key, X-Encryption-Version, and X-Encrypt-All-Fields."}
+	ErrHeaderMissing  = &e2ee.Error{Type: "e2ee_header_missing", Message: "NEAR E2EE needs X-Signing-Algo, X-Client-Pub-Key, X-Model-Pub-Key, and X-Encryption-Version, then X-Encrypt-All-Fields on version 3 or X-Key-Mode and X-Near-Max-Output-Tokens on version 4."}
 	ErrInvalidAlgo    = &e2ee.Error{Type: "e2ee_invalid_algo", Message: "X-Signing-Algo must be ed25519. This proxy does not serve NEAR's ecdsa encryption."}
-	ErrInvalidVersion = &e2ee.Error{Type: "e2ee_invalid_version", Message: "X-Encryption-Version must be 3. Version 2 does not bind the reply key to the request, and without the header NEAR selects version 1, so this proxy serves neither."}
+	ErrInvalidVersion = &e2ee.Error{Type: "e2ee_invalid_version", Message: "X-Encryption-Version must be 3 or 4. Version 2 does not bind the reply key to the request, and without the header NEAR selects version 1, so this proxy serves neither."}
 	ErrPartialFields  = &e2ee.Error{Type: "e2ee_all_fields_required", Message: "X-Encrypt-All-Fields must be true or left out."}
 	ErrInvalidKey     = &e2ee.Error{Type: "e2ee_invalid_public_key", Message: "X-Client-Pub-Key and X-Model-Pub-Key must each be an ed25519 public key in 64 hexadecimal characters."}
 )
@@ -44,10 +44,15 @@ var (
 // bytes forwarded.
 func PromptComment(sealed string) []byte { return []byte(": wm-prompt " + sealed + "\n") }
 
-// why: web, core and mobile readers match e2ee_protocol to v2's name, so it stays while e2ee_protocols lists v3 alone.
-var Scheme = &chat.Scheme{Name: Protocol, Version: Version, Protocols: []string{ProtocolV3}, Headers: []string{HeaderSigningAlgo, HeaderClientKey, HeaderModelKey, HeaderVersion, HeaderAllFields}, Parse: parse, ErrHeaderMissing: ErrHeaderMissing, Vendor: "NEAR", ProviderRule: "is forwarded verbatim and may carry no provider field"}
+// why: web, core and mobile readers match e2ee_protocol to v2's name, so it stays while e2ee_protocols lists the
+// versions served.
+var Scheme = &chat.Scheme{Name: Protocol, Version: Version, Protocols: []string{ProtocolV3, ProtocolV4}, Headers: RequestHeaders[:], Parse: parse, ErrHeaderMissing: ErrHeaderMissing, Vendor: "NEAR", ProviderRule: "is forwarded verbatim and may carry no provider field"}
 
 func parse(get func(name string) string) (chat.E2EE, bool, error) {
+	if get(HeaderVersion) == VersionV4 && strings.EqualFold(get(HeaderSigningAlgo), "ed25519") {
+		params, err := parseV4(get)
+		return params, true, err
+	}
 	params, sealed, err := ParseHeaders(get)
 	return params, sealed, err
 }
@@ -64,6 +69,9 @@ func ParseHeaders(get func(name string) string) (params Params, sealed bool, err
 	}
 	if all := get(HeaderAllFields); all != "" && !strings.EqualFold(all, "true") {
 		return Params{}, true, ErrPartialFields
+	}
+	if get(HeaderKeyMode) != "" {
+		return Params{}, true, ErrInvalidKeyMode
 	}
 	if get(HeaderClientKey) == "" || get(HeaderModelKey) == "" {
 		return Params{}, true, ErrHeaderMissing

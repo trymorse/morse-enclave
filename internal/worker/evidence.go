@@ -43,17 +43,31 @@ type v3Attester interface {
 	AttestV3(ctx context.Context, nonce string, code bool) (chat.Attestation, error)
 }
 
+type perServerAttester interface {
+	AttestPerServer(ctx context.Context, nonce string) (chat.Attestation, error)
+}
+
+func attestAs(ctx context.Context, by chat.Attester, nonce string, f Format) (chat.Attestation, error) {
+	switch f {
+	case FormatReport:
+	case FormatV3, FormatV3Code:
+		if bound, ok := by.(v3Attester); ok {
+			return bound.AttestV3(ctx, nonce, f == FormatV3Code)
+		}
+	case FormatPerServer:
+		if servers, ok := by.(perServerAttester); ok {
+			return servers.AttestPerServer(ctx, nonce)
+		}
+	}
+	return by.Attest(ctx, nonce)
+}
+
 func (w *InProcess) Attest(ctx context.Context, v Vendor, nonce string, f Format) (chat.Attestation, error) {
 	by, err := w.attesterOf(v)
 	if err != nil {
 		return chat.Attestation{}, err
 	}
-	var att chat.Attestation
-	if bound, ok := by.(v3Attester); ok && f != FormatReport {
-		att, err = bound.AttestV3(ctx, nonce, f == FormatV3Code)
-	} else {
-		att, err = by.Attest(ctx, nonce)
-	}
+	att, err := attestAs(ctx, by, nonce, f)
 	source := attestation.Vendors().Source
 	att.VendorPins = &chat.VendorPins{Sequence: source.Sequence, StatementSHA256: source.StatementSHA256}
 	if source.Embedded() {

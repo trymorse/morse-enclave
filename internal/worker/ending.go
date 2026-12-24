@@ -74,6 +74,21 @@ func endingOf(ctx context.Context, writeErr, callErr error) ending {
 	return verdictOf(callErr)
 }
 
+// why: once reply bytes went out, a mid-stream refusal (such as a version 4 stream cut past its claimed limit without
+// usage) still did work and must bill what was delivered rather than settle at 0.
+func chatEnding(ctx context.Context, got served, rw *replyWriter) ending {
+	end := endingOf(ctx, got.writeErr, got.callErr)
+	if got.attempts.Refused {
+		// The retry loop held a busy refusal, which Anthropic sends inside a 200 stream with no status, so no
+		// upstream.Refused names it.
+		end = verdictOf(got.callErr)
+	}
+	if end == rejected && rw.phase() == bodyBegun {
+		return failed
+	}
+	return end
+}
+
 func verdictOf(callErr error) ending {
 	var refusal apierr.Error
 	switch {

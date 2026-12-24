@@ -463,6 +463,9 @@ func (r chatRoute) sealedHexBytes(req *chat.Request) int {
 	if r.speaks == nil {
 		return 0
 	}
+	if n := req.SealedHex(); n > 0 {
+		return n
+	}
 	msgs, err := req.Messages()
 	if err != nil {
 		return 0

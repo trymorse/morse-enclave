@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -92,5 +95,122 @@ func TestRecordedNearV3AADAndSealedVector(t *testing.T) {
 		if got, err := open(recordedKey(t), recordedV3Sealed, aad); err == nil {
 			t.Errorf("%s: open = %q, want error", name, got)
 		}
+	}
+}
+
+type recordedV4Frame struct {
+	Kind       FrameKind       `json:"frame_kind"`
+	Seq        uint64          `json:"chunk_seq"`
+	Final      bool            `json:"is_final"`
+	AAD        string          `json:"aad_hex"`
+	Plaintext  json.RawMessage `json:"plaintext"`
+	Ciphertext string          `json:"ciphertext_hex"`
+}
+
+type recordedV4Chat struct {
+	Stream     bool            `json:"stream"`
+	Inner      json.RawMessage `json:"inner_json"`
+	AAD        string          `json:"aad_hex"`
+	Ciphertext string          `json:"ciphertext_hex"`
+}
+
+type recordedV4 struct {
+	Padme []struct {
+		Input    int `json:"input"`
+		Request  int `json:"req_padded"`
+		Response int `json:"resp_padded"`
+	} `json:"padme_cases"`
+	ServerSeed string          `json:"model_private_key_hex"`
+	Client     string          `json:"client_public_key_header_hex"`
+	Model      string          `json:"model"`
+	UnixSecs   int64           `json:"unix_secs"`
+	Request    recordedV4Chat  `json:"request"`
+	Response   recordedV4Frame `json:"json_response"`
+	StreamChat recordedV4Chat  `json:"stream_request"`
+	SSE        struct {
+		Events []recordedV4Frame `json:"events"`
+		End    recordedV4Frame   `json:"end"`
+		Abort  recordedV4Frame   `json:"abort"`
+	} `json:"sse"`
+}
+
+func fromHex(t *testing.T, s string) []byte {
+	t.Helper()
+	raw, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func sameJSON(t *testing.T, got, want []byte) {
+	t.Helper()
+	var g, w any
+	if err := json.Unmarshal(got, &g); err != nil {
+		t.Fatalf("%q: %v", got, err)
+	}
+	if err := json.Unmarshal(want, &w); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(g, w) {
+		t.Errorf("opened %s, want %s", got, want)
+	}
+}
+
+func (v recordedV4) open(t *testing.T, c recordedV4Chat) *Exchange {
+	t.Helper()
+	key := ed25519.NewKeyFromSeed(fromHex(t, v.ServerSeed))
+	inner, sealedAt, x, err := Asked{Client: fromHex(t, v.Client), Model: v.Model, Stream: c.Stream}.OpenChat(key, c.Ciphertext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, inner, c.Inner)
+	if sealedAt.Unix() != v.UnixSecs {
+		t.Errorf("sealed at %d, want %d", sealedAt.Unix(), v.UnixSecs)
+	}
+	if got := hex.EncodeToString(x.requestAAD()); got != c.AAD {
+		t.Errorf("request AAD %s, want %s", got, c.AAD)
+	}
+	return x
+}
+
+// why: The ask is that a chat sealed to one server's own key opens there, so both ends are held to NEAR's own vectors.
+func TestNearsVersion4VectorsOpenAsNearSealedThem(t *testing.T) {
+	raw, err := os.ReadFile("testdata/v4.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v recordedV4
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range v.Padme {
+		if req, resp := paddedLen(c.Input, requestBlock), paddedLen(c.Input, replyBlock); req != c.Request || resp != c.Response {
+			t.Errorf("%d bytes pad to %d and %d, want %d and %d", c.Input, req, resp, c.Request, c.Response)
+		}
+	}
+	whole := v.open(t, v.Request)
+	got, err := whole.OpenReply([]byte(`{"encrypted_response":"` + v.Response.Ciphertext + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, got, v.Response.Plaintext)
+
+	stream := v.open(t, v.StreamChat)
+	for _, e := range v.SSE.Events {
+		got, err := stream.OpenReply([]byte(`{"encrypted_event":"` + e.Ciphertext + `"}`))
+		if err != nil {
+			t.Fatalf("event %d: %v", e.Seq, err)
+		}
+		sameJSON(t, got, e.Plaintext)
+	}
+	if err := stream.Ended(); err == nil {
+		t.Error("a stream without its sealed end counts as whole")
+	}
+	if got, err := stream.OpenReply([]byte(`{"encrypted_end":"` + v.SSE.End.Ciphertext + `"}`)); err != nil || got != nil {
+		t.Fatalf("the sealed end: %q, %v", got, err)
+	}
+	if err := stream.Ended(); err != nil {
+		t.Error(err)
 	}
 }

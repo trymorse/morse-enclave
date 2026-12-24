@@ -90,8 +90,6 @@ type VendorPinsLag struct {
 	Behind time.Duration `json:"behind"`
 }
 
-// Format is the attestation document a client asked for. Only a Tinfoil route reads it, and it serves its v3
-// document for each, keeping the router's sigstore-code collateral only for FormatV3Code.
 type Format uint8
 
 const (
@@ -100,6 +98,7 @@ const (
 	FormatV3
 	// FormatV3Code is the v3 document with the router's sigstore-code collateral kept.
 	FormatV3Code
+	FormatPerServer
 )
 
 // Framing is what the proxy puts around a chat once it checked the caller may have it: a launch character's
@@ -222,11 +221,14 @@ type ChatAdmission struct {
 	// its hold leave them out; PromptSize keeps them, since it bounds what a smaller host must carry.
 	PinBytes int `json:",omitempty"`
 	// why: Phala and NEAR send sealed message text as hex, so the hold and prompt bound decode it before sizing tokens.
-	SealedHexBytes     int `json:",omitempty"`
-	Attachments        int `json:",omitempty"`
-	AttachmentBytes    int `json:",omitempty"`
-	VideoClips         int `json:",omitempty"`
-	VideoTokensPerClip int `json:",omitempty"`
+	SealedHexBytes int `json:",omitempty"`
+	// why: NEAR version 4 seals the whole request including max_tokens, so settlement bills the vendor count or delivered
+	// events even past the claimed hold.
+	Enveloped          bool `json:",omitempty"`
+	Attachments        int  `json:",omitempty"`
+	AttachmentBytes    int  `json:",omitempty"`
+	VideoClips         int  `json:",omitempty"`
+	VideoTokensPerClip int  `json:",omitempty"`
 	// why: the proxy logs these setting names on a refused chat's line, so they stay empty for a sealed chat and one
 	// opened in the enclave, whose body the proxy never saw, and carry no value.
 	SettingNames []string `json:",omitempty"`

@@ -32,6 +32,7 @@ type Request struct {
 	messages     func() ([]Message, error)
 	summary      messageSummary
 	hasNonASCII  bool
+	sealedHex    int
 
 	excludesReasoning bool
 }

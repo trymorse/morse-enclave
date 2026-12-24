@@ -1,6 +1,7 @@
 package near_test
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	crand "crypto/rand"
 	"encoding/hex"
@@ -8,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"morse/backend/internal/e2ee/near"
 )
@@ -152,5 +155,100 @@ func TestSeededNearSealingRefusesToolsAndCallsItCannotSeal(t *testing.T) {
 	}
 	if _, err := near.SealCalls(json.RawMessage(`[{"id":"ok","type":"function","function":{"name":"a","arguments":"{}"}}]`), failSealer); err == nil {
 		t.Fatal("SealCalls swallowed sealer error")
+	}
+}
+
+type sealedReply struct {
+	client  ed25519.PublicKey
+	server  ed25519.PrivateKey
+	asked   *near.Exchange
+	objects []string
+	events  []string
+}
+
+func sealReply(t *testing.T, rng *rand.Rand, events int) sealedReply {
+	t.Helper()
+	client, _, _ := ed25519.GenerateKey(crand.Reader)
+	public, server, _ := ed25519.GenerateKey(crand.Reader)
+	r := sealedReply{client: client, server: server}
+	chat := []byte(fmt.Sprintf(`{"model":"m","stream":true,"messages":[{"role":"user","content":%q}]}`, randomText(rng)))
+	sealed, asked, err := near.Asked{Client: client, Model: "m", Stream: true}.SealChat(public, chat, time.Unix(1796050000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.asked = asked
+	opened, _, answering, err := near.Asked{Client: client, Model: "m", Stream: true}.OpenChat(server, sealed)
+	if err != nil || !bytes.Equal(opened, chat) {
+		t.Fatalf("the server opened %q, %v; want %q", opened, err, chat)
+	}
+	frame := func(field string, kind near.FrameKind, plain string) {
+		sealed, err := answering.SealFrame(kind, []byte(plain))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.objects = append(r.objects, `{"`+field+`":"`+sealed+`"}`)
+	}
+	for range events {
+		event := fmt.Sprintf(`{"choices":[{"delta":{"content":%q}}]}`, randomText(rng))
+		r.events = append(r.events, event)
+		frame("encrypted_event", near.FrameEvent, event)
+	}
+	frame("encrypted_end", near.FrameEnd, fmt.Sprintf(`{"chunk_count":%d}`, events))
+	return r
+}
+
+func randomText(rng *rand.Rand) string {
+	const letters = "ab \n\"\\é漢🌍"
+	runes := []rune(letters)
+	out := make([]rune, rng.IntN(400))
+	for i := range out {
+		out[i] = runes[rng.IntN(len(runes))]
+	}
+	return string(out)
+}
+
+func (r sealedReply) opens(order []int) ([]string, bool) {
+	x := *r.asked
+	var got []string
+	for _, i := range order {
+		plain, err := x.OpenReply([]byte(r.objects[i]))
+		if err != nil {
+			return nil, false
+		}
+		if plain != nil {
+			got = append(got, string(plain))
+		}
+	}
+	return got, x.Ended() == nil
+}
+
+func everyOrder(objects, longest int, visit func(order []int)) {
+	var walk func(order []int)
+	walk = func(order []int) {
+		visit(order)
+		if len(order) == longest {
+			return
+		}
+		for i := range objects {
+			walk(append(slices.Clone(order), i))
+		}
+	}
+	walk(nil)
+}
+
+// why: The ask is a reply only the checked server wrote. A gateway between it and the client could drop, repeat or move
+func TestSeededAVersion4ReplyOpensOnlyWholeAndInTheOrderItWasSealed(t *testing.T) {
+	rng := rand.New(rand.NewPCG(8983, 4))
+	for events := range 5 {
+		r := sealReply(t, rng, events)
+		whole := []int{0, 1, 2, 3, 4}[:len(r.objects)]
+		if got, ok := r.opens(whole); !ok || !slices.Equal(got, r.events) {
+			t.Fatalf("%d events opened as %q whole %t, want %q", events, got, ok, r.events)
+		}
+		everyOrder(len(r.objects), len(r.objects)+1, func(order []int) {
+			if _, ok := r.opens(order); ok && !slices.Equal(order, whole) {
+				t.Errorf("%d events: the order %v opened as a whole reply", events, order)
+			}
+		})
 	}
 }

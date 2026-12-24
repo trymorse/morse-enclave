@@ -82,7 +82,10 @@ var (
 
 func (u Verbatim) admit(o *openedChat, _ chat.Cast) error {
 	if o.protocol.scheme.SealsBody {
-		return u.admitSealedBody(o)
+		return u.admitSealedBody(o, o.call.Size())
+	}
+	if _, whole := o.protocol.params.(chat.Enveloped); whole {
+		return u.admitSealedBody(o, hex.DecodedLen(o.call.SealedHex()))
 	}
 	asked, err := admitVerbatim(u.Route, o.first.MaxOutputTokens, o.protocol.params, o.call.Request)
 	if err != nil {
@@ -122,7 +125,7 @@ func (u Verbatim) admit(o *openedChat, _ chat.Cast) error {
 // admitSealedBody admits a request whose body is sealed whole, from its clear headers: the worker can check
 // neither the body's fields nor put a character's prompt in front of it, and the upstream refuses a body that
 // names another model than the header the route checks.
-func (u Verbatim) admitSealedBody(o *openedChat) error {
+func (u Verbatim) admitSealedBody(o *openedChat, promptBytes int) error {
 	switch {
 	case o.writing != nil:
 		return errExamplesSealed
@@ -136,7 +139,7 @@ func (u Verbatim) admitSealedBody(o *openedChat) error {
 	if err := u.Route.Check(o.call.Request); err != nil {
 		return bodyRefusal(err)
 	}
-	o.asked, o.promptBytes = limit, o.call.Size()
+	o.asked, o.promptBytes = limit, promptBytes
 	return nil
 }
 
@@ -293,7 +296,7 @@ func (rw *relayWriter) reply(events int) measure.Reply {
 var (
 	errE2EEContentNotEncrypted = apierr.Invalid(http.StatusBadRequest, "e2ee_content_not_encrypted", "Every message must carry only role and content, and content must be one ciphertext string sealed under the version you asked for.")
 	errE2EEOutputLimitRequired = apierr.Invalid(http.StatusBadRequest, "e2ee_output_limit_required", "On e2ee models, set max_tokens or max_completion_tokens to a positive integer, because the proxy forwards the body verbatim and cannot add a limit, so the upstream's own default would govern how much it generates.")
-	errCharacterSealedBody     = apierr.Invalid(http.StatusBadRequest, "character_unsealable", "This e2ee model seals the whole request on the device, so the proxy can't put a character's prompt in front of it. Chat with the character on another e2ee model.")
+	errCharacterSealedBody     = apierr.Invalid(http.StatusBadRequest, "character_unsealable", "This e2ee model seals the whole request on the device, so the proxy can't put a character's prompt in front of it. On a NEAR model, seal the chat with X-Encryption-Version 3; otherwise chat with the character on another e2ee model.")
 	ErrE2EENotApplied          = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "e2ee_not_applied", Message: "The upstream did not confirm end-to-end encryption, so the proxy withheld its reply."}
 )
 

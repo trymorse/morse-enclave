@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"morse/backend/internal/billing/measure"
+	"morse/backend/internal/chat"
 	"morse/backend/internal/upstream"
 )
 
@@ -56,8 +57,9 @@ func newCutRecord(emit func(CutEvent), model string, p protocol) *cutRecord {
 		return nil
 	}
 	seal := "none"
+	_, enveloped := p.params.(chat.Enveloped)
 	switch {
-	case p.scheme != nil && p.scheme.SealsBody:
+	case enveloped, p.scheme != nil && p.scheme.SealsBody:
 		seal = "body"
 	case p.scheme != nil:
 		seal = "fields"

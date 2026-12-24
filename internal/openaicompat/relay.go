@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"hash"
 	"io"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"slices"
 
 	"morse/backend/internal/aci"
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/capped"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/completions"
@@ -142,7 +144,7 @@ func (r *Relay) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 		_, err := w.Write(frame)
 		return err
 	}
-	g := gate{sealed: sealed}
+	g := gate{sealed: sealed, stream: c.Stream}
 	if !c.Stream {
 		body, err := capped.ReadAll(body, MaxCompletionBody)
 		if err != nil {
@@ -151,20 +153,27 @@ func (r *Relay) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 		if !g.passes(body) {
 			return chat.Replied{}, chat.ErrUnsealedReply
 		}
+		var peek usagePeek
+		json.Unmarshal(body, &peek)
+		var usage chat.Usage
+		if peek.Usage != nil {
+			usage = peek.Usage.Domain()
+		}
+		if err := checkWholeReply(claimedLimit(sealed), usage); err != nil {
+			return chat.Replied{Usage: usage, UnknownFields: g.unknown}, err
+		}
 		if err := write(body, body); err != nil {
 			return chat.Replied{}, err
 		}
-		var peek usagePeek
-		json.Unmarshal(body, &peek)
-		replied := chat.Replied{UnknownFields: g.unknown, Prove: r.proof(resp.Header, peek.ID, read)}
-		if peek.Usage != nil {
-			replied.Usage = peek.Usage.Domain()
-		}
-		return replied, nil
+		return chat.Replied{Usage: usage, UnknownFields: g.unknown, Prove: r.proof(resp.Header, peek.ID, read)}, nil
 	}
-	var tap usageTap
+	tap := usageTap{claimed: claimedLimit(sealed)}
 	err = relayGated(body, &g, write, &tap)
-	return chat.Replied{Usage: tap.last, Events: tap.events, UnknownFields: g.unknown, Prove: r.proof(resp.Header, tap.id, read)}, err
+	var prove func(context.Context) (chat.ProvenReceipt, error)
+	if err == nil {
+		prove = r.proof(resp.Header, tap.id, read)
+	}
+	return chat.Replied{Usage: tap.last, Events: tap.events, UnknownFields: g.unknown, Prove: prove}, err
 }
 
 func (r *Relay) proof(header http.Header, replyID string, body hash.Hash) func(context.Context) (chat.ProvenReceipt, error) {
@@ -190,25 +199,66 @@ type usagePeek struct {
 }
 
 type usageTap struct {
-	id     string
-	last   chat.Usage
-	events int
+	id      string
+	last    chat.Usage
+	events  int
+	claimed int
 }
 
-func (t *usageTap) event(data []byte) (done bool) {
+// why: NEAR holds a version 4 reply to the limit sealed in the chat, and the balance was held for the one beside it. A
+// client that names a smaller one there would run past what it can pay.
+var errPastClaimedLimit = apierr.Invalid(http.StatusBadRequest, "e2ee_output_limit_refused", "The reply ran past the output limit the request names beside its sealed chat, so the proxy ended it. Name the sealed chat's own max_tokens there.")
+
+// why: a whole version 4 reply is one opaque ciphertext, so without a completion count the proxy cannot verify it stayed
+// within the claimed limit or bill its output beyond the untrusted header.
+var errMissingWholeUsage = errors.New("openaicompat: version 4 whole reply omitted completion usage")
+
+// why: without a count in the reply only its events show how long it is, and one token can come as more than one event
+// (a tool call's name, then its arguments), so an honest reply is never near twice its limit.
+const (
+	eventsPerToken = 2
+	extraEvents    = 64
+)
+
+func claimedLimit(sealed chat.E2EE) int {
+	if e, ok := sealed.(chat.Enveloped); ok {
+		return e.OutputLimit()
+	}
+	return 0
+}
+
+func checkWholeReply(claimed int, usage chat.Usage) error {
+	if claimed == 0 {
+		return nil
+	}
+	if usage.CompletionTokens <= 0 {
+		return errMissingWholeUsage
+	}
+	if usage.CompletionTokens > claimed+extraEvents {
+		return errPastClaimedLimit
+	}
+	return nil
+}
+
+func (t *usageTap) checkNext() error {
+	if t.claimed == 0 || t.last.CompletionTokens <= t.claimed+extraEvents && t.events+1 <= eventsPerToken*t.claimed+extraEvents {
+		return nil
+	}
+	return errPastClaimedLimit
+}
+
+func (t *usageTap) observe(data []byte) (done bool, err error) {
 	if isDone(data) {
-		return true
+		return true, nil
 	}
-	t.events++
 	var peek usagePeek
-	if json.Unmarshal(data, &peek) != nil {
-		return false
+	if json.Unmarshal(data, &peek) == nil {
+		if t.id == "" {
+			t.id = peek.ID
+		}
+		if peek.Usage != nil {
+			t.last = peek.Usage.Domain()
+		}
 	}
-	if t.id == "" {
-		t.id = peek.ID
-	}
-	if peek.Usage != nil {
-		t.last = peek.Usage.Domain()
-	}
-	return false
+	return false, t.checkNext()
 }

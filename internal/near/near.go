@@ -1,6 +1,7 @@
 package near
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -25,16 +26,18 @@ import (
 )
 
 const (
-	reportPath    = "/v1/attestation/report"
-	signaturePath = "/v1/signature/"
-	maxReport     = 16 << 20
-	maxSignature  = 1 << 20
+	reportPath     = "/v1/attestation/report"
+	signaturePath  = "/v1/signature/"
+	maxReport      = 16 << 20
+	staleServerKey = "stale_model_key"
+	maxSignature   = 1 << 20
 )
 
 var (
 	receiptID         = regexp.MustCompile(`^(?:[0-9a-f]{32}|chatcmpl-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 	errInvalidReceipt = &chat.InvalidReceiptID{Form: "32 lowercase hexadecimal characters, or chatcmpl- followed by a lowercase UUID"}
 	errKeyRotated     = fmt.Errorf("%w: NEAR no longer holds the pinned model key", apierr.ErrUnattested)
+	errServerKeyStale = fmt.Errorf("%w: no server of the model holds the key the chat was sealed to any more", apierr.ErrUnattested)
 	errInvalidNonce   = &chat.InvalidNonce{Form: "exactly 64 hexadecimal characters for this model, the 32 bytes NEAR binds into its report"}
 )
 
@@ -50,6 +53,12 @@ type Gate interface {
 	Forget(SigningKey)
 }
 
+type PerServerGate interface {
+	Holds(SigningKey) bool
+	Reverify(context.Context) error
+	Wake()
+}
+
 // gpuDeadline bounds NVIDIA's judgment, so a slow NRAS withholds the verdicts instead of holding
 // back NEAR's report, which the client needs either way.
 const gpuDeadline = 10 * time.Second
@@ -61,11 +70,12 @@ type Gateway struct{ upstream.Endpoint }
 type Route struct {
 	openaicompat.Provider
 	Gateway
-	model    string
-	gate     Gate
-	gpu      GPUVerdicts
-	relay    openaicompat.Relay
-	onBehalf openaicompat.Provider
+	model     string
+	gate      Gate
+	perServer PerServerGate
+	gpu       GPUVerdicts
+	relay     openaicompat.Relay
+	onBehalf  openaicompat.Provider
 }
 
 var (
@@ -97,23 +107,77 @@ func New(baseURL, upstreamModel, apiKey string, client *http.Client, gate Gate, 
 	}
 }
 
+func (r *Route) WithPerServer(gate PerServerGate) *Route {
+	r.perServer = gate
+	return r
+}
+
 func (*Route) Speaks() *chat.Scheme { return wire.Scheme }
 
-func (r *Route) Check(req *chat.Request) error { return r.relay.Check(req) }
+func (r *Route) Check(req *chat.Request) error {
+	if req.SealedHex() == 0 {
+		return r.relay.Check(req)
+	}
+	if req.Model != r.model {
+		want, err := json.Marshal(r.model)
+		if err != nil {
+			return err
+		}
+		return &chat.Mismatch{Field: "model", Want: want}
+	}
+	return nil
+}
 
-func (r *Route) heldKey(sealed chat.E2EE) (SigningKey, error) {
+func signingKeyOf(sealed chat.E2EE) (SigningKey, error) {
 	named := sealed.ModelKey()
 	if len(named) != len(SigningKey{}) {
 		return SigningKey{}, fmt.Errorf("near: the request names a %d-byte model key, not an ed25519 one", len(named))
 	}
-	key := SigningKey(named)
+	return SigningKey(named), nil
+}
+
+func (r *Route) heldKey(sealed chat.E2EE) (SigningKey, error) {
+	key, err := signingKeyOf(sealed)
+	if err != nil {
+		return SigningKey{}, err
+	}
 	if !r.gate.Holds(key) {
 		return SigningKey{}, fmt.Errorf("%w: no verified NEAR report lists model key %s", apierr.ErrUnattested, key)
 	}
 	return key, nil
 }
 
+// why: a server that restarts makes a new key, and a client can read it in a report before this gate's next one, so a key
+// the gate doesn't know yet is worth one report before the chat is refused.
+func (r *Route) holdServersKey(ctx context.Context, sealed chat.E2EE) error {
+	key, err := signingKeyOf(sealed)
+	if err != nil {
+		return err
+	}
+	if r.perServer == nil {
+		return fmt.Errorf("%w: this route verifies no server's own key", apierr.ErrUnattested)
+	}
+	if r.perServer.Holds(key) || r.perServer.Reverify(ctx) == nil && r.perServer.Holds(key) {
+		return nil
+	}
+	return fmt.Errorf("%w: no verified NEAR report lists server key %s", apierr.ErrUnattested, key)
+}
+
+func (r *Route) relayToServer(ctx context.Context, c chat.Call, sealed chat.E2EE, begin func(chat.Relayed) io.Writer) (chat.Replied, error) {
+	if err := r.holdServersKey(ctx, sealed); err != nil {
+		return chat.Replied{}, err
+	}
+	replied, err := r.relay.Relay(ctx, c, sealed, begin)
+	if errors.Is(err, errServerKeyStale) {
+		r.perServer.Wake()
+	}
+	return replied, err
+}
+
 func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin func(chat.Relayed) io.Writer) (chat.Replied, error) {
+	if _, ownKey := sealed.(chat.Enveloped); ownKey {
+		return r.relayToServer(ctx, c, sealed, begin)
+	}
 	key, err := r.heldKey(sealed)
 	if err != nil {
 		return chat.Replied{}, err
@@ -178,6 +242,14 @@ func (s sealing) Open(_ string, _ e2ee.ResponseField, sealed string) ([]byte, er
 }
 
 func (r *Route) Attest(ctx context.Context, nonce string) (chat.Attestation, error) {
+	return r.attest(ctx, nonce, r.Report)
+}
+
+func (r *Route) AttestPerServer(ctx context.Context, nonce string) (chat.Attestation, error) {
+	return r.attest(ctx, nonce, r.PerServerReport)
+}
+
+func (r *Route) attest(ctx context.Context, nonce string, fetch func(ctx context.Context, model, nonce string) ([]byte, error)) (chat.Attestation, error) {
 	bound, err := hex.DecodeString(nonce)
 	if err != nil || len(bound) != 32 {
 		return chat.Attestation{}, errInvalidNonce
@@ -185,7 +257,7 @@ func (r *Route) Attest(ctx context.Context, nonce string) (chat.Attestation, err
 	if !r.gate.Ready() {
 		return chat.Attestation{}, apierr.ErrUnattested
 	}
-	report, err := r.Report(ctx, r.model, hex.EncodeToString(bound))
+	report, err := fetch(ctx, r.model, hex.EncodeToString(bound))
 	if err != nil {
 		return chat.Attestation{}, err
 	}
@@ -217,7 +289,17 @@ func (g Gateway) Report(ctx context.Context, model, nonce string) ([]byte, error
 	return g.Object(ctx, reportPath+"?"+query.Encode(), maxReport)
 }
 
+// why: NEAR answers this mode 400 when it is asked for the TLS fingerprint too, so the shared-key report alone binds
+// the connection.
+func (g Gateway) PerServerReport(ctx context.Context, model, nonce string) ([]byte, error) {
+	query := url.Values{"model": {model}, "nonce": {nonce}, "signing_algo": {"ed25519"}, "provider": {"near"}, "key_mode": {wire.PerServer}}
+	return g.Object(ctx, reportPath+"?"+query.Encode(), maxReport)
+}
+
 func refuseSealed(reply upstream.Reply) error {
+	if reply.Status == http.StatusConflict && bytes.Contains(reply.Body, []byte(staleServerKey)) {
+		return errServerKeyStale
+	}
 	if reply.Status == http.StatusMisdirectedRequest {
 		return errKeyRotated
 	}

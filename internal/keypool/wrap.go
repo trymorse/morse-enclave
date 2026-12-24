@@ -173,6 +173,10 @@ type v3Attester interface {
 	AttestV3(ctx context.Context, nonce string, code bool) (chat.Attestation, error)
 }
 
+type perServerAttester interface {
+	AttestPerServer(ctx context.Context, nonce string) (chat.Attestation, error)
+}
+
 type clientSealer interface {
 	SealPromptForClient(sealed chat.E2EE, prompt string) (string, error)
 }
@@ -188,6 +192,7 @@ func WrapVerbatim(pool *Pool, routes []chat.VerbatimRoute) chat.VerbatimRoute {
 	v3, hasV3 := routes[0].(v3Attester)
 	sess, hasSess := routes[0].(chat.Sessioner)
 	seal, hasSeal := routes[0].(clientSealer)
+	servers, hasServers := routes[0].(perServerAttester)
 	switch {
 	case hasSess && hasSeal:
 		return &pooledVerbatimSessionSealer{pooledVerbatim: base, sess: sess, sealer: seal}
@@ -195,6 +200,8 @@ func WrapVerbatim(pool *Pool, routes []chat.VerbatimRoute) chat.VerbatimRoute {
 		return &pooledVerbatimSession{pooledVerbatim: base, sess: sess}
 	case hasV3:
 		return &pooledVerbatimV3{pooledVerbatim: base, v3: v3}
+	case hasServers:
+		return &pooledVerbatimPerServer{pooledVerbatim: base, servers: servers}
 	case hasSeal:
 		return &pooledVerbatimSealer{pooledVerbatim: base, sealer: seal}
 	default:
@@ -292,6 +299,15 @@ type pooledVerbatimV3 struct {
 
 func (v *pooledVerbatimV3) AttestV3(ctx context.Context, nonce string, code bool) (chat.Attestation, error) {
 	return v.v3.AttestV3(ctx, nonce, code)
+}
+
+type pooledVerbatimPerServer struct {
+	*pooledVerbatim
+	servers perServerAttester
+}
+
+func (v *pooledVerbatimPerServer) AttestPerServer(ctx context.Context, nonce string) (chat.Attestation, error) {
+	return v.servers.AttestPerServer(ctx, nonce)
 }
 
 type pooledVerbatimSession struct {

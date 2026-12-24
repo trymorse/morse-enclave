@@ -205,8 +205,8 @@ func (p pollRequest) context(ctx context.Context) (context.Context, context.Canc
 	return context.WithDeadline(ctx, p.Deadline)
 }
 
-// why: WireVersion moves with every field a relay or a worker must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool. 10 is the StoreBuild of the media, job and video read grants, which an older worker would drop and then show a store app pictures nobody read.
-const WireVersion = 10
+// why: WireVersion moves with every field a relay or a worker must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool. 10 is the StoreBuild of the media, job and video read grants, which an older worker would drop and then show a store app pictures nobody read. 11 is ChatAdmission.Enveloped, which an older relay would drop and then cap a NEAR version 4 bill at its claimed hold.
+const WireVersion = 11
 
 const headerWire = "X-Worker-Wire"
 
@@ -222,11 +222,16 @@ type evidenceRequest struct {
 	Nonce string `json:"nonce,omitempty"`
 	V3    bool   `json:"v3,omitempty"`
 	Code  bool   `json:"code,omitempty"`
-	ID    string `json:"id,omitempty"`
+	// why: no WireVersion bump: a worker from before this field serves the report on the shared key, which a client that
+	// asked for servers' own keys refuses.
+	PerServer bool   `json:"per_server,omitempty"`
+	ID        string `json:"id,omitempty"`
 }
 
 func (r evidenceRequest) format() Format {
 	switch {
+	case r.PerServer:
+		return FormatPerServer
 	case r.V3 && r.Code:
 		return FormatV3Code
 	case r.V3:
@@ -236,7 +241,7 @@ func (r evidenceRequest) format() Format {
 }
 
 func attestRequest(v Vendor, nonce string, f Format) evidenceRequest {
-	return evidenceRequest{Vendor: v, Nonce: nonce, V3: f != FormatReport, Code: f == FormatV3Code}
+	return evidenceRequest{Vendor: v, Nonce: nonce, V3: f == FormatV3 || f == FormatV3Code, Code: f == FormatV3Code, PerServer: f == FormatPerServer}
 }
 
 // A report crosses as bytes, not as JSON, so the client gets the gateway's exact bytes back.

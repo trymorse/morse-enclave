@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -278,8 +279,14 @@ var contextOverflowMessages = []*regexp.Regexp{
 }
 
 // why: Morph answers a model it stopped serving with 400 "Model 'morph-ergo' is not served by this endpoint" (Dec 17,
-// 2026), which no request causes and no retry heals, so it names the endpoint gone and the call moves to a backup.
+// 2026), and hosts such as Lyber and Phala answer with 404 and error.type or error.code "model_not_found". Morse only
+// sends configured upstream model names, so neither is caused by the request and both move the call to a backup.
 var unservedModel = regexp.MustCompile(`^Model '[^']*' is not served by this endpoint`)
+
+func isEndpointGone(status int, reply vendorReply) bool {
+	return status == 400 && unservedModel.MatchString(reply.message) ||
+		status == 404 && slices.Contains(reply.codes, "model_not_found")
+}
 
 // why: Novita answers a model its key may not use with 403 {"code":403,"reason":"ACCESS_DENY","message":"access
 // deny","metadata":{"reason":"model: minimax/minimax-m3 access denied"}} (captured 2026-11-23), which no request causes.
@@ -394,7 +401,7 @@ func SanitizedUpstreamError(status int, vendorBody []byte) Error {
 		if status == 400 && reply.overflowsContext() {
 			return ErrContextLengthExceeded
 		}
-		if status == 400 && unservedModel.MatchString(reply.message) {
+		if isEndpointGone(status, reply) {
 			return ErrEndpointGone
 		}
 		if status == 403 && deniedModel.MatchString(reply.denial) {

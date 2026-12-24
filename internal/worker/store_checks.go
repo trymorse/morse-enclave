@@ -69,7 +69,7 @@ func (w *InProcess) screenStore(ctx context.Context, kind promptcheck.Kind, word
 
 // why: some image models draw what a negative prompt names, and one naming clothes asks for nudity as plainly as the
 // prompt could.
-func storeWords(prompt, negative string) string {
+func promptWords(prompt, negative string) string {
 	if negative == "" {
 		return prompt
 	}

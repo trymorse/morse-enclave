@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,7 +19,13 @@ import (
 	"morse/backend/internal/nras"
 )
 
-const nearSigningAlgo = "ed25519"
+const (
+	nearSigningAlgo = "ed25519"
+	nearPerServer   = "ephemeral"
+	// why: nearai/inference-proxy docs/e2ee.md fixes these bytes; a report on a server's own key binds the model's name too,
+	// so the key can't be taken for another model's.
+	nearPerServerDomain = "nearai-ephemeral-ed25519-model-key-v1\x00"
+)
 
 var (
 	ErrNearReport           = errors.New("attestation: the NEAR report is not a gateway attestation with model attestations")
@@ -26,6 +33,7 @@ var (
 	ErrNearTLS              = errors.New("attestation: tls_cert_fingerprint is not a 32-byte SPKI digest")
 	ErrNearModel            = errors.New("attestation: the model attestation is not for the route's upstream model")
 	ErrNearComposeManager   = errors.New("attestation: compose_manager_attestation is not the model TD's quote over its action log")
+	ErrNearKeyMode          = errors.New("attestation: the model attestation is not for a key only its server holds")
 	ErrNearDeployerVariable = errors.New("attestation: the measured app_compose interpolates a variable allowed_envs lets the deployer set outside an environment or label value")
 )
 
@@ -41,6 +49,36 @@ type nearAttestation struct {
 	EventLog       json.RawMessage `json:"event_log"`
 	Info           nearInfo        `json:"info"`
 	TLSFingerprint string          `json:"tls_cert_fingerprint"`
+	KeyMode        string          `json:"key_mode"`
+}
+
+type nearLayout struct {
+	gateway, model func(a nearAttestation, key []byte, model string) ([sha256.Size]byte, []aci.SPKI, error)
+}
+
+var (
+	nearSharedLayout    = nearLayout{gateway: bindsTLS, model: bindsTLS}
+	nearPerServerLayout = nearLayout{gateway: bindsKeyAlone, model: bindsServersKey}
+)
+
+func bindsTLS(a nearAttestation, key []byte, _ string) ([sha256.Size]byte, []aci.SPKI, error) {
+	fingerprint, err := hex.DecodeString(a.TLSFingerprint)
+	if err != nil || len(fingerprint) != sha256.Size {
+		return [sha256.Size]byte{}, nil, fmt.Errorf("%w: %q", ErrNearTLS, a.TLSFingerprint)
+	}
+	return sha256.Sum256(slices.Concat(key, fingerprint)), []aci.SPKI{aci.SPKI(fingerprint)}, nil
+}
+
+func bindsKeyAlone(_ nearAttestation, key []byte, _ string) ([sha256.Size]byte, []aci.SPKI, error) {
+	return [sha256.Size]byte(key), nil, nil
+}
+
+func bindsServersKey(a nearAttestation, key []byte, model string) ([sha256.Size]byte, []aci.SPKI, error) {
+	if a.KeyMode != nearPerServer {
+		return [sha256.Size]byte{}, nil, fmt.Errorf("%w: key_mode %q", ErrNearKeyMode, a.KeyMode)
+	}
+	named := binary.BigEndian.AppendUint32(slices.Concat([]byte(nearPerServerDomain), key), uint32(len(model)))
+	return sha256.Sum256(append(append(named, model...), 0)), nil, nil
 }
 
 type nearInfo struct {
@@ -64,7 +102,7 @@ type nearComposeManager struct {
 
 type NearGateway struct {
 	Workload
-	TLS aci.SPKI
+	TLS []aci.SPKI
 }
 
 type NearComposeManager struct {
@@ -94,6 +132,21 @@ type NearReport struct {
 // VerifyNear judges one NEAR report for the route's upstream model. The gateway TD fails the whole
 // report; each model attestation is judged on its own and refused into Refused.
 func (p Policy) VerifyNear(ctx context.Context, raw []byte, nonce Nonce, model string) (NearReport, error) {
+	return p.verifyNear(ctx, raw, nearAsk{nonce: nonce, model: model, layout: nearSharedLayout, now: p.now()})
+}
+
+func (p Policy) VerifyNearPerServer(ctx context.Context, raw []byte, nonce Nonce, model string) (NearReport, error) {
+	return p.verifyNear(ctx, raw, nearAsk{nonce: nonce, model: model, layout: nearPerServerLayout, now: p.now()})
+}
+
+type nearAsk struct {
+	nonce  Nonce
+	model  string
+	layout nearLayout
+	now    time.Time
+}
+
+func (p Policy) verifyNear(ctx context.Context, raw []byte, ask nearAsk) (NearReport, error) {
 	var r nearReport
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return NearReport{}, fmt.Errorf("%w: %w", ErrNearReport, err)
@@ -101,18 +154,22 @@ func (p Policy) VerifyNear(ctx context.Context, raw []byte, nonce Nonce, model s
 	if len(r.Models) == 0 {
 		return NearReport{}, fmt.Errorf("%w: no model_attestations", ErrNearReport)
 	}
-	now := p.now()
 	address, err := nearKey(r.Gateway.SigningAlgo, r.Gateway.SigningAddress)
 	if err != nil {
 		return NearReport{}, err
 	}
-	gateway, err := p.verifyNearTD(ctx, r.Gateway, address, nonce, now, nearGatewayReviewedInterpolations)
+	bound, tls, err := ask.layout.gateway(r.Gateway, address, ask.model)
 	if err != nil {
 		return NearReport{}, err
 	}
+	td, err := p.verifyNearTD(ctx, r.Gateway, nearReportData(bound, ask.nonce), ask.now, nearGatewayReviewedInterpolations)
+	if err != nil {
+		return NearReport{}, err
+	}
+	gateway := NearGateway{Workload: td, TLS: tls}
 	report := NearReport{Gateway: gateway}
 	for _, m := range r.Models {
-		verified, err := p.verifyNearModel(ctx, m, gateway, nonce, model, now)
+		verified, err := p.verifyNearModel(ctx, m, gateway, ask)
 		if err != nil {
 			report.Refused = append(report.Refused, Refusal{EndpointID: strings.ToLower(m.SigningPublicKey), Err: err})
 			continue
@@ -122,7 +179,7 @@ func (p Policy) VerifyNear(ctx context.Context, raw []byte, nonce Nonce, model s
 	return report, nil
 }
 
-func (p Policy) verifyNearModel(ctx context.Context, m nearModelAttestation, gateway NearGateway, nonce Nonce, model string, now time.Time) (NearModel, error) {
+func (p Policy) verifyNearModel(ctx context.Context, m nearModelAttestation, gateway NearGateway, ask nearAsk) (NearModel, error) {
 	key, err := nearKey(m.SigningAlgo, m.SigningPublicKey)
 	if err != nil {
 		return NearModel{}, err
@@ -130,14 +187,18 @@ func (p Policy) verifyNearModel(ctx context.Context, m nearModelAttestation, gat
 	if address, err := hex.DecodeString(m.SigningAddress); err != nil || !bytes.Equal(address, key) {
 		return NearModel{}, fmt.Errorf("%w: signing_address %q, signing_public_key %q", ErrNearSigningKey, m.SigningAddress, m.SigningPublicKey)
 	}
-	if m.Model != model {
-		return NearModel{}, fmt.Errorf("%w: model_name %q, route %q", ErrNearModel, m.Model, model)
+	if m.Model != ask.model {
+		return NearModel{}, fmt.Errorf("%w: model_name %q, route %q", ErrNearModel, m.Model, ask.model)
 	}
-	td, err := p.verifyNearTD(ctx, m.nearAttestation, key, nonce, now, nearReviewedInterpolations)
+	bound, _, err := ask.layout.model(m.nearAttestation, key, ask.model)
 	if err != nil {
 		return NearModel{}, err
 	}
-	verdict, err := p.verifyBoundGPU(ctx, m.NvidiaPayload, nonce, now)
+	td, err := p.verifyNearTD(ctx, m.nearAttestation, nearReportData(bound, ask.nonce), ask.now, nearReviewedInterpolations)
+	if err != nil {
+		return NearModel{}, err
+	}
+	verdict, err := p.verifyBoundGPU(ctx, m.NvidiaPayload, ask.nonce, ask.now)
 	if err != nil {
 		return NearModel{}, err
 	}
@@ -145,17 +206,17 @@ func (p Policy) verifyNearModel(ctx context.Context, m nearModelAttestation, gat
 	if err != nil {
 		return NearModel{}, err
 	}
-	composeManager, err := p.verifyNearComposeManager(ctx, m.ComposeManager, td.Workload, nonce, now)
+	composeManager, err := p.verifyNearComposeManager(ctx, m.ComposeManager, td, ask.nonce, ask.now)
 	if err != nil {
 		return NearModel{}, err
 	}
 	return NearModel{
-		Workload:       td.Workload,
+		Workload:       td,
 		Model:          m.Model,
 		GPUs:           gpus,
 		ComposeManager: composeManager,
 		Gateway:        gateway,
-		Endpoint:       Endpoint[aci.SPKI]{ID: hex.EncodeToString(key), NotAfter: verdict.Expires, Keys: []aci.SPKI{gateway.TLS}},
+		Endpoint:       Endpoint[aci.SPKI]{ID: hex.EncodeToString(key), NotAfter: verdict.Expires, Keys: gateway.TLS},
 	}, nil
 }
 
@@ -174,25 +235,21 @@ func nearReportData(digest [sha256.Size]byte, nonce Nonce) [quoteReportDataLen]b
 	return want
 }
 
-func (p Policy) verifyNearTD(ctx context.Context, a nearAttestation, key []byte, nonce Nonce, now time.Time, reviewed map[string]any) (NearGateway, error) {
-	fingerprint, err := hex.DecodeString(a.TLSFingerprint)
-	if err != nil || len(fingerprint) != sha256.Size {
-		return NearGateway{}, fmt.Errorf("%w: %q", ErrNearTLS, a.TLSFingerprint)
-	}
+func (p Policy) verifyNearTD(ctx context.Context, a nearAttestation, bound [quoteReportDataLen]byte, now time.Time, reviewed map[string]any) (Workload, error) {
 	var tcb struct {
 		AppCompose string `json:"app_compose"`
 	}
 	if err := json.Unmarshal(unquoted(a.Info.TCBInfo), &tcb); err != nil || tcb.AppCompose == "" {
-		return NearGateway{}, fmt.Errorf("%w: info.tcb_info carries no app_compose", ErrNearReport)
+		return Workload{}, fmt.Errorf("%w: info.tcb_info carries no app_compose", ErrNearReport)
 	}
-	w, err := p.measure(ctx, dstackEvidence{Quote: a.Quote, EventLog: a.EventLog, AppCompose: tcb.AppCompose, VMConfig: a.Info.VMConfig}, nearReportData(sha256.Sum256(slices.Concat(key, fingerprint)), nonce), now, reportTCBStatus)
+	w, err := p.measure(ctx, dstackEvidence{Quote: a.Quote, EventLog: a.EventLog, AppCompose: tcb.AppCompose, VMConfig: a.Info.VMConfig}, bound, now, reportTCBStatus)
 	if err != nil {
-		return NearGateway{}, err
+		return Workload{}, err
 	}
 	if err := checkDeployerVariables(w.AppCompose, reviewed); err != nil {
-		return NearGateway{}, fmt.Errorf("%w: %w", ErrNearDeployerVariable, err)
+		return Workload{}, fmt.Errorf("%w: %w", ErrNearDeployerVariable, err)
 	}
-	return NearGateway{Workload: w, TLS: aci.SPKI(fingerprint)}, nil
+	return w, nil
 }
 
 func (p Policy) verifyBoundGPU(ctx context.Context, payload string, nonce Nonce, now time.Time) (nras.Verdict, error) {

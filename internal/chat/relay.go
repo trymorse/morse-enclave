@@ -68,6 +68,25 @@ type BodySealed interface {
 	OutputLimit() int
 }
 
+type Enveloped interface {
+	E2EE
+	Envelope(body []byte) (Envelope, error)
+	OutputLimit() int
+	SealedReply(data []byte, stream bool) bool
+}
+
+type Envelope struct {
+	Model     string
+	Stream    bool
+	SealedHex int
+}
+
+func EnvelopedRequest(raw []byte, e Envelope, limit int) *Request {
+	return &Request{Model: e.Model, Stream: e.Stream, IncludeUsage: true, raw: raw, outputLimits: []int{limit}, sealedHex: e.SealedHex, messages: func() ([]Message, error) { return nil, ErrSealedBody }}
+}
+
+func (r *Request) SealedHex() int { return r.sealedHex }
+
 type Replied struct {
 	Usage  Usage
 	Events int

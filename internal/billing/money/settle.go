@@ -21,6 +21,7 @@ type Settlement struct {
 	Finish       chat.Finish
 	Unanswered   bool
 	Answer       measure.Answer
+	OutputLimit  int
 	Endpoint     catalog.EndpointID
 	Tier         catalog.Tier
 	EndpointCost EndpointCost

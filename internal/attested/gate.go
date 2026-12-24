@@ -131,6 +131,8 @@ type Gate[K Key] struct {
 	verifiedAt  time.Time
 }
 
+func NewGate[K Key](c Config[K]) *Gate[K] { return newGate(c, func(uint64) {}) }
+
 func newGate[K Key](c Config[K], changed func(generation uint64)) *Gate[K] {
 	now := c.Now
 	if now == nil {
@@ -226,9 +228,9 @@ func (g *Gate[K]) verifyOnce(ctx context.Context) error {
 	return ErrNoEndpoint
 }
 
-// why: NEAR gives every server of a model one signing key, which is also its endpoint id here, so a server the pins
-// refuse and one they accept are the same endpoint. The accepted one keeps the key held, NEAR's gateway picks the server
-// that opens each chat, and the shared key signs every receipt, so refusing a server keeps no chat off it.
+// why: servers that share NEAR's signing key are one endpoint here, so one the pins accept keeps the key held and NEAR's
+// gateway may still pick a refused one to open a chat sealed to it. A server's own key is an endpoint of its own, so a
+// refused server's is never held.
 func refusalKind[K Key](r attestation.Refusal, verified []attestation.Judged[K]) Kind {
 	if slices.ContainsFunc(verified, func(e attestation.Judged[K]) bool { return e.ID == r.EndpointID }) {
 		return RefusedKeyHeld

@@ -283,7 +283,21 @@ func (v nearVendor) NewGate(up attester.Upstream, d Deps) Gate {
 			return gateway.Report(ctx, up.Model, nonce.String())
 		},
 		Observe: d.Observe,
-	}, up.Host, d.Base), scope: scope, policy: d.Policy, observe: d.Observe}
+	}, up.Host, d.Base), scope: scope, policy: d.Policy, observe: d.Observe, servers: &nearServers{Gate: attested.NewGate(attested.Config[near.SigningKey]{
+		Scope:    scope + "/per-server",
+		Verifier: nearServersVerifier(d.Policy.VerifyNearPerServer, attestation.NearPins, up.Model),
+		Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
+			return gateway.PerServerReport(ctx, up.Model, nonce.String())
+		},
+		Observe: d.Observe,
+	})}}
+}
+
+// why: only a route that takes sealed chats uses these keys. A transcriber's scope never does, and a report asked for
+// there would ring as an unpinned scope whenever NEAR has none for its model.
+type nearServers struct {
+	*attested.Gate[near.SigningKey]
+	used atomic.Bool
 }
 
 func (nearVendor) Speaks() *chat.Scheme { return (*near.Route)(nil).Speaks() }
@@ -302,14 +316,57 @@ func nearVerifier(policy attestation.Policy, model string) attested.Verifier[aci
 	}
 }
 
+type verifyNearServers func(ctx context.Context, report []byte, nonce attestation.Nonce, model string) (attestation.NearReport, error)
+
+func nearServersVerifier(verify verifyNearServers, pins func() attestation.GatewayModelPins, model string) attested.Verifier[near.SigningKey] {
+	return func(ctx context.Context, report []byte, nonce attestation.Nonce) (attestation.Verdicts[near.SigningKey], error) {
+		r, err := verify(ctx, report, nonce, model)
+		if err != nil {
+			return attestation.Verdicts[near.SigningKey]{}, err
+		}
+		return keyedByServer(pins().Judge(r))
+	}
+}
+
+func keyedByServer(judged attestation.Verdicts[aci.SPKI]) (attestation.Verdicts[near.SigningKey], error) {
+	v := attestation.Verdicts[near.SigningKey]{Refused: judged.Refused}
+	for _, e := range judged.Endpoints {
+		key, ok := signingKey(e.ID)
+		if !ok {
+			return attestation.Verdicts[near.SigningKey]{}, fmt.Errorf("%w: %q", attestation.ErrNearSigningKey, e.ID)
+		}
+		v.Endpoints = append(v.Endpoints, attestation.Judged[near.SigningKey]{
+			Endpoint: attestation.Endpoint[near.SigningKey]{ID: e.ID, NotAfter: e.NotAfter, Keys: []near.SigningKey{key}},
+			Drift:    e.Drift, Verified: e.Verified,
+		})
+	}
+	return v, nil
+}
+
 type nearGate struct {
 	*attested.TLSGate
 	scope   string
 	policy  attestation.Policy
 	observe func(attested.Event)
+	servers *nearServers
 }
 
-func (g nearGate) Route(up attester.Upstream) chat.VerbatimRoute { return g.route(up) }
+func (g nearGate) Run(ctx context.Context) {
+	if g.servers.used.Load() {
+		go g.servers.Run(ctx)
+	}
+	g.TLSGate.Run(ctx)
+}
+
+func (g nearGate) Wake() {
+	g.TLSGate.Wake()
+	g.servers.Wake()
+}
+
+func (g nearGate) Route(up attester.Upstream) chat.VerbatimRoute {
+	g.servers.used.Store(true)
+	return g.route(up).WithPerServer(g.servers)
+}
 
 func (g nearGate) route(up attester.Upstream) *near.Route {
 	return near.New(up.BaseURL, up.Model, up.APIKey, g.Client(), g, g.gpuVerdicts)
@@ -338,7 +395,11 @@ func (g nearGate) Held() (near.SigningKey, bool) {
 	if a == nil || len(a.Endpoints) == 0 {
 		return near.SigningKey{}, false
 	}
-	raw, err := hex.DecodeString(slices.Min(slices.Collect(maps.Keys(a.Endpoints))))
+	return signingKey(slices.Min(slices.Collect(maps.Keys(a.Endpoints))))
+}
+
+func signingKey(endpoint string) (near.SigningKey, bool) {
+	raw, err := hex.DecodeString(endpoint)
 	if err != nil || len(raw) != len(near.SigningKey{}) {
 		return near.SigningKey{}, false
 	}

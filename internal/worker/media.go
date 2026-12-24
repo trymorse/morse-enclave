@@ -144,12 +144,13 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 }
 
 func (o *openedImages) screen(ctx context.Context, w *InProcess, g MediaGrant) error {
+	words := promptWords(o.req.Prompt(), o.req.NegativePrompt())
 	switch {
 	case g.StoreBuild:
 		o.req.Filtered = true
-		return w.screenStore(ctx, promptcheck.Image, storeWords(o.req.Prompt(), o.req.NegativePrompt()), o.req.References())
+		return w.screenStore(ctx, promptcheck.Image, words, o.req.References())
 	case g.PromptCheck && (o.screened.Uncensored || o.req.AsksPromptCheck()):
-		return w.screen(ctx, promptcheck.Image, promptcheck.Ask{Prompt: o.req.Prompt(), Rule: o.screened.rule()})
+		return w.screen(ctx, promptcheck.Image, promptcheck.Ask{Prompt: words, Rule: o.screened.rule()})
 	}
 	return nil
 }

@@ -298,10 +298,11 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		videoTokensPerClip = maxVideoTokensPerClip(routes)
 	}
 	promptSize := oc.call.Size()
+	_, enveloped := p.params.(chat.Enveloped)
 	admission := ChatAdmission{
 		Model: firstCand.model, Candidates: endpointsOf(routes), LastResort: lastResorts(routes), PodExcludedBy: firstCand.podExcludedBy, Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
 		PromptSize: promptSize, PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, fitsSmallerHost(surviving, promptSize)), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
-		Stream: req.Stream, Compaction: compaction, Tag: tag, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req), SealedHexBytes: route.sealedHexBytes(oc.call.Request),
+		Stream: req.Stream, Compaction: compaction, Tag: tag, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req), SealedHexBytes: route.sealedHexBytes(oc.call.Request), Enveloped: enveloped,
 		Attachments: attachments, AttachmentBytes: attachmentBytes, VideoClips: videoClips, VideoTokensPerClip: videoTokensPerClip, CreditsOnly: o.creditsOnly, AppChat: appChat(o, surviving),
 	}
 	if !o.inEnclave() && p.scheme == nil {
@@ -419,6 +420,13 @@ func toolsRefusal(model string) error {
 // requestOf reads a request from its body, or, when its scheme seals the body whole, from its clear headers:
 // the body is then ciphertext the worker relays unread.
 func requestOf(raw []byte, p protocol) (*chat.Request, error) {
+	if sealed, ok := p.params.(chat.Enveloped); ok {
+		envelope, err := sealed.Envelope(raw)
+		if err != nil {
+			return nil, protocolRefusal(err)
+		}
+		return chat.EnvelopedRequest(raw, envelope, sealed.OutputLimit()), nil
+	}
 	if p.scheme == nil || !p.scheme.SealsBody {
 		req, err := chat.ParseRequestBytes(raw)
 		if err != nil {
@@ -628,12 +636,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	if got.callErr == nil {
 		rw.sendHeldHeaderOfAnEmptyReply()
 	}
-	end := endingOf(ctx, got.writeErr, got.callErr)
-	if got.attempts.Refused {
-		// The retry loop held a busy refusal, which Anthropic sends inside a 200 stream with no status, so no
-		// upstream.Refused names it.
-		end = verdictOf(got.callErr)
-	}
+	end := chatEnding(ctx, got, rw)
 	e := got.evidence(end, a, g)
 	e.CachedByEarlierCall = w.cachedByEarlierCall(a, g.TurnKey, e, opened)
 	m := Measured{Measurement: e.Measure(), Cut: end.cut(), Served: got.callErr == nil, Refusal: end.refusal(got.callErr), Endpoint: a.route.endpoint}

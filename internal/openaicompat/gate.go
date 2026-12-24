@@ -105,10 +105,14 @@ func unknownOf(object map[string]json.RawMessage, known map[string]bool, unknown
 
 type gate struct {
 	sealed  chat.E2EE
+	stream  bool
 	unknown []string
 }
 
 func (g *gate) passes(data []byte) bool {
+	if whole, ok := g.sealed.(chat.Enveloped); ok {
+		return whole.SealedReply(data, g.stream)
+	}
 	unknown, sealed := unknownFieldsOf(data, g.sealed)
 	if !sealed || len(unknown) > 0 && !g.sealed.ConfirmsEncryption() {
 		return false
@@ -177,10 +181,17 @@ func relayGated(body io.Reader, g *gate, write func(frame, event []byte) error, 
 		case f.Data == nil:
 			return write(f.Raw, nil)
 		}
+		isEnd, err := tap.observe(f.Data)
+		if err != nil {
+			return err
+		}
 		if err := write(f.Raw, f.Data); err != nil {
 			return err
 		}
-		done = done || tap.event(f.Data)
+		done = done || isEnd
+		if !isEnd {
+			tap.events++
+		}
 		return nil
 	})
 	if err == nil && !done {
