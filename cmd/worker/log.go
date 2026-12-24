@@ -49,6 +49,7 @@ const (
 	upstreamAttested
 	upstreamDrifted
 	upstreamRefused
+	upstreamRefusedKeyHeld
 	upstreamUnpinned
 	upstreamRefreshFailed
 	tinfoilListRead
@@ -106,6 +107,7 @@ var messages = [...]struct {
 	upstreamAttested:          {"upstream attested", slog.LevelInfo},
 	upstreamDrifted:           {"upstream attested with drift", slog.LevelWarn},
 	upstreamRefused:           {"upstream refused", slog.LevelWarn},
+	upstreamRefusedKeyHeld:    {"upstream refused, but its key is still served", slog.LevelWarn},
 	upstreamUnpinned:          {"upstream unpinned", slog.LevelWarn},
 	upstreamRefreshFailed:     {"upstream attestation refresh failed", slog.LevelWarn},
 	tinfoilListRead:           {"tinfoil router list read", slog.LevelInfo},
@@ -444,6 +446,7 @@ var attestations = map[attested.Kind]message{
 	attested.Refused:            upstreamRefused,
 	attested.Unlisted:           upstreamRefused,
 	attested.EndpointRefused:    upstreamRefused,
+	attested.RefusedKeyHeld:     upstreamRefusedKeyHeld,
 	attested.GPUVerdictWithheld: upstreamRefused,
 	attested.Unpinned:           upstreamUnpinned,
 	attested.RefreshFailed:      upstreamRefreshFailed,

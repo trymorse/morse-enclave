@@ -115,7 +115,7 @@ func (w *InProcess) TaskOpen(_ context.Context, o TaskOpening) (TaskOpened, erro
 	r := taskrun.New(taskrun.Spec{
 		Bundle: b, Task: task, Run: run, Revision: o.Revision, Tools: w.taskTools(b.Mode),
 		Key: key, Floors: &w.sealing.floors, Now: w.now, Life: w.taskLife,
-	}, taskSteps{w})
+	}, taskSteps{w: w, replacements: o.Replacements})
 	w.mu.Lock()
 	w.last++
 	h := Handle{w.last}
@@ -210,11 +210,14 @@ func (w *InProcess) endRun(h Handle, reason measure.Cut) bool {
 	return true
 }
 
-type taskSteps struct{ w *InProcess }
+type taskSteps struct {
+	w            *InProcess
+	replacements map[string]string
+}
 
 func (t taskSteps) Open(s *taskrun.Step) (Admission, error) {
 	header := http.Header{"Content-Type": {"application/json"}}
-	o := Opening{Method: http.MethodPost, Header: header, Body: bytes.NewReader(s.Body())}
+	o := Opening{Method: http.MethodPost, Header: header, Body: bytes.NewReader(s.Body()), Replacements: t.replacements}
 	var a Admission
 	var err error
 	switch s.Kind() {

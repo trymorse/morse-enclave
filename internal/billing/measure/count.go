@@ -41,7 +41,7 @@ func (f RouteFigures) countedPrompt(e Evidence, raw RawCount) Reading {
 	if raw.Prompt <= 0 || e.SealedWhole {
 		return Reading{}
 	}
-	tokens := raw.Prompt + TemplateTokensPerMessage*(raw.Messages+2) + e.Attachments*AttachmentTokens
+	tokens := raw.Prompt + TemplateTokensPerMessage*(raw.Messages+2) + e.attachmentTokens()
 	fits := tokens < e.promptEstimate().Tokens
 	switch raw.PromptBy {
 	case ModelsTokenizer:

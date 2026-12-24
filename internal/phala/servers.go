@@ -61,36 +61,43 @@ func (c Cause) retried() bool {
 
 // why: the rule chosen for sealed chats on the MORS-573 card: Intel's quote binds the record's TLS key, NVIDIA
 // verified its GPUs, its firmware is up to date and its system image is listed.
-type Rules struct {
-	Policy attestation.Policy
-	// why: a signed vendor release can replace the image list while the enclave runs, so each judgment reads it.
-	Images func() []string
+type Rules struct{ Policy attestation.Policy }
+
+// why: a signed vendor release can replace the image list while a server is judged, so a judgment names the image the
+// server runs and the list is read as its verdict is kept.
+type Judgment struct {
+	Cause Cause
+	Image string
+}
+
+func (j Judgment) On(images []string) Cause {
+	if j.Cause == Serves && !slices.Contains(images, j.Image) {
+		return OSImageUnpinned
+	}
+	return j.Cause
 }
 
 // why: the verifier records firmware status and does not refuse on it, so the rule does.
-func (r Rules) Judge(ctx context.Context, id string, record []byte) Cause {
+func (r Rules) Judge(ctx context.Context, id string, record []byte) Judgment {
 	session, err := r.Policy.VerifyCheckedPhalaSession(ctx, id, record)
 	switch {
 	case errors.Is(err, attestation.ErrGPUService):
-		return GPUUnreachable
+		return Judgment{Cause: GPUUnreachable}
 	case attestation.Unjudged(err):
-		return AuditUnjudged
+		return Judgment{Cause: AuditUnjudged}
 	case errors.Is(err, attestation.ErrGPU):
-		return GPUUnverified
+		return Judgment{Cause: GPUUnverified}
 	case err != nil:
-		return AuditFailed
+		return Judgment{Cause: AuditFailed}
 	}
-	return Rule(session, r.Images())
+	return Rule(session)
 }
 
-func Rule(session attestation.PhalaDirectSession, images []string) Cause {
-	switch {
-	case session.TCB.Status != attestation.TCBUpToDate:
-		return TCBNotUpToDate
-	case !slices.Contains(images, session.OSImageHash):
-		return OSImageUnpinned
+func Rule(session attestation.PhalaDirectSession) Judgment {
+	if session.TCB.Status != attestation.TCBUpToDate {
+		return Judgment{Cause: TCBNotUpToDate}
 	}
-	return Serves
+	return Judgment{Cause: Serves, Image: session.OSImageHash}
 }
 
 type Judged struct {
@@ -109,7 +116,8 @@ type Unserved struct {
 
 type Watch struct {
 	Mode       ServerCheck
-	Judge      func(ctx context.Context, id string, record []byte) Cause
+	Judge      func(ctx context.Context, id string, record []byte) Judgment
+	Images     func() []string
 	OnJudged   func(Judged)
 	OnUnserved func(Unserved)
 	Now        func() time.Time
@@ -134,12 +142,13 @@ var ErrUnserved = fmt.Errorf("%w: %w: phala: no listed server Phala runs passed 
 type verdict struct {
 	model    string
 	cause    Cause
+	image    string
 	at       time.Time
 	reported bool
 }
 
 // why: a session id is the SHA-256 of its record, which the verifier recomputes, so a verdict holds until the id
-// leaves the listing; a cause where someone did not answer is judged again, and an unlisted image after Rejudge.
+// leaves the listing; a cause where someone did not answer is judged again, and Rejudge drops what a new image list changes.
 type Checker struct {
 	Watch
 	records  Gateway
@@ -277,12 +286,15 @@ func (c *Checker) due(listed []string) []string {
 	})
 }
 
-// why: a verdict that refused a server for its system image is never retried by itself, and a signed vendor release
-// may since have listed the image, so the next refresh or request judges it against the list now in force.
+// why: a verdict is never retried by itself for its system image, and a signed vendor release may since have listed a
+// refused server's image or dropped a passing one's, so both are judged against the list now in force.
 func (c *Checker) Rejudge() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	maps.DeleteFunc(c.verdicts, func(_ string, v verdict) bool { return v.cause == OSImageUnpinned })
+	images := c.Images()
+	maps.DeleteFunc(c.verdicts, func(_ string, v verdict) bool {
+		return v.cause == OSImageUnpinned || v.cause == Serves && !slices.Contains(images, v.image)
+	})
 }
 
 func (c *Checker) forgetUnlisted(model string, listed []string) {
@@ -329,18 +341,18 @@ func (c *Checker) judge(ctx context.Context, model, id string, done chan struct{
 	// why: the call clock times one request, and a judgment made on it would claim its time from the chat.
 	judging, cancel := context.WithTimeout(upstream.WithCallClock(ctx, nil), judgeTimeout)
 	defer cancel()
-	cause := c.judgeRecord(judging, id)
+	judged := c.judgeRecord(judging, id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.verdicts[id] = verdict{model: model, cause: cause, at: c.now()}
+	c.verdicts[id] = verdict{model: model, cause: judged.On(c.Images()), image: judged.Image, at: c.now()}
 }
 
 // why: a verdict keeps its cause alone, since an error's text can carry what a host answered and a log line
 // names only the fixed vocabulary.
-func (c *Checker) judgeRecord(ctx context.Context, id string) Cause {
+func (c *Checker) judgeRecord(ctx context.Context, id string) Judgment {
 	record, err := c.records.Session(ctx, id)
 	if err != nil {
-		return FetchFailed
+		return Judgment{Cause: FetchFailed}
 	}
 	return c.Judge(ctx, id, record)
 }

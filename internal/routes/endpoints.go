@@ -20,7 +20,7 @@ var (
 	endpointIDPattern = regexp.MustCompile(catalog.EndpointIDPattern)
 )
 
-var ModelFields = []string{"label", "lab", "open_weights", "uncensored", "base_model", "method", "adult", "kind", "reasoning_efforts", "always_reasons", "input_modalities", "hides_reasoning", "answers_in_reasoning", "tools", "characters", "markup", "app_only", "picks", "flag", "succeeds", "prices", "rebate_share_bps"}
+var ModelFields = []string{"label", "lab", "open_weights", "uncensored", "base_model", "method", "adult", "kind", "reasoning_efforts", "always_reasons", "input_modalities", "hides_reasoning", "answers_in_reasoning", "tools", "characters", "markup", "app_only", "picks", "flag", "succeeds", "prices"}
 
 var EndpointModelFields = []string{"app_only", "input_modalities", "reasoning_efforts"}
 

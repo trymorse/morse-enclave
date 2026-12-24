@@ -64,6 +64,10 @@ func (r chatRoute) chat(defaultMarkup money.Markup) (Chat, error) {
 	if err != nil {
 		return Chat{}, err
 	}
+	video, err := r.videoTerms(inputs)
+	if err != nil {
+		return Chat{}, err
+	}
 	compactAt, err := r.compactAt()
 	if err != nil {
 		return Chat{}, err
@@ -94,7 +98,7 @@ func (r chatRoute) chat(defaultMarkup money.Markup) (Chat, error) {
 		ChatTerms: catalog.ChatTerms{
 			MaxOutputTokens: r.MaxOutputTokens, DefaultMaxTokens: r.DefaultMaxTokens, DefaultReasoningEffort: r.DefaultReasoningEffort, ReasoningEfforts: r.ReasoningEfforts,
 			AlwaysReasons: r.AlwaysReasons,
-			Inputs:        inputs, ContextTokens: r.ContextTokens, CompactAtTokens: compactAt, ReasoningView: view,
+			Inputs:        inputs, Video: video, ContextTokens: r.ContextTokens, CompactAtTokens: compactAt, ReasoningView: view,
 			Quantization: quantization, Fixes: r.withTools(), NoCharacters: r.Characters != nil && !*r.Characters,
 			NativeTools:        r.NativeTools,
 			ResponseFormats:    formats,
@@ -107,6 +111,29 @@ func (r chatRoute) chat(defaultMarkup money.Markup) (Chat, error) {
 		Price: price, Markup: markup, DecodeMaxTPS: r.DecodeMaxTPS, PrefillTPS: r.PrefillTPS,
 		Tokenizer: r.Tokenizer, HiddenReasoningTPS: r.HiddenReasoningTPS,
 		OpenRouterID: cmp.Or(r.OpenRouterID, r.UpstreamModel),
+	}, nil
+}
+
+func (r chatRoute) videoTerms(inputs catalog.Inputs) (catalog.VideoTerms, error) {
+	if r.Video == nil {
+		if inputs.Reads(catalog.ModalityVideo) {
+			return catalog.VideoTerms{}, errors.New("input_modalities names video without video terms (max_clips, max_bytes, max_tokens_per_clip)")
+		}
+		return catalog.VideoTerms{}, nil
+	}
+	if !inputs.Reads(catalog.ModalityVideo) {
+		return catalog.VideoTerms{}, errors.New("sets video terms without video in input_modalities")
+	}
+	if r.Video.MaxClips <= 0 || r.Video.MaxBytes <= 0 || r.Video.MaxTokensPerClip <= 0 {
+		return catalog.VideoTerms{}, errors.New("video terms need positive max_clips, max_bytes, and max_tokens_per_clip")
+	}
+	if r.ContextTokens > 0 && r.Video.MaxTokensPerClip > r.ContextTokens {
+		return catalog.VideoTerms{}, fmt.Errorf("video max_tokens_per_clip %d exceeds context_tokens %d", r.Video.MaxTokensPerClip, r.ContextTokens)
+	}
+	return catalog.VideoTerms{
+		MaxClips:         r.Video.MaxClips,
+		MaxBytes:         r.Video.MaxBytes,
+		MaxTokensPerClip: r.Video.MaxTokensPerClip,
 	}, nil
 }
 

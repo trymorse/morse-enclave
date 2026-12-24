@@ -35,6 +35,7 @@ type messageSummary struct {
 	attachments       int
 	attachmentBytes   int
 	hasImage          bool
+	hasVideo          bool
 	allCounted        bool
 	allPlainText      bool
 	couldLookSealed   bool

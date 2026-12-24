@@ -15,7 +15,7 @@ var (
 	messageKeys = []string{"role", "content", "tool_calls", "reasoning_content", "reasoning"}
 	roleNames   = []string{"user", "assistant", "tool", "system", "developer"}
 	partKeys    = []string{"type", "text", "image_url", "video_url", "audio_url", "file_url", "file", "input_audio"}
-	partTypes   = []string{"text", "image_url"}
+	partTypes   = []string{"text", "image_url", "video_url"}
 )
 
 func interned(b []byte, names []string) string {
@@ -402,23 +402,26 @@ func (s *jsonScanner) scanContentArray(wantSystem bool, sysBuf *strings.Builder)
 			}
 		case '{':
 			pStart := s.pos
-			pt, partText, hasText, hasMedia, hasImage, err := s.scanPartObject(sysAllText, sysBuf, !s.openingDone && len(openText) < openingTextCap, &openText)
+			part, err := s.scanPartObject(sysAllText, sysBuf, !s.openingDone && len(openText) < openingTextCap, &openText)
 			if err != nil {
 				return 0, nil, false, false, err
 			}
-			totalText += partText
-			if hasImage {
+			totalText += part.textBytes
+			if part.hasImage {
 				s.summary.hasImage = true
 			}
-			if !hasText {
+			if part.hasVideo {
+				s.summary.hasVideo = true
+			}
+			if !part.hasText {
 				s.summary.allCounted = false
 				s.summary.allPlainText = false
 				sysAllText = false
-			} else if pt != "text" {
+			} else if part.partType != "text" {
 				s.summary.allPlainText = false
 				sysAllText = false
 			}
-			if hasMedia && !s.countPartMedia(s.raw[pStart:s.pos]) {
+			if part.hasMedia && !s.countPartMedia(s.raw[pStart:s.pos]) {
 				valid = false
 			}
 		default:
@@ -447,10 +450,135 @@ func (s *jsonScanner) scanContentArray(wantSystem bool, sysBuf *strings.Builder)
 	}
 }
 
-func (s *jsonScanner) scanPartObject(wantSys bool, sysBuf *strings.Builder, wantOpen bool, openText *[]byte) (partType string, textBytes int, hasText bool, hasMedia bool, hasImage bool, err error) {
+type partScan struct {
+	partType  string
+	textBytes int
+	hasText   bool
+	hasMedia  bool
+	hasImage  bool
+	hasVideo  bool
+	textRaw   []byte
+	textEsc   bool
+}
+
+func (s *jsonScanner) scanPartKey(keyBase int, keySet *map[string]struct{}, complexKeys *bool) (string, error) {
+	if s.pos >= len(s.raw) || s.raw[s.pos] != '"' {
+		return "", errInvalidJSON
+	}
+	kStart, kEnd, hasEsc, nonASCII, err := s.scanStringBounds()
+	if err != nil {
+		return "", err
+	}
+	keyStr, err := s.recordObjectKey(keyBase, keySet, complexKeys, kStart, kEnd, hasEsc, nonASCII, false)
+	if err != nil {
+		return "", err
+	}
+	if keyStr == "" && !hasEsc {
+		keyStr = interned(s.raw[kStart+1:kEnd-1], partKeys)
+	} else if keyStr == "" {
+		if err := json.Unmarshal(s.raw[kStart:kEnd], &keyStr); err != nil {
+			return "", errInvalidJSON
+		}
+	}
+	s.skipWS()
+	if s.pos >= len(s.raw) || s.raw[s.pos] != ':' {
+		return "", errInvalidJSON
+	}
+	s.pos++
+	s.skipWS()
+	if s.pos >= len(s.raw) {
+		return "", errInvalidJSON
+	}
+	return keyStr, nil
+}
+
+func (s *jsonScanner) scanPartType(out *partScan) error {
+	if s.raw[s.pos] != '"' {
+		return s.scanValue()
+	}
+	if err := s.countValue(); err != nil {
+		return err
+	}
+	ts, te, tEsc, _, err := s.scanStringBounds()
+	if err != nil {
+		return err
+	}
+	if tEsc {
+		_ = json.Unmarshal(s.raw[ts:te], &out.partType)
+	} else {
+		out.partType = interned(s.raw[ts+1:te-1], partTypes)
+	}
+	out.hasImage = out.hasImage || out.partType == "image_url"
+	out.hasVideo = out.hasVideo || out.partType == "video_url"
+	return nil
+}
+
+func (s *jsonScanner) scanPartText(out *partScan) error {
+	if s.raw[s.pos] != '"' {
+		return s.scanValue()
+	}
+	if err := s.countValue(); err != nil {
+		return err
+	}
+	t, err := s.scanText()
+	if err != nil {
+		return err
+	}
+	out.hasText = true
+	out.textRaw = s.raw[t.start:t.end]
+	out.textEsc = t.escaped || t.nonASCII
+	out.textBytes = t.decoded
+	return nil
+}
+
+func (s *jsonScanner) scanPartField(keyStr string, out *partScan) error {
+	switch keyStr {
+	case "type":
+		return s.scanPartType(out)
+	case "text":
+		return s.scanPartText(out)
+	case "image_url", "video_url", "audio_url", "file_url":
+		out.hasImage = out.hasImage || keyStr == "image_url"
+		out.hasVideo = out.hasVideo || keyStr == "video_url"
+		vStart := s.pos
+		ref, err := s.scanMediaRef()
+		if err != nil {
+			return err
+		}
+		out.hasMedia = true
+		s.media = s.media.withURL(ref, slices.Index(attachmentKeys, keyStr), s.pos-vStart)
+		return nil
+	case "file", "input_audio":
+		out.hasMedia = true
+		s.media = s.media.with(mediaWhole)
+		return s.scanValue()
+	default:
+		return s.scanValue()
+	}
+}
+
+func appendPartText(out partScan, wantSys bool, sysBuf *strings.Builder, wantOpen bool, openText *[]byte) {
+	if !out.hasText {
+		return
+	}
+	if wantSys && out.partType == "text" {
+		if !out.textEsc {
+			sysBuf.Write(out.textRaw[1 : len(out.textRaw)-1])
+		} else {
+			var txt string
+			_ = json.Unmarshal(out.textRaw, &txt)
+			sysBuf.WriteString(txt)
+		}
+	}
+	if wantOpen && (out.partType == "text" || out.partType == "") {
+		*openText = appendOpeningText(*openText, out.textRaw, !out.textEsc)
+	}
+}
+
+func (s *jsonScanner) scanPartObject(wantSys bool, sysBuf *strings.Builder, wantOpen bool, openText *[]byte) (partScan, error) {
 	s.media = partMedia{}
 	if err := s.countValue(); err != nil {
-		return "", 0, false, false, false, err
+		return partScan{}, err
 	}
 	s.pos++
 	s.depth++
@@ -463,149 +591,37 @@ func (s *jsonScanner) scanPartObject(wantSys bool, sysBuf *strings.Builder, want
 
 	s.skipWS()
 	if s.pos >= len(s.raw) {
-		return "", 0, false, false, false, errInvalidJSON
+		return partScan{}, errInvalidJSON
 	}
 	if s.raw[s.pos] == '}' {
 		s.pos++
-		return "", 0, false, false, false, nil
+		return partScan{}, nil
 	}
 
-	var textRaw []byte
-	var textEsc bool
-
+	var out partScan
 	for {
-		if s.pos >= len(s.raw) || s.raw[s.pos] != '"' {
-			return "", 0, false, false, false, errInvalidJSON
-		}
-		kStart, kEnd, hasEsc, nonASCII, err := s.scanStringBounds()
+		keyStr, err := s.scanPartKey(keyBase, &keySet, &complexKeys)
 		if err != nil {
-			return "", 0, false, false, false, err
+			return partScan{}, err
 		}
-		keyStr, err := s.recordObjectKey(keyBase, &keySet, &complexKeys, kStart, kEnd, hasEsc, nonASCII, false)
-		if err != nil {
-			return "", 0, false, false, false, err
-		}
-		if keyStr == "" && !hasEsc {
-			keyStr = interned(s.raw[kStart+1:kEnd-1], partKeys)
-		} else if keyStr == "" {
-			if err := json.Unmarshal(s.raw[kStart:kEnd], &keyStr); err != nil {
-				return "", 0, false, false, false, errInvalidJSON
-			}
+		if err := s.scanPartField(keyStr, &out); err != nil {
+			return partScan{}, err
 		}
 		s.skipWS()
-		if s.pos >= len(s.raw) || s.raw[s.pos] != ':' {
-			return "", 0, false, false, false, errInvalidJSON
+		if s.pos >= len(s.raw) {
+			return partScan{}, errInvalidJSON
+		}
+		if s.raw[s.pos] == '}' {
+			s.pos++
+			appendPartText(out, wantSys, sysBuf, wantOpen, openText)
+			return out, nil
+		}
+		if s.raw[s.pos] != ',' {
+			return partScan{}, errInvalidJSON
 		}
 		s.pos++
 		s.skipWS()
-		if s.pos >= len(s.raw) {
-			return "", 0, false, false, false, errInvalidJSON
-		}
-		switch keyStr {
-		case "type":
-			if s.raw[s.pos] == '"' {
-				if err := s.countValue(); err != nil {
-					return "", 0, false, false, false, err
-				}
-				ts, te, tEsc, _, err := s.scanStringBounds()
-				if err != nil {
-					return "", 0, false, false, false, err
-				}
-				if tEsc {
-					_ = json.Unmarshal(s.raw[ts:te], &partType)
-				} else {
-					partType = interned(s.raw[ts+1:te-1], partTypes)
-				}
-				if partType == "image_url" {
-					hasImage = true
-				}
-			} else {
-				if err := s.scanValue(); err != nil {
-					return "", 0, false, false, false, err
-				}
-			}
-		case "text":
-			if s.raw[s.pos] == '"' {
-				if err := s.countValue(); err != nil {
-					return "", 0, false, false, false, err
-				}
-				t, err := s.scanText()
-				if err != nil {
-					return "", 0, false, false, false, err
-				}
-				hasText = true
-				textRaw = s.raw[t.start:t.end]
-				textEsc = t.escaped || t.nonASCII
-				textBytes = t.decoded
-			} else {
-				if err := s.scanValue(); err != nil {
-					return "", 0, false, false, false, err
-				}
-			}
-		case "image_url", "video_url", "audio_url", "file_url":
-			if keyStr == "image_url" {
-				hasImage = true
-			}
-			vStart := s.pos
-			ref, err := s.scanMediaRef()
-			if err != nil {
-				return "", 0, false, false, false, err
-			}
-			hasMedia = true
-			s.media = s.media.withURL(ref, slices.Index(attachmentKeys, keyStr), s.pos-vStart)
-		case "file", "input_audio":
-			hasMedia = true
-			s.media = s.media.with(mediaWhole)
-			if err := s.scanValue(); err != nil {
-				return "", 0, false, false, false, err
-			}
-		default:
-			if err := s.scanValue(); err != nil {
-				return "", 0, false, false, false, err
-			}
-		}
-		s.skipWS()
-		if s.pos >= len(s.raw) {
-			return "", 0, false, false, false, errInvalidJSON
-		}
-		switch s.raw[s.pos] {
-		case ',':
-			s.pos++
-			s.skipWS()
-		case '}':
-			s.pos++
-			goto done
-		default:
-			return "", 0, false, false, false, errInvalidJSON
-		}
 	}
-
-done:
-	if hasText {
-		if wantSys && partType == "text" {
-			if !textEsc {
-				sysBuf.Write(textRaw[1 : len(textRaw)-1])
-			} else {
-				var txt string
-				_ = json.Unmarshal(textRaw, &txt)
-				sysBuf.WriteString(txt)
-			}
-		}
-		if wantOpen && (partType == "text" || partType == "") {
-			if !textEsc {
-				inner := textRaw[1 : len(textRaw)-1]
-				rem := openingTextCap - len(*openText)
-				if len(inner) > rem {
-					*openText = append(*openText, inner[:rem]...)
-				} else {
-					*openText = append(*openText, inner...)
-				}
-			} else {
-				*openText = appendDecodedPrefix(*openText, textRaw, openingTextCap)
-			}
-		}
-	}
-	return partType, textBytes, hasText, hasMedia, hasImage, nil
 }
 
 func appendOpeningText(dst, tok []byte, plain bool) []byte {

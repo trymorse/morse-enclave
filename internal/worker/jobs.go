@@ -36,6 +36,8 @@ func (w *InProcess) openVideo(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
+	var successor string
+	req.Model, successor = answering(w, o, w.videos, req.Model)
 	generator, known := w.videos[req.Model]
 	if !known {
 		return nil, apierr.ErrModelNotFound
@@ -50,7 +52,7 @@ func (w *InProcess) openVideo(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
-	ov := &openedVideo{cuts: newCuts(), endpoint: w.endpoints[req.Model], route: req.Model, generator: generator, screened: w.screened[req.Model], req: &resolved, successor: w.retired[req.Model]}
+	ov := &openedVideo{cuts: newCuts(), endpoint: w.endpoints[req.Model], route: req.Model, generator: generator, screened: w.screened[req.Model], req: &resolved, successor: successor}
 	return MediaAdmission{admitted: admitted{w.keep(o, ov)}, Route: req.Model, Units: resolved.Seconds, References: len(resolved.ReferenceImages()), Resolution: resolved.Resolution, Frames: resolved.FrameDigests()}, nil
 }
 
@@ -114,9 +116,10 @@ func (o *openedVideo) unconsented(g JobGrant) error {
 
 type openedResearch struct {
 	cuts
-	endpoint catalog.EndpointID
-	vendor   research.Researcher
-	req      *research.Request
+	endpoint  catalog.EndpointID
+	vendor    research.Researcher
+	req       *research.Request
+	successor string
 }
 
 func (w *InProcess) openResearch(o Opening) (Admission, error) {
@@ -124,6 +127,8 @@ func (w *InProcess) openResearch(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
+	var successor string
+	req.Model, successor = answering(w, o, w.researchers, req.Model)
 	vendor, known := w.researchers[req.Model]
 	if !known {
 		return nil, apierr.ErrModelNotFound
@@ -131,7 +136,7 @@ func (w *InProcess) openResearch(o Opening) (Admission, error) {
 	if err := refuseProtocol(nil, protocolOf(o.Header.Get)); err != nil {
 		return nil, err
 	}
-	or := &openedResearch{cuts: newCuts(), endpoint: w.endpoints[req.Model], vendor: vendor, req: req}
+	or := &openedResearch{cuts: newCuts(), endpoint: w.endpoints[req.Model], vendor: vendor, req: req, successor: successor}
 	return CallAdmission{admitted: admitted{w.keep(o, or)}, Route: req.Model}, nil
 }
 
@@ -139,6 +144,7 @@ func (o *openedResearch) cut(reason measure.Cut) { o.cuts.cut(reason, false) }
 
 func (o *openedResearch) submit(_ *InProcess, g JobGrant, reply http.ResponseWriter, accepted func(media.Submitted)) Measured {
 	queued := ResearchView{ID: g.ID, Object: "research", Model: o.req.Model, Status: research.Statuses.String(jobs.Queued), CreatedAt: g.CreatedAt.Unix()}
+	announceSuccessor(reply, o.successor)
 	return submit(o.cuts, o.endpoint, reply, queued, accepted, func(ctx context.Context) (media.Submitted, error) {
 		ctx, cancel := context.WithTimeout(ctx, researchCallTimeout)
 		defer cancel()

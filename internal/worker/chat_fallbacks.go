@@ -35,12 +35,13 @@ func attachFallbacks(admission *ChatAdmission, surviving []openedCandidate, prim
 	admission.Fallbacks = make([]ChatFallback, len(surviving))
 	for i, c := range surviving {
 		admission.Fallbacks[i] = ChatFallback{
-			Model:         c.model,
-			Candidates:    endpointsOf(c.routes),
-			LastResort:    lastResorts(c.routes),
-			PodExcludedBy: c.podExcludedBy,
-			OnBehalf:      c.routes[0].onBehalf,
-			RequestedAt:   c.requestedAt,
+			Model:              c.model,
+			Candidates:         endpointsOf(c.routes),
+			LastResort:         lastResorts(c.routes),
+			PodExcludedBy:      c.podExcludedBy,
+			OnBehalf:           c.routes[0].onBehalf,
+			VideoTokensPerClip: maxVideoTokensPerClip(c.routes),
+			RequestedAt:        c.requestedAt,
 		}
 	}
 }
@@ -120,9 +121,12 @@ func (w *InProcess) narrowOneCandidate(idx int, rawModel string, c candidateOpen
 	if !known {
 		return openedCandidate{}, apierr.ErrModelNotFound
 	}
+	successor := w.retired[rawModel]
+	if next, moved := w.standIn(name, c); moved {
+		name, successor = next, string(next.model)
+	}
 	sealedAsk := c.p.scheme != nil || c.ask == askSealed || c.ask == askLooksSealed
 	targetName, targetID, ultra1214Differs := w.ultra1214Target(name, max(c.o.KeyFloor, c.want.floor), sealedAsk)
-	successor := w.retired[rawModel]
 	if ultra1214Differs && c.o.Ultra1214Cutover {
 		name = targetName
 		successor = targetID

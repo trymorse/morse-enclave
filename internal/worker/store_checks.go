@@ -162,12 +162,21 @@ func (w *InProcess) sendCheckedClip(ctx context.Context, rw *replyWriter, g Vide
 	if w.promptCheck == nil {
 		return clipUnchecked(rw, apierr.ErrPromptCheckDown)
 	}
-	select {
-	case w.holdingClips <- struct{}{}:
-	case <-checking.Done():
-		return clipUnchecked(rw, w.verdict(checking, promptcheck.Video, false, checking.Err(), apierr.ErrPictureRefused))
+	id := checkedClipID{route: g.Route, id: clip.id}
+	turn, err := w.clipPlaces.turn(checking, g.Holder, id, w.now)
+	if err != nil {
+		return clipUnchecked(rw, w.verdict(checking, promptcheck.Video, false, err, apierr.ErrPictureRefused))
 	}
-	defer func() { <-w.holdingClips }()
+	switch turn {
+	case clipTurnPassed:
+		return w.sendClip(ctx, rw, g, clip)
+	case clipTurnPlace:
+	}
+	defer w.clipPlaces.release(g.Holder)
+	return w.checkAndSendClip(checking, rw, g, clip)
+}
+
+func (w *InProcess) checkAndSendClip(checking context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) Measured {
 	opened, failed := w.openClip(checking, rw, g, clip)
 	if failed != nil {
 		if checking.Err() != nil {
@@ -180,6 +189,7 @@ func (w *InProcess) sendCheckedClip(ctx context.Context, rw *replyWriter, g Vide
 	if err != nil {
 		return clipUnchecked(rw, err)
 	}
+	w.clipPlaces.pass(checkedClipID{route: g.Route, id: clip.id}, w.now())
 	replies := http.NewResponseController(rw.outer)
 	_ = replies.SetWriteDeadline(time.Now().Add(clipSendTimeout))
 	defer func() { _ = replies.SetWriteDeadline(time.Time{}) }()

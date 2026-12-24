@@ -14,6 +14,8 @@ import (
 
 func sendsImage(req *chat.Request) bool { return req.HasImage() }
 
+func sendsVideo(req *chat.Request) bool { return req.HasVideo() }
+
 func promptCounted(c chat.Call) bool { return c.AllTextPartsCounted() }
 
 func textMessages(c chat.Call, fitsSmallerHost bool) int {

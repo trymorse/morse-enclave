@@ -242,13 +242,6 @@ func (c common) route(serves Serves) (Route, error) {
 	if err != nil {
 		return Route{}, err
 	}
-	share := money.DefaultRebateShare
-	if c.RebateShare != nil {
-		share = money.RebateShare(*c.RebateShare)
-	}
-	if !share.Valid() {
-		return Route{}, fmt.Errorf("rebate_share_bps %d must be from 0 to %d basis points of the margin; leave it out for %d", share, money.WholeMargin, money.DefaultRebateShare)
-	}
 	if err := c.checkAdult(requires); err != nil {
 		return Route{}, err
 	}
@@ -285,7 +278,6 @@ func (c common) route(serves Serves) (Route, error) {
 		Pick:          slices.Contains(c.Picks, tier.String()),
 		Flag:          c.Flag,
 		Succeeds:      c.Succeeds,
-		RebateShare:   share,
 	}
 	if err := up.check(rt); err != nil {
 		return Route{}, err

@@ -281,8 +281,10 @@ type openingWire struct {
 	// one that ignores it narrows the same.
 	UltraPodSettings bool `json:"ultra_pod_settings,omitempty"`
 	Ultra1214Cutover bool `json:"ultra_1214_cutover,omitempty"`
-	Reopenable       bool `json:"reopenable,omitempty"`
-	keyFloor         catalog.Tier
+	// why: no WireVersion bump: a worker from before this field leaves a paused model in place, which the relay refuses.
+	Replacements map[string]string `json:"replacements,omitempty"`
+	Reopenable   bool              `json:"reopenable,omitempty"`
+	keyFloor     catalog.Tier
 }
 
 func encodeOpeningWire(header http.Header, c chat.Cast, o openingWire, keyFloor catalog.Tier) {

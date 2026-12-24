@@ -13,6 +13,8 @@ func (w *InProcess) openSpeech(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
+	var successor string
+	req.Model, successor = answering(w, o, w.speakers, req.Model)
 	vendor, known := w.speakers[req.Model]
 	if !known {
 		return nil, apierr.ErrModelNotFound
@@ -20,7 +22,7 @@ func (w *InProcess) openSpeech(o Opening) (Admission, error) {
 	if err := refuseProtocol(nil, protocolOf(o.Header.Get)); err != nil {
 		return nil, err
 	}
-	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], contentType: speech.ContentType, call: func(ctx context.Context) (func(io.Writer) error, error) {
+	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], contentType: speech.ContentType, headers: successorHeaders(successor), call: func(ctx context.Context) (func(io.Writer) error, error) {
 		audio, err := vendor.Speak(ctx, req)
 		return audio.Write, err
 	}}

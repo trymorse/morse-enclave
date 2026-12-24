@@ -35,13 +35,16 @@ const (
 	// why: MORS-8161. With ultra_heavy_on_host on, a heavy account's Abliterated call the pod handed back was answered
 	// 429 instead of going to a vendor, so the refusals read apart from the hand-backs a vendor served.
 	UltraExitHeavyRefused = "heavy_refused"
+	// why: MORS-7816. With ultra_base_overflow_home on, a Base 1214 chat that recently overflowed to a vendor stays on
+	// that vendor for a 5-minute sliding TTL, so dashboards read pinned vendor turns apart from busy hand-backs.
+	UltraExitOverflowHome = "overflow_home"
 )
 
 func UltraPodExitNames() []string {
 	return []string{
 		UltraExitOverflowShare, UltraExitOutputCap, UltraExitUnlisted, UltraExitBreakerOpen, UltraExitHandedBack,
 		UltraExitBusy, UltraExitStalled, UltraExitUpstreamFault, UltraExitSlotNotAuthorized, UltraExitCallerFilter,
-		UltraExitHeavyRefused,
+		UltraExitHeavyRefused, UltraExitOverflowHome,
 	}
 }
 

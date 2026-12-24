@@ -37,6 +37,8 @@ func (w *InProcess) openImages(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
+	var successor string
+	req.Model, successor = answering(w, o, w.images, req.Model)
 	generator, known := w.images[req.Model]
 	if !known {
 		return nil, apierr.ErrModelNotFound
@@ -50,7 +52,7 @@ func (w *InProcess) openImages(o Opening) (Admission, error) {
 	if err := generator.CheckImages(req); err != nil {
 		return nil, apierr.InvalidParameter(err.Error())
 	}
-	oi := &openedImages{cuts: newCuts(), endpoint: w.endpoints[req.Model], generator: generator, screened: w.screened[req.Model], req: req, successor: w.retired[req.Model]}
+	oi := &openedImages{cuts: newCuts(), endpoint: w.endpoints[req.Model], generator: generator, screened: w.screened[req.Model], req: req, successor: successor}
 	return MediaAdmission{admitted: admitted{w.keep(o, oi)}, Route: req.Model, Units: req.N, References: len(req.References()), Resolution: req.Size.Resolution, Frames: req.ReferenceDigests(), PromptAsk: req.AsksPromptCheck()}, nil
 }
 
@@ -189,6 +191,8 @@ func (w *InProcess) openSearch(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
+	var successor string
+	req.Model, successor = answering(w, o, w.searches, req.Model)
 	vendor, known := w.searches[req.Model]
 	if !known {
 		return nil, apierr.ErrModelNotFound
@@ -197,7 +201,7 @@ func (w *InProcess) openSearch(o Opening) (Admission, error) {
 		return nil, err
 	}
 	req.InCountry(o.Country)
-	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], call: func(ctx context.Context) (func(io.Writer) error, error) {
+	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], headers: successorHeaders(successor), call: func(ctx context.Context) (func(io.Writer) error, error) {
 		results, err := vendor.Search(ctx, req)
 		return func(w io.Writer) error { return web.WriteResults(w, results) }, err
 	}}
@@ -212,6 +216,8 @@ func (w *InProcess) openFetch(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
+	var successor string
+	req.Model, successor = answering(w, o, w.fetches, req.Model)
 	vendor, known := w.fetches[req.Model]
 	if !known {
 		return nil, apierr.ErrModelNotFound
@@ -219,7 +225,7 @@ func (w *InProcess) openFetch(o Opening) (Admission, error) {
 	if err := refuseProtocol(nil, protocolOf(o.Header.Get)); err != nil {
 		return nil, err
 	}
-	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], call: func(ctx context.Context) (func(io.Writer) error, error) {
+	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], headers: successorHeaders(successor), call: func(ctx context.Context) (func(io.Writer) error, error) {
 		page, err := vendor.Fetch(ctx, req)
 		return func(w io.Writer) error { return web.WritePage(w, page) }, err
 	}}

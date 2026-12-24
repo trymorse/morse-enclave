@@ -3095,7 +3095,8 @@
       "id": "meta/muse-glimmer-1.5-30b",
       "input_modalities": [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "lab": "Meta",
       "label": "Muse Glimmer 1.5 30B",
@@ -3136,7 +3137,12 @@
             "top_k"
           ],
           "tier": "private",
-          "upstream_model": "meta-models/Muse-Glimmer-1.5-30B"
+          "upstream_model": "meta-models/Muse-Glimmer-1.5-30B",
+          "video": {
+            "max_clips": 1,
+            "max_bytes": 12582912,
+            "max_tokens_per_clip": 4784
+          }
         }
       ]
     },

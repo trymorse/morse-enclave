@@ -145,6 +145,10 @@
       {
         "name": "dstack-0.5.15-38f2b5bb",
         "compose_hash": "38f2b5bb0a6d02b3639073dd833913122dc43fc30afcb874c23ad60db7c895c1"
+      },
+      {
+        "name": "dstack-0.5.15-a01a501d",
+        "compose_hash": "a01a501d51f8f4873c6498fe1bf895d545af7146d4dbff3c4d8ef10b4920b790"
       }
     ],
     "images": [
@@ -289,6 +293,10 @@
       {
         "name": "dstack-nvidia-0.5.15-13c4fa81",
         "compose_hash": "13c4fa81a54fa5744f004aa82ee8ce299deb45f0fdc25dac138db2f741930905"
+      },
+      {
+        "name": "dstack-nvidia-0.5.15-aebc82ac-696db829",
+        "compose_hash": "696db829bee32cb4d8af4625edfefe2c37a880932a848849888997eb12a5f994"
       }
     ],
     "images": [
@@ -395,6 +403,14 @@
         "rtmr0": "f0f303d15fb7619b87ec60daf0db241e937b30a4e1f2c405b5420f14b27c6e301735094feea9693a33b868d00eeb07f9",
         "rtmr1": "4c3239e73b9c939ac889c0edf769accc69e3e2ddbc20851c9bb59760f2b0607a8bf4ba33d5a9f01486fa1380130f0891",
         "rtmr2": "b21c4d93c00acdda53178417a45f3196fbd2a879802f477ad3e968b451c9201ebc5359a1825af19b43d3bec5dc5824c9"
+      },
+      {
+        "name": "dstack-nvidia-0.5.15-aebc82ac",
+        "os_image_hash": "3bb7d262416f47db06855d7b7cf7d380538747206014b3c0adcddfef9b7c4ef2",
+        "mrtd": "e107136c99ae1745ab299e9462927890b7b1c984d5ef53fa5830584ad4246db663fdf96563b913e9e2471906b26f7aae",
+        "rtmr0": "aebc82ac0a49277109180dd52284e8f9a7a40f17ba6839cea63562bf00ede039995feeda52211ea6ad93a4239e6235f2",
+        "rtmr1": "786417fa26b5d90d1289025506055e511ff09fd608f4727bb3cf159279a52af23117b6248024d0b186aceabebf6f86ec",
+        "rtmr2": "41800152afda682372d33b484e357002e2b179f64b7882e0f0529ad2373ad93898a3b4d3ffb9a433f406b986d4f4f291"
       }
     ]
   }

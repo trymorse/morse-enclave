@@ -124,6 +124,7 @@ type Opening struct {
 	ModelFallbacks   bool
 	UltraPodSettings bool
 	Ultra1214Cutover bool
+	Replacements     map[string]string
 	// PrivacyVeil is the relay's word on a chat's Veil. A sealed chat's own ask comes from its head, in veilHead and
 	// veilPartition, where the relay can't reach it.
 	PrivacyVeil VeilOpening
@@ -176,12 +177,13 @@ func (a admitted) Handle() Handle { return a.handle }
 func (a *admitted) take(h Handle) { a.handle = h }
 
 type ChatFallback struct {
-	Model         catalog.ModelID
-	Candidates    []catalog.EndpointID
-	LastResort    []catalog.EndpointID `json:",omitempty"`
-	PodExcludedBy PodExclusion         `json:",omitzero"`
-	OnBehalf      bool                 `json:",omitempty"`
-	RequestedAt   int                  `json:",omitempty"`
+	Model              catalog.ModelID
+	Candidates         []catalog.EndpointID
+	LastResort         []catalog.EndpointID `json:",omitempty"`
+	PodExcludedBy      PodExclusion         `json:",omitzero"`
+	OnBehalf           bool                 `json:",omitempty"`
+	VideoTokensPerClip int                  `json:",omitempty"`
+	RequestedAt        int                  `json:",omitempty"`
 }
 
 type ChatAdmission struct {
@@ -220,16 +222,23 @@ type ChatAdmission struct {
 	// its hold leave them out; PromptSize keeps them, since it bounds what a smaller host must carry.
 	PinBytes int `json:",omitempty"`
 	// why: Phala and NEAR send sealed message text as hex, so the hold and prompt bound decode it before sizing tokens.
-	SealedHexBytes  int `json:",omitempty"`
-	Attachments     int `json:",omitempty"`
-	AttachmentBytes int `json:",omitempty"`
+	SealedHexBytes     int `json:",omitempty"`
+	Attachments        int `json:",omitempty"`
+	AttachmentBytes    int `json:",omitempty"`
+	VideoClips         int `json:",omitempty"`
+	VideoTokensPerClip int `json:",omitempty"`
 	// why: the proxy logs these setting names on a refused chat's line, so they stay empty for a sealed chat and one
 	// opened in the enclave, whose body the proxy never saw, and carry no value.
 	SettingNames []string `json:",omitempty"`
 }
 
 func (a ChatAdmission) HeldPrompt() int {
-	return a.PromptSize - a.PinBytes - a.SealedHexBytes + hex.DecodedLen(a.SealedHexBytes) - a.AttachmentBytes + a.Attachments*measure.AttachmentTokens
+	other := max(a.Attachments-a.VideoClips, 0)
+	videoPerClip := a.VideoTokensPerClip
+	if videoPerClip <= 0 {
+		videoPerClip = measure.AttachmentTokens
+	}
+	return max(a.PromptSize-a.PinBytes-a.SealedHexBytes+hex.DecodedLen(a.SealedHexBytes)-a.AttachmentBytes, 0) + other*measure.AttachmentTokens + a.VideoClips*videoPerClip
 }
 
 func (ChatAdmission) kind() admissionKind { return admitsChat }
@@ -357,7 +366,8 @@ type JobGrant struct {
 type VideoReadGrant struct {
 	Route      string
 	Output     media.Output
-	StoreBuild bool `json:",omitempty"`
+	StoreBuild bool   `json:",omitempty"`
+	Holder     string `json:",omitempty"`
 }
 
 func (VideoReadGrant) kind() grantKind { return grantsVideoRead }

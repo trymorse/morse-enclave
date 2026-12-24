@@ -126,8 +126,8 @@ func (v phalaVendor) NewGate(up attester.Upstream, d Deps) Gate {
 	keys := &e2eeKeys{now: time.Now}
 	var servers *phala.Checker
 	if s := d.PhalaServers; s != nil {
-		rules := phala.Rules{Policy: d.Policy, Images: attestation.PhalaServerImages}
-		servers = phala.NewChecker(phala.Watch{Mode: s.Mode, Judge: rules.Judge, OnJudged: s.OnJudged, OnUnserved: s.OnUnserved}, gateway)
+		rules := phala.Rules{Policy: d.Policy}
+		servers = phala.NewChecker(phala.Watch{Mode: s.Mode, Judge: rules.Judge, Images: attestation.PhalaServerImages, OnJudged: s.OnJudged, OnUnserved: s.OnUnserved}, gateway)
 	}
 	return phalaGate{TLSGate: attested.NewTLSGate(attested.Config[aci.SPKI]{
 		Scope:    v.Scope(up).String(),
@@ -166,7 +166,7 @@ type phalaGate struct {
 	servers *phala.Checker
 }
 
-// why: new vendor pins may list a system image the model-server check refused a server for, so it judges those again.
+// why: new vendor pins may list a system image the model-server check refused a server for, or drop one it passed.
 func (g phalaGate) Wake() {
 	g.TLSGate.Wake()
 	if g.servers != nil {

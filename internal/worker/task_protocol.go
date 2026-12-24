@@ -57,6 +57,8 @@ type TaskOpening struct {
 	Bundle   []byte         `json:"bundle"`
 	Revision int64          `json:"revision"`
 	Meta     taskrun.Meta   `json:"meta"`
+	// why: a worker from before this field leaves a paused model in place, which the relay refuses.
+	Replacements map[string]string `json:"replacements,omitempty"`
 }
 
 type TaskStep struct {

@@ -14,6 +14,18 @@ type URL struct {
 
 func (u URL) String() string { return "data:" + u.MediaType + ";base64," + u.Base64 }
 
+func (u URL) DecodedLen() int {
+	n := len(u.Base64)
+	if n == 0 {
+		return 0
+	}
+	pad := 0
+	for pad < 2 && n-pad > 0 && u.Base64[n-1-pad] == '=' {
+		pad++
+	}
+	return max((n*3)/4-pad, 0)
+}
+
 var errNotBase64 = errors.New("dataurl: data URL does not carry base64 media")
 
 func Parse(url string) (URL, error) {

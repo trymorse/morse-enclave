@@ -80,6 +80,7 @@ const (
 	Refused            Kind = "refused"
 	Unlisted           Kind = "unlisted"
 	EndpointRefused    Kind = "endpoint_refused"
+	RefusedKeyHeld     Kind = "refused_key_held"
 	Unpinned           Kind = "unpinned"
 	RefreshFailed      Kind = "refresh_failed"
 	GPUVerdictWithheld Kind = "gpu_verdict_withheld"
@@ -208,7 +209,7 @@ func (g *Gate[K]) verifyOnce(ctx context.Context) error {
 	for _, r := range verdicts.Refused {
 		if !attestation.Unjudged(r.Err) {
 			judged = append(judged, r)
-			g.observe(Event{Kind: EndpointRefused, Endpoint: r.EndpointID, Err: r.Err})
+			g.observe(Event{Kind: refusalKind(r, verdicts.Endpoints), Endpoint: r.EndpointID, Err: r.Err})
 		}
 	}
 	if len(verdicts.Endpoints) > 0 {
@@ -223,6 +224,16 @@ func (g *Gate[K]) verifyOnce(ctx context.Context) error {
 		return verdicts.Refused[0].Err
 	}
 	return ErrNoEndpoint
+}
+
+// why: NEAR gives every server of a model one signing key, which is also its endpoint id here, so a server the pins
+// refuse and one they accept are the same endpoint. The accepted one keeps the key held, NEAR's gateway picks the server
+// that opens each chat, and the shared key signs every receipt, so refusing a server keeps no chat off it.
+func refusalKind[K Key](r attestation.Refusal, verified []attestation.Judged[K]) Kind {
+	if slices.ContainsFunc(verified, func(e attestation.Judged[K]) bool { return e.ID == r.EndpointID }) {
+		return RefusedKeyHeld
+	}
+	return EndpointRefused
 }
 
 func (g *Gate[K]) admit(verdicts attestation.Verdicts[K], judged []attestation.Refusal) {

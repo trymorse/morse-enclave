@@ -35,7 +35,6 @@ type common struct {
 	Picks         []string     `json:"picks"`
 	Flag          string       `json:"flag"`
 	Succeeds      *Succession  `json:"succeeds"`
-	RebateShare   *int64       `json:"rebate_share_bps"`
 }
 
 type marked struct {
@@ -64,6 +63,7 @@ type chatRoute struct {
 	ReasoningEfforts       []string    `json:"reasoning_efforts"`
 	AlwaysReasons          bool        `json:"always_reasons"`
 	InputModalities        []string    `json:"input_modalities"`
+	Video                  *videoTerms `json:"video"`
 	ContextTokens          int         `json:"context_tokens"`
 	CompactAtTokens        int         `json:"compact_at_tokens"`
 	Tokenizer              string      `json:"tokenizer"`
@@ -83,6 +83,12 @@ type chatRoute struct {
 	DecodeMaxTPS           int         `json:"decode_max_tps"`
 	PrefillTPS             int         `json:"prefill_tps"`
 	Quantization           string      `json:"quantization"`
+}
+
+type videoTerms struct {
+	MaxClips         int `json:"max_clips"`
+	MaxBytes         int `json:"max_bytes"`
+	MaxTokensPerClip int `json:"max_tokens_per_clip"`
 }
 
 type imageRoute struct {

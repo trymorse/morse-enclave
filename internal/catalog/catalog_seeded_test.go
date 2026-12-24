@@ -55,8 +55,12 @@ func checkSeededInputs(t *testing.T, rng *rand.Rand) {
 		}
 	case 1:
 		in, err := ParseInputs([]string{"text", "image"})
-		if err != nil || in.TextOnly() || !in.Reads(ModalityImage) || in.String() != "text, image" {
+		if err != nil || in.TextOnly() || !in.Reads(ModalityImage) || in.Reads(ModalityVideo) || in.String() != "text, image" {
 			t.Fatalf("ParseInputs(text,image) = (%v, %v)", in, err)
+		}
+		inV, err := ParseInputs([]string{"text", "image", "video"})
+		if err != nil || inV.TextOnly() || !inV.Reads(ModalityImage) || !inV.Reads(ModalityVideo) || inV.String() != "text, image, video" {
+			t.Fatalf("ParseInputs(text,image,video) = (%v, %v)", inV, err)
 		}
 	case 2:
 		if _, err := ParseInputs([]string{"image"}); err == nil {

@@ -292,12 +292,17 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		sealedNonce = params.Nonce()
 	}
 	attachments, attachmentBytes, _ := oc.call.Attachments()
+	videoClips, _, _ := oc.call.Videos()
+	videoTokensPerClip := 0
+	if videoClips > 0 {
+		videoTokensPerClip = maxVideoTokensPerClip(routes)
+	}
 	promptSize := oc.call.Size()
 	admission := ChatAdmission{
 		Model: firstCand.model, Candidates: endpointsOf(routes), LastResort: lastResorts(routes), PodExcludedBy: firstCand.podExcludedBy, Affinity: digest, ByOpening: byOpening, MaxPrice: want.maxPrice, OnBehalf: route.onBehalf,
 		PromptSize: promptSize, PromptBytes: limits.KibibytesCovering(oc.promptBytes), TextMessages: textMessages(oc.call, fitsSmallerHost(surviving, promptSize)), PromptCounted: promptCounted(oc.call), OutputAsked: oc.asked,
 		Stream: req.Stream, Compaction: compaction, Tag: tag, Character: oc.character, SealedNonce: sealedNonce, PinBytes: pinBytes(req), SealedHexBytes: route.sealedHexBytes(oc.call.Request),
-		Attachments: attachments, AttachmentBytes: attachmentBytes, CreditsOnly: o.creditsOnly, AppChat: appChat(o, surviving),
+		Attachments: attachments, AttachmentBytes: attachmentBytes, VideoClips: videoClips, VideoTokensPerClip: videoTokensPerClip, CreditsOnly: o.creditsOnly, AppChat: appChat(o, surviving),
 	}
 	if !o.inEnclave() && p.scheme == nil {
 		admission.SettingNames = slices.Concat(firstCand.settings, firstCand.droppedParameters)
@@ -341,6 +346,7 @@ func plaintextNarrowings(name chatName, c candidateOpenCtx, req *chat.Request, o
 		withoutUnsealable(req),
 	}
 	steps = append(steps, c.want.narrowings(name, c.o.KeyFloor)...)
+	steps = append(steps, readingVideo(name, req), admittingVideo(req))
 	if c.o.KeyCaller && !c.compaction {
 		steps = append(steps, settingsNarrowings(c, req, out)...)
 		steps = append(steps, takingTools(req), takingAForcedTool(req), readingImages(req))
@@ -408,15 +414,6 @@ func toolsRefusal(model string) error {
 	return apierr.Invalid(http.StatusBadRequest, "unsupported_parameter",
 		"tools is refused: "+model+" is served without tools (GET /v1/models lists it with tools false), so the model could call none of them. "+
 			"Send the request without tools, with tool_choice \"none\", or to a model that takes tools.").Naming("tools")
-}
-
-// readingImages keeps the routes whose model reads images when a key's chat sends one, and refuses the chat, naming
-// what the model reads, when none does: its host would refuse the image in words that name neither, or drop it.
-func readingImages(req *chat.Request) narrowing {
-	return keeping("images", sendsImage(req), func(r chatRoute) bool { return r.Inputs.Reads(catalog.ModalityImage) }, func(routes []chatRoute) error {
-		return apierr.Invalid(http.StatusBadRequest, "unsupported_input",
-			fmt.Sprintf("This request's messages carry an image, and %s reads %s only (its input_modalities in GET /v1/models). Send the request without image parts, or to a model whose input_modalities include image.", req.Model, routes[0].Inputs)).Naming("messages")
-	})
 }
 
 // requestOf reads a request from its body, or, when its scheme seals the body whole, from its clear headers:
@@ -686,7 +683,7 @@ func (Plain) admit(o *openedChat, cast chat.Cast) error {
 		return err
 	}
 	if o.writing != nil {
-		req, err := o.call.Request.WithExamples(o.writing.Examples)
+		req, err := o.call.ForWriter(*o.writing)
 		if err != nil {
 			return err
 		}
@@ -822,6 +819,10 @@ func (s served) evidence(end ending, a attempt, g ChatGrant) measure.Evidence {
 	if err != nil {
 		attachments, attachmentBytes = 0, 0
 	}
+	videoClips, _, videoErr := c.Videos()
+	if videoErr != nil {
+		videoClips = 0
+	}
 	return measure.Evidence{
 		SealedWhole:        errors.Is(err, chat.ErrSealedBody),
 		SealedHexBytes:     r.sealedHexBytes(c.Request),
@@ -831,6 +832,8 @@ func (s served) evidence(end ending, a attempt, g ChatGrant) measure.Evidence {
 		Upstream:           s.reported,
 		PromptBytes:        c.Size() - attachmentBytes - pinBytes(c.Request),
 		Attachments:        attachments,
+		VideoClips:         videoClips,
+		VideoTokensPerClip: r.Video.MaxTokensPerClip,
 		PromptBound:        a.promptBound,
 		Budgeted:           g.Budgeted,
 		Reply:              s.reply,

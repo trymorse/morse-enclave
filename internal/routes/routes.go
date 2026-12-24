@@ -111,9 +111,8 @@ type Route struct {
 	Pick          bool
 	Flag          string      `json:",omitempty"`
 	Succeeds      *Succession `json:",omitempty"`
-	RebateShare   money.RebateShare
-	EHBPKey       []byte `json:",omitempty"`
-	PodSlot       bool   `json:",omitempty"`
+	EHBPKey       []byte      `json:",omitempty"`
+	PodSlot       bool        `json:",omitempty"`
 }
 
 func (rt Route) Upstreams() []Route {

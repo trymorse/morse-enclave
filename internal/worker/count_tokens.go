@@ -31,10 +31,11 @@ func (TokenCountGrant) kind() grantKind { return grantsTokenCount }
 
 type openedTokenCount struct {
 	cuts
-	request          *chat.Request
-	counter          TokenCounter
-	successor        string
-	ultra1214Differs bool
+	request            *chat.Request
+	counter            TokenCounter
+	videoTokensPerClip int
+	successor          string
+	ultra1214Differs   bool
 }
 
 func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
@@ -58,12 +59,16 @@ func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
 	if !known {
 		return nil, apierr.ErrModelNotFound
 	}
-	wantFloor := catalog.Tier(0)
-	if want, err := floorOf(req); err == nil {
-		wantFloor = want.floor
+	want, err := floorOf(req)
+	if err != nil {
+		want = providerAsk{}
 	}
-	targetName, targetID, ultra1214Differs := w.ultra1214Target(name, max(o.KeyFloor, wantFloor), protocol.scheme != nil)
 	var successor string
+	if next, moved := w.standIn(name, candidateOpenCtx{p: protocol, ask: askOf(protocol, o.KeyCaller, req), want: want, o: o}); moved {
+		name, successor = next, string(next.model)
+	}
+	wantFloor := want.floor
+	targetName, targetID, ultra1214Differs := w.ultra1214Target(name, max(o.KeyFloor, wantFloor), protocol.scheme != nil)
 	if ultra1214Differs && o.Ultra1214Cutover {
 		name = targetName
 		successor = targetID
@@ -80,7 +85,13 @@ func (w *InProcess) openTokenCount(o Opening) (Admission, error) {
 		}
 	}
 	routes := slices.Concat(name.named, name.plaintext)
-	oc := &openedTokenCount{cuts: newCuts(), request: req, successor: successor, ultra1214Differs: ultra1214Differs}
+	oc := &openedTokenCount{
+		cuts:               newCuts(),
+		request:            req,
+		videoTokensPerClip: maxVideoTokensPerClip(routes),
+		successor:          successor,
+		ultra1214Differs:   ultra1214Differs,
+	}
 	for _, r := range routes {
 		if own, ok := r.Tokens.(ModelTokenizer); ok {
 			oc.counter = own
@@ -116,9 +127,19 @@ func (o *openedTokenCount) inputTokens(ctx context.Context) int {
 	if err != nil {
 		attachments, attachmentBytes = 0, 0
 	}
-	estimate := measure.BytesEstimate(o.request.Size()-attachmentBytes) + attachments*measure.AttachmentTokens
+	videoClips, _, videoErr := o.request.Videos()
+	if videoErr != nil {
+		videoClips = 0
+	}
+	other := max(attachments-videoClips, 0)
+	videoPerClip := o.videoTokensPerClip
+	if videoPerClip <= 0 {
+		videoPerClip = measure.AttachmentTokens
+	}
+	mediaTokens := other*measure.AttachmentTokens + videoClips*videoPerClip
+	estimate := measure.BytesEstimate(o.request.Size()-attachmentBytes) + mediaTokens
 	if n, ok := o.tokenized(ctx); ok {
-		return min(n+attachments*measure.AttachmentTokens, estimate)
+		return min(n+mediaTokens, estimate)
 	}
 	return estimate
 }

@@ -174,9 +174,10 @@ type Modality uint8
 const (
 	ModalityText Modality = iota
 	ModalityImage
+	ModalityVideo
 )
 
-var modalityNames = enum.Names[Modality]{ModalityText: "text", ModalityImage: "image"}
+var modalityNames = enum.Names[Modality]{ModalityText: "text", ModalityImage: "image", ModalityVideo: "video"}
 
 func (m Modality) String() string { return modalityNames.String(m) }
 
@@ -198,6 +199,14 @@ func (v ReasoningView) String() string { return reasoningViewNames.String(v) }
 
 func (v ReasoningView) MarshalText() ([]byte, error) { return reasoningViewNames.MarshalText(v) }
 
+type VideoTerms struct {
+	MaxClips         int
+	MaxBytes         int
+	MaxTokensPerClip int
+}
+
+func (v VideoTerms) Declared() bool { return v.MaxClips > 0 }
+
 type ChatTerms struct {
 	MaxOutputTokens        int
 	DefaultMaxTokens       int
@@ -205,6 +214,7 @@ type ChatTerms struct {
 	ReasoningEfforts       []string
 	AlwaysReasons          bool
 	Inputs                 Inputs
+	Video                  VideoTerms
 	ContextTokens          int
 	CompactAtTokens        int
 	ReasoningView          ReasoningView

@@ -34,6 +34,8 @@ type Evidence struct {
 	Counted             Counted
 	PromptBytes         int
 	Attachments         int
+	VideoClips          int
+	VideoTokensPerClip  int
 	PromptBound         int
 	Budgeted            bool
 	CachedByEarlierCall int
@@ -273,6 +275,15 @@ func (m Measurement) unmeasured() UsageSource {
 	return UsageReported
 }
 
+func (e Evidence) attachmentTokens() int {
+	other := max(e.Attachments-e.VideoClips, 0)
+	videoPerClip := e.VideoTokensPerClip
+	if videoPerClip <= 0 {
+		videoPerClip = AttachmentTokens
+	}
+	return other*AttachmentTokens + e.VideoClips*videoPerClip
+}
+
 // promptEstimate bills a prompt nobody counted. Text Morse can read is billed at the bytes per token
 // no real prompt is denser than, since a count follows on a cut; a body sealed whole can never be
 // counted and may be any text, so it, like a budgeted prompt, is billed a token a byte.
@@ -281,7 +292,7 @@ func (e Evidence) promptEstimate() Reading {
 	if e.Budgeted || e.SealedWhole {
 		text = e.PromptBytes - e.SealedHexBytes + hex.DecodedLen(e.SealedHexBytes)
 	}
-	return reading(min(text+e.Attachments*AttachmentTokens, e.PromptBound), MethodRequestBytes)
+	return reading(min(text+e.attachmentTokens(), e.PromptBound), MethodRequestBytes)
 }
 
 func rung(reported int, counted, estimate Reading) Reading {

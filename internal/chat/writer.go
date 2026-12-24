@@ -18,6 +18,29 @@ type Example struct {
 
 type Writing struct {
 	Examples []Example
+	// why: no WireVersion bump: a worker from before this field asks a phone store's build for the section, as it did.
+	StoreBuild bool `json:",omitempty"`
+}
+
+// why: the exact words every phone build up to iOS 1.0.15 and Android 1.0.4 asks for a sexual section in, among the
+// parts its instructions list. A later store build leaves them out itself.
+const desireAsk = `"Desire:" for how they respond to the user's interest and who leads in bed, ending with "In bed he sounds like this:" (or she or they) and three short lines they'd say in sex, in their own voice, `
+
+func (r *Request) ForWriter(w Writing) (*Request, error) {
+	if !w.StoreBuild {
+		return r.WithExamples(w.Examples)
+	}
+	msgs, err := r.Messages()
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) == 0 {
+		return nil, errExamplesNeedSystem
+	}
+	if asked, ok := msgs[0].Text(); ok && strings.Contains(asked, desireAsk) {
+		r = r.withFirstText(msgs, strings.Replace(asked, desireAsk, "", 1))
+	}
+	return r.WithExamples(w.Examples)
 }
 
 var errExamplesNeedSystem = fmt.Errorf("%w: the writer's examples go after a first message that is a system message", errMalformedMessages)
