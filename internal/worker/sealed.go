@@ -201,6 +201,26 @@ func (w *InProcess) Attestation(ctx context.Context) (Attested, error) {
 	return a, nil
 }
 
+func (w *InProcess) admitOnce(req seal.Request, isServed bool) error {
+	at, err := w.sealing.replays.Admit(req.Enc, w.now(), func(at time.Time) error {
+		switch {
+		case !req.Fresh(at, w.sealing.started):
+			return errSealedStale
+		// why: refused here, the enc stays unmarked, so the relay can pass the untouched body to one that serves the route.
+		case !isServed:
+			return ErrSealedNotYours
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, errSealedStale):
+		return SealedRefusal{Reply: sealedReplyOf(req.CEK, errSealedStale.Status, errSealedStale.EnvelopeWith("proxy_time", at.Unix()))}
+	case errors.Is(err, seal.ErrReplayed):
+		return SealedRefusal{Reply: sealedReplyOf(req.CEK, errSealedReplay.Status, errSealedReplay.Envelope())}
+	}
+	return err
+}
+
 func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmission, error) {
 	if w.sealing.identity == nil {
 		return SealedAdmission{}, errSealedUnavailable
@@ -215,17 +235,9 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 	refuse := func(reply []byte, status int) (SealedAdmission, error) {
 		return SealedAdmission{}, SealedRefusal{Reply: sealedReplyOf(req.CEK, status, reply)}
 	}
-	now := w.now()
-	if !req.Fresh(now, w.sealing.started) {
-		return refuse(errSealedStale.EnvelopeWith("proxy_time", now.Unix()), errSealedStale.Status)
-	}
 	pattern, target, ok := sealedRoute(req.Method, req.Path)
-	// why: before Admit, so the relay can pass the untouched body to one that serves the route, which opens it here.
-	if ok && o.Serves != nil && !slices.Contains(o.Serves, pattern) {
-		return SealedAdmission{}, ErrSealedNotYours
-	}
-	if !w.sealing.replays.Admit(req.Enc, now) {
-		return refuse(errSealedReplay.Envelope(), errSealedReplay.Status)
+	if err := w.admitOnce(req, !ok || o.Serves == nil || slices.Contains(o.Serves, pattern)); err != nil {
+		return SealedAdmission{}, err
 	}
 	if !ok {
 		return refuse(ErrSealedInvalid.Envelope(), ErrSealedInvalid.Status)
@@ -374,6 +386,7 @@ type sealedReply struct {
 	inner  http.Header
 	status int
 	code   string
+	left   atomic.Bool
 }
 
 func newSealedReply(outer http.ResponseWriter, cek [32]byte) *sealedReply {
@@ -384,6 +397,8 @@ func newSealedReply(outer http.ResponseWriter, cek [32]byte) *sealedReply {
 	stream, _ := seal.NewStream(outer, func() { rc.Flush() }, cek)
 	return &sealedReply{outer: outer, stream: stream, inner: http.Header{}}
 }
+
+func (s *sealedReply) leave() { s.left.Store(true) }
 
 func (s *sealedReply) Header() http.Header { return s.inner }
 
@@ -399,6 +414,9 @@ func (s *sealedReply) Write(p []byte) (int, error) {
 	s.WriteHeader(http.StatusOK)
 	if s.status >= http.StatusInternalServerError && s.code == "" {
 		s.code = sealedFailureCode(p)
+	}
+	if s.left.Load() {
+		return 0, errClientLeft
 	}
 	return s.stream.Write(p)
 }

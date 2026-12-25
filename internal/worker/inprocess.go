@@ -54,7 +54,7 @@ type InProcess struct {
 	proofBudget       time.Duration
 	retryAloneWait    time.Duration
 	counters          counters
-	turns             turnCache
+	earlier           earlierCalls
 	sealing           sealedState
 	nonces            sealedNonces
 	pinLists          pinLists

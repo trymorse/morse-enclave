@@ -268,6 +268,9 @@ def prove(pointer, shard, accepted, cache_dir, records_dir, shards, policy):
     raise Refusal("unread", "; ".join(tried) or f"this watcher has no checkpoint of {pointer.log} and morse-records archives no such leaf")
 
 
+# Language-neutral witness policy file read first on Rust and newer Go exports, before falling back to Go source.
+WITNESS_POLICY_FILE = "deploy/enclave/witness-policy.json"
+
 # Where an image tag keeps the door's witness policy, newest first. The policy moved to internal/door/wire, where it
 # is exported, and internal/door/trust.go stayed as an alias of it; tags cut before the move keep it in
 # internal/door. A tag is read from the first of these it holds, and only from it, so an older copy beside a newer
@@ -276,6 +279,28 @@ TRUST_FILES = (
     ("internal/door/wire/trust.go", "WitnessK", "Witnesses", r"\[\]Witness"),
     ("internal/door/trust.go", "witnessK", "witnesses", r"\[\]struct\{ vkey, operator string \}"),
 )
+
+
+def parse_witness_policy(source, path=WITNESS_POLICY_FILE):
+    try:
+        doc = json.loads(source)
+    except ValueError as e:
+        raise Refused(f"{path} is not valid JSON: {e}") from e
+    if not isinstance(doc, dict):
+        raise Refused(f"{path} holds no witness_k or no witnesses list this watcher can read")
+    k = doc.get("witness_k")
+    raw = doc.get("witnesses")
+    if type(k) is not int or k < 1 or not isinstance(raw, list) or not raw:
+        raise Refused(f"{path} holds no witness_k or no witnesses list this watcher can read")
+    witnesses = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("vkey"), str) or not isinstance(item.get("operator"), str):
+            raise Refused(f"{path}'s witnesses list has an entry this watcher cannot read: {item!r}")
+        try:
+            witnesses.append(rekor.parse_witness(item["vkey"], item["operator"]))
+        except ValueError as e:
+            raise Refused(f"{path} lists a witness this watcher cannot read: {e}") from e
+    return k, witnesses
 
 
 def parse_trust(source, layout=TRUST_FILES[0]):
@@ -306,6 +331,9 @@ def read_trust(enclave_dir, history, environment):
     if not tagged:
         raise Refused(f"no unrevoked {environment} image in morse-pins names a tag in the morse-enclave checkout")
     tag = max(tagged)[1]
+    if git(enclave_dir, "ls-tree", "--name-only", f"refs/tags/{tag}", "--", WITNESS_POLICY_FILE).strip() == WITNESS_POLICY_FILE:
+        k, witnesses = parse_witness_policy(git(enclave_dir, "show", f"refs/tags/{tag}:{WITNESS_POLICY_FILE}"))
+        return tag, k, witnesses
     for layout in TRUST_FILES:
         path = layout[0]
         # ls-tree prints nothing for a path the tag lacks and fails on a broken checkout, so only a missing file
@@ -313,7 +341,7 @@ def read_trust(enclave_dir, history, environment):
         if git(enclave_dir, "ls-tree", "--name-only", f"refs/tags/{tag}", "--", path).strip() == path:
             k, witnesses = parse_trust(git(enclave_dir, "show", f"refs/tags/{tag}:{path}"), layout)
             return tag, k, witnesses
-    raise Refused(f"{tag} holds neither {' nor '.join(path for path, *_ in TRUST_FILES)}")
+    raise Refused(f"{tag} holds neither {WITNESS_POLICY_FILE} nor {' nor '.join(path for path, *_ in TRUST_FILES)}")
 
 
 CHECKS = [

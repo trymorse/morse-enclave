@@ -640,7 +640,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	}
 	end := chatEnding(ctx, got, rw)
 	e := got.evidence(end, a, g)
-	e.CachedByEarlierCall = w.cachedByEarlierCall(a, g.TurnKey, e, opened)
+	e.CachedByEarlierCall = w.cachedByEarlierCall(a, g.AccountAlias, e, opened)
 	m := Measured{Measurement: e.Measure(), Cut: end.cut(), Served: got.callErr == nil, Refusal: end.refusal(got.callErr), Endpoint: a.route.endpoint}
 	m.Health = rw.observed(ctx, got.callErr, false, opened, returned)
 	m.Health.PodPressure = pressure()

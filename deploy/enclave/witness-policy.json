@@ -1,0 +1,21 @@
+{
+  "witness_k": 3,
+  "witnesses": [
+    {
+      "vkey": "krabbel.ct.ipng.ch+4b10dbd8+BO4sLOtnhktlqMCejDx9C5LDd+/xZxbmBb6BP9ZD2Def",
+      "operator": "IPng Networks"
+    },
+    {
+      "vkey": "staging.witness.transparency.goog/ring-any-bells+2e1a8dc9+BG5JTpLc3FJtwzgh1Uv+Qelz9qeOH2bfWjS1s0s+y4rL",
+      "operator": "TrustFabric"
+    },
+    {
+      "vkey": "witness.stagemole.eu+67f7aea0+BEqSG3yu9YrmcM3BHvQYTxwFj3uSWakQepafafpUqklv",
+      "operator": "Mullvad VPN"
+    },
+    {
+      "vkey": "witness.navigli.sunlight.geomys.org+a3e00fe2+BNy/co4C1Hn1p+INwJrfUlgz7W55dSZReusH/GhUhJ/G",
+      "operator": "Geomys"
+    }
+  ]
+}

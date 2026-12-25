@@ -311,12 +311,14 @@ type ChatGrant struct {
 	Endpoints []catalog.EndpointID
 	// why: tried after Endpoints only when every try there was a pod slot refusing the call unsent, so a sent busy or
 	// failed call keeps its ordinary retries and these carriers' circuits keep their cooldown.
-	SlotBackups   []catalog.EndpointID `json:",omitempty"`
-	PromptBound   int
-	OutputLimit   int
-	ReasoningCap  int
-	Budgeted      bool
-	TurnKey       string `json:",omitempty"`
+	SlotBackups  []catalog.EndpointID `json:",omitempty"`
+	PromptBound  int
+	OutputLimit  int
+	ReasoningCap int
+	Budgeted     bool
+	// why: AccountAlias is the same on every call of one account, and says nothing else of it. It keeps the wire name it
+	// had when it stood for one turn, so a relay and a worker of different releases still agree.
+	AccountAlias  string `json:"TurnKey,omitempty"`
 	RetryAlone    bool   `json:",omitempty"`
 	Figures       measure.RouteFigures
 	Sample        bool

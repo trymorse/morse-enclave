@@ -130,20 +130,28 @@ func (w *InProcess) popReopen(h Handle) (*sealedReopen, bool) {
 	return e.reopen, true
 }
 
-func (w *InProcess) start(h Handle, reply http.ResponseWriter) *entry {
+func (w *InProcess) start(h Handle, reply http.ResponseWriter) (*entry, *sealedReply) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	e := w.opened[h]
 	if e == nil || e.phase != waiting || e.opened == nil {
-		return nil
+		return nil, nil
 	}
 	e.expire.Stop()
 	e.reopen = nil
 	e.phase = running
-	if l, ok := reply.(leaver); ok {
+	l, leaves := reply.(leaver)
+	var sealed *sealedReply
+	if e.cek != nil {
+		sealed = newSealedReply(reply, *e.cek)
+		// why: a stopped kept reply is still read and stored, and opens only if its final frame goes out. So the seal hears
+		// the leave and takes no more text, while the link under it still carries the frames that end the reply.
+		l = sealed
+	}
+	if leaves {
 		e.leave = l.leave
 	}
-	return e
+	return e, sealed
 }
 
 func (w *InProcess) ran(h Handle, m Measured) {
@@ -218,15 +226,13 @@ func (w *InProcess) SetDirectOuterHeaders(h Handle, outer http.Header) {
 }
 
 func (w *InProcess) serve(h Handle, reply http.ResponseWriter, run func(e *entry, reply http.ResponseWriter) Measured) Measured {
-	e := w.start(h, reply)
+	e, sealed := w.start(h, reply)
 	if e == nil {
 		return unrunnable(reply)
 	}
-	var sealed *sealedReply
 	var direct *directReply
 	switch {
-	case e.cek != nil:
-		sealed = newSealedReply(reply, *e.cek)
+	case sealed != nil:
 		reply = sealed
 	case e.direct != nil:
 		// why: a run in this process has no link to carry the proxy's own reply headers, so it reads them off the

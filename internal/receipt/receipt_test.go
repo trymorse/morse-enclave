@@ -261,6 +261,77 @@ func TestParseRefusesAReceiptThatStatesAnEventTwice(t *testing.T) {
 	}
 }
 
+const (
+	liveUpstream  = `{"model_id":"moonshotai/Kimi-K2.6-TEE","required":true,"result":"verified","session_id":"6e466f241f86d1b66d7c591f82b33a775f159a32971c152aea8c037ad0307798","type":"upstream.verified"}`
+	unsignedEvent = `{"model_id":"unsigned","required":true,"result":"verified","session_id":"unsigned"}`
+	unsignedHash  = `{"wire_hash":"sha256:2222222222222222222222222222222222222222222222222222222222222222"}`
+)
+
+type upstreamForm struct {
+	signed, repeated string
+	want             receipt.Upstream
+}
+
+// why: each of the 4 fields is stated, null or left out, which makes 3*3*3*3 forms. A repeat puts a value of another
+// type in front of a stated field and the live value in front of a null one.
+func upstreamForms() []upstreamForm {
+	forms := []upstreamForm{{}}
+	for _, field := range []struct {
+		name, value string
+		state       func(*receipt.Upstream)
+	}{
+		{"model_id", `"moonshotai/Kimi-K2.6-TEE"`, func(u *receipt.Upstream) { u.ModelID = "moonshotai/Kimi-K2.6-TEE" }},
+		{"required", `true`, func(u *receipt.Upstream) { u.Required = true }},
+		{"result", `"verified"`, func(u *receipt.Upstream) { u.Result = "verified" }},
+		{"session_id", `"6e466f24"`, func(u *receipt.Upstream) { u.SessionID = "6e466f24" }},
+	} {
+		member := func(value string) string { return `"` + field.name + `":` + value + `,` }
+		var next []upstreamForm
+		for _, f := range forms {
+			stated := upstreamForm{f.signed + member(field.value), f.repeated + member("7") + member(field.value), f.want}
+			field.state(&stated.want)
+			null := upstreamForm{f.signed + member("null"), f.repeated + member(field.value) + member("null"), f.want}
+			next = append(next, stated, null, f)
+		}
+		forms = next
+	}
+	return forms
+}
+
+// why: of two members with one name the signature covers only the last, so whatever stands in front of a signed list or
+// field is unsigned. encoding/json merges the two, which would let a receipt that never says "required" pass.
+func TestParseReadsNothingFromTheEventLogThatTheSignatureDoesNotCover(t *testing.T) {
+	l, live := liveExchanges(t)[1], liveKeyset(t)
+	const log = `"event_log":[`
+	listOf := func(event string) string { return log + strings.Repeat(event+`,`, 6) + event + `],` + log }
+	const event = `"type":"upstream.verified"}`
+	for _, form := range upstreamForms() {
+		signed, public := resign(t, bytes.Replace(l.receipt, []byte(liveUpstream), []byte(`{`+form.signed+event), 1))
+		keyset := aci.Keyset{Digest: live.Digest, NotAfter: live.NotAfter, SigningKeys: []aci.Key{{ID: liveKeyID, Algo: aci.AlgoEd25519, Public: public}}}
+		var verdict error
+		if form.want.Result == "" || !form.want.Required {
+			verdict = receipt.ErrUpstreamUnverified
+		}
+		for name, raw := range map[string]string{
+			"a list in front of the signed one": strings.Replace(string(signed), log, listOf(unsignedEvent), 1),
+			"a list of hashes in front of it":   strings.Replace(string(signed), log, listOf(unsignedHash), 1),
+			"a value in front of each field":    strings.Replace(string(signed), form.signed+event, form.repeated+event, 1),
+		} {
+			rc, err := receipt.Parse([]byte(raw))
+			if err != nil {
+				t.Errorf("%s, signed {%s}: %v", name, form.signed+event, err)
+				continue
+			}
+			if rc.Upstream != form.want {
+				t.Errorf("%s, signed {%s}: read %+v, want %+v", name, form.signed+event, rc.Upstream, form.want)
+			}
+			if err := rc.Verify(keyset, l.exchange(), liveNow); !errors.Is(err, verdict) {
+				t.Errorf("%s, signed {%s}: Verify = %v, want %v", name, form.signed+event, err, verdict)
+			}
+		}
+	}
+}
+
 func TestLiveReceiptsVerifyTheReplyFromItsHashAloneAndNameEachMismatch(t *testing.T) {
 	ks := liveKeyset(t)
 	for _, l := range liveExchanges(t) {

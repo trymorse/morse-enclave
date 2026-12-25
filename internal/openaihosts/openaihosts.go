@@ -44,9 +44,9 @@ var (
 )
 
 var (
-	// why: asked for usage on every chunk, Wafer, Isoquant and Morph give the prompt's cached share from the first count on
-	// (live on 2026-12-25). Never ask a host that holds that share back to its last chunk: a count without it takes the
-	// place of the credit worker.cachedByEarlierCall gives a stopped reply.
+	// why: asked for usage on every chunk, Wafer, Isoquant and Morph give the cached share from the first count on (live
+	// on 2026-12-25). Never ask a host that holds it back to its last chunk, as Relace and OpenUncensored do: that count
+	// takes the place of the credit worker.cachedByEarlierCall gives. Lyber answers the ask with 400, Heabsy ignores it.
 	Wafer    = Host{Name: "wafer", ZDRHeader: "Wafer-ZDR", limitField: openaicompat.MaxTokens, usageEachChunk: true, reasoningKeys: replaysBothKeys}
 	Isoquant = Host{Name: "isoquant", ZDRHeader: "Isoquant-ZDR", admit: openaicompat.FunctionToolsTextAndImages, limitField: openaicompat.MaxTokens, usageEachChunk: true, reasoningKeys: replaysReasoningContent}
 	// why: on Novita, Ling 3 and GLM 4.5 Air to 5.1 stop only at max_tokens, and Qwen3.5 and Qwen3.8 27B only at

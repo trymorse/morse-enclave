@@ -304,12 +304,28 @@ class WitnessesTest(Fixture):
         with unittest.mock.patch.object(check_door, "WITNESSES", self.real_witnesses()):
             rekor.make_policy(check_door.WITNESS_K, check_door.WITNESSES)
 
+    # MORS-9278: Rust enclave exports hold no Go source; check-door.py reads deploy/enclave/witness-policy.json instead.
+    def test_a_tag_holding_witness_policy_json_works_without_go_source(self):
+        policy = json.dumps({"witness_k": 3, "witnesses": [{"vkey": w.vkey, "operator": w.operator} for w in WITNESSES]})
+        self.door.tags["v1"] = (("deploy/enclave/witness-policy.json", policy),)
+        self.passes()
+        weak = json.dumps({"witness_k": 2, "witnesses": [{"vkey": w.vkey, "operator": w.operator} for w in WITNESSES]})
+        self.door.tags["v1"] = (("deploy/enclave/witness-policy.json", weak),)
+        self.fails("trust.go in v1 needs 2 cosignatures, fewer than this watcher's 3")
+        self.door.tags["v1"] = (("deploy/enclave/witness-policy.json", "{not json"),) + trust_go(WITNESSES, 3)
+        self.fails("deploy/enclave/witness-policy.json is not valid JSON")
+
     # A fixed bug: the door moved its witness policy to another file, and the watcher kept reading the old one.
     def test_the_door_s_own_trust_go_reads_as_the_watcher_s_policy(self):
         module = self.real_module()
-        k, listed = module.parse_trust((SOURCE / "internal/door/wire/trust.go").read_text())
-        self.assertEqual(k, module.WITNESS_K)
-        self.assertEqual(listed, [rekor.parse_witness(vkey, operator) for vkey, operator in module.WITNESSES])
+        k_json, listed_json = module.parse_witness_policy((SOURCE / "deploy/enclave/witness-policy.json").read_text())
+        self.assertEqual(k_json, module.WITNESS_K)
+        self.assertEqual(listed_json, [rekor.parse_witness(vkey, operator) for vkey, operator in module.WITNESSES])
+        trust_go_path = SOURCE / "internal/door/wire/trust.go"
+        if trust_go_path.exists():
+            k, listed = module.parse_trust(trust_go_path.read_text())
+            self.assertEqual(k, module.WITNESS_K)
+            self.assertEqual(listed, [rekor.parse_witness(vkey, operator) for vkey, operator in module.WITNESSES])
 
     def test_the_watchers_trust_is_the_doors(self):
         if WATCHER_TRUST is None:
@@ -374,6 +390,8 @@ class RekorTest(unittest.TestCase):
     # why: bug fix: this watcher refused server 2026.12.7's boot record, whose user_data is version 2. Its pointer in
     # morse-records names the boot by the X25519 key alone, so any other id here would not match that pointer.
     def test_the_real_version_2_record_in_the_public_log_verifies_and_names_the_boot_its_pointer_names(self):
+        if not REAL_XWING_RECORD.exists() or not TRUSTED_ROOT.exists():
+            self.skipTest("the export holds no internal/nitro/verify/testdata or internal/pinsig")
         nitro.AWS_NITRO_ROOT = self.real_root
         pins = [{"environment": "prod", "revoked": False, "tag": "server-v2026.12.7",
                  "pcr0": "68ef6ddfc933d357ab9fc7c5cab11734ffdac5bea5f06107d18c1aee82e43baef5a7660c69baad7d6ef2c407f6d7c3dd",

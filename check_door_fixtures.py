@@ -44,7 +44,7 @@ PUSHED = (NOW - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 LE = ("letsencrypt.org", "https://acme-v02.api.letsencrypt.org/acme/acct/1")
 GTS = ("pki.goog", "https://dv.acme-v02.api.pki.goog/account/2")
 CAA = [f'0 issue "{ca}; accounturi={uri}; validationmethods=dns-01"' for ca, uri in (LE, GTS)] + ['0 issuewild ";"', '0 iodef "mailto:security@trymorse.ai"']
-SOURCE = next(p for p in (HERE, HERE.parents[2]) if (p / "go.mod").exists())
+SOURCE = next((p for p in (HERE, HERE.parents[2]) if (p / "go.mod").exists() or (p / "deploy/enclave/witness-policy.json").exists()), HERE)
 REAL_DOCUMENT = SOURCE / "internal/nitro/verify/testdata/nitro_document.b64"
 REAL_XWING_DOCUMENT = SOURCE / "internal/nitro/verify/testdata/nitro_document_v2.b64"
 REAL_XWING_RECORD = SOURCE / "internal/nitro/verify/testdata/door_record_v2.json"

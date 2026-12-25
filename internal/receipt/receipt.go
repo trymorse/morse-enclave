@@ -57,7 +57,31 @@ var (
 	ErrHashConflict   = errors.New("receipt: response.returned carries a body_hash and a wire_hash that differ")
 )
 
+func signedText(raw []byte) (text, signature []byte, err error) {
+	decoded, err := jcs.Decode(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	object, ok := decoded.(map[string]any)
+	if !ok {
+		return nil, nil, errors.New("receipt: not a JSON object")
+	}
+	stated, _ := object["signature"].(string)
+	if signature, err = hex.DecodeString(stated); err != nil || len(signature) != ed25519.SignatureSize {
+		return nil, nil, fmt.Errorf("receipt: signature is not %d hex-encoded bytes", ed25519.SignatureSize)
+	}
+	delete(object, "signature")
+	text, err = jcs.Marshal(object)
+	return text, signature, err
+}
+
+// why: encoding/json merges a repeated member into the one before it, while the signature covers only the last. Every
+// field is therefore read from the signed text, never from raw.
 func Parse(raw []byte) (Receipt, error) {
+	signed, signature, err := signedText(raw)
+	if err != nil {
+		return Receipt{}, err
+	}
 	var fields struct {
 		ID     string `json:"receipt_id"`
 		ChatID string `json:"chat_id"`
@@ -67,16 +91,11 @@ func Parse(raw []byte) (Receipt, error) {
 		WorkloadID string  `json:"workload_id"`
 		Digest     string  `json:"workload_keyset_digest"`
 		EventLog   []event `json:"event_log"`
-		Signature  string  `json:"signature"`
 	}
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	if err := json.Unmarshal(signed, &fields); err != nil {
 		return Receipt{}, err
 	}
-	r := Receipt{ID: fields.ID, ChatID: fields.ChatID, Model: fields.Model, KeyID: fields.KeyID, WorkloadID: fields.WorkloadID}
-	var err error
-	if r.signature, err = hex.DecodeString(fields.Signature); err != nil || len(r.signature) != ed25519.SignatureSize {
-		return Receipt{}, fmt.Errorf("receipt: signature is not %d hex-encoded bytes", ed25519.SignatureSize)
-	}
+	r := Receipt{ID: fields.ID, ChatID: fields.ChatID, Model: fields.Model, KeyID: fields.KeyID, WorkloadID: fields.WorkloadID, signed: signed, signature: signature}
 	if r.Digest, err = aci.ParseHash(fields.Digest); err != nil {
 		return Receipt{}, err
 	}
@@ -104,18 +123,6 @@ func Parse(raw []byte) (Receipt, error) {
 		return Receipt{}, err
 	}
 	r.Upstream = Upstream{Result: upstream.Result, Required: upstream.Required, ModelID: upstream.ModelID, SessionID: upstream.SessionID}
-	decoded, err := jcs.Decode(raw)
-	if err != nil {
-		return Receipt{}, err
-	}
-	object, ok := decoded.(map[string]any)
-	if !ok {
-		return Receipt{}, errors.New("receipt: not a JSON object")
-	}
-	delete(object, "signature")
-	if r.signed, err = jcs.Marshal(object); err != nil {
-		return Receipt{}, err
-	}
 	return r, nil
 }
 
