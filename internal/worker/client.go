@@ -250,7 +250,7 @@ func (c *Client) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmissi
 		}
 		req.Header.Set("Content-Type", seal.ContentType)
 		req.Header.Set(headerWire, strconv.Itoa(WireVersion))
-		encodeOpeningWire(req.Header, cast, openingWire{CastDigest: castDigest, Launch: o.Launch, Own: o.Own, Writing: o.Writing, KeyCaller: o.KeyCaller, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, Veil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, Ultra1214Cutover: o.Ultra1214Cutover, Replacements: o.Replacements, Reopenable: o.Reopenable}, o.KeyFloor)
+		encodeOpeningWire(req.Header, cast, openingWire{CastDigest: castDigest, Launch: o.Launch, Own: o.Own, Writing: o.Writing, KeyCaller: o.KeyCaller, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, Veil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, Ultra1214Cutover: o.Ultra1214Cutover, Replacements: o.Replacements, Reopenable: o.Reopenable, Serves: o.Serves}, o.KeyFloor)
 		data, header, err := c.callOpen(ctx, req)
 		switch {
 		case err != nil:

@@ -973,36 +973,7 @@
           "upstream_model": "DeepSeek-V4.1-Flash-1017"
         },
         {
-          "id": "phala-tee",
-          "api_key_env": "PHALA_API_KEY",
-          "attester": "phala",
-          "base_url": "https://inference.phala.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 393216,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider_name": "phala",
-          "quantization": "fp8",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "presence_penalty",
-            "top_k"
-          ],
-          "tier": "tee",
-          "upstream_model": "deepseek/deepseek-v4.1-flash-1017"
-        },
-        {
           "id": "tinfoil-tee",
-          "unnamed": true,
           "api_key_env": "TINFOIL_API_KEY",
           "attester": "tinfoil",
           "base_url": "https://inference.tinfoil.sh",
@@ -1327,6 +1298,16 @@
           "prompt_micros_per_mtok": 450000,
           "cached_prompt_micros_per_mtok": 45000,
           "completion_micros_per_mtok": 1450000
+        },
+        "tee": {
+          "prompt_micros_per_mtok": 450000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 1450000
+        },
+        "e2ee": {
+          "prompt_micros_per_mtok": 450000,
+          "cached_prompt_micros_per_mtok": 45000,
+          "completion_micros_per_mtok": 1450000
         }
       },
       "uncensored": true,
@@ -1522,6 +1503,54 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek-v4.1-flash-1214-uncensored"
+        },
+        {
+          "id": "phala-tee",
+          "api_key_env": "PHALA_API_KEY",
+          "attester": "phala",
+          "base_url": "https://inference.phala.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 262144,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider_name": "phala",
+          "quantization": "fp8",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "presence_penalty",
+            "top_k"
+          ],
+          "tier": "tee",
+          "upstream_model": "phala/deepseek-v4.1-flash-1214-uncensored"
+        },
+        {
+          "id": "phala",
+          "quantization": "fp8",
+          "sealed_model": "phala/deepseek-v4.1-flash-1214-uncensored",
+          "api_key_env": "PHALA_API_KEY",
+          "attester": "phala",
+          "base_url": "https://inference.phala.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 32768,
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 32768,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider_name": "phala",
+          "requires_plan": "pro",
+          "retention": "zdr",
+          "tier": "e2ee",
+          "upstream_model": "phala/deepseek-v4.1-flash-1214-uncensored"
         }
       ]
     },
@@ -1911,16 +1940,6 @@
           "prompt_micros_per_mtok": 450000,
           "cached_prompt_micros_per_mtok": 45000,
           "completion_micros_per_mtok": 1450000
-        },
-        "tee": {
-          "prompt_micros_per_mtok": 450000,
-          "cached_prompt_micros_per_mtok": 45000,
-          "completion_micros_per_mtok": 1450000
-        },
-        "e2ee": {
-          "prompt_micros_per_mtok": 450000,
-          "cached_prompt_micros_per_mtok": 45000,
-          "completion_micros_per_mtok": 1450000
         }
       },
       "uncensored": true,
@@ -1958,108 +1977,6 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek-v4.1-flash-1017-unc"
-        },
-        {
-          "id": "phala-zdr",
-          "unnamed": true,
-          "api_key_env": "PHALA_API_KEY",
-          "base_url": "https://inference.phala.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 65536,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "input_modalities": [
-            "text",
-            "image"
-          ],
-          "max_output_tokens": 65536,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider": "phala-zdr",
-          "provider_name": "phala",
-          "quantization": "fp8",
-          "reasoning_efforts": [
-            "none",
-            "low",
-            "high",
-            "max"
-          ],
-          "response_formats": [
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "logit_bias"
-          ],
-          "tier": "private",
-          "tokenizer": "deepseek-v4",
-          "upstream_model": "phala/deepseek-v4.1-flash-1017-uncensored"
-        },
-        {
-          "id": "phala-tee",
-          "api_key_env": "PHALA_API_KEY",
-          "attester": "phala",
-          "base_url": "https://inference.phala.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 65536,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "input_modalities": [
-            "text",
-            "image"
-          ],
-          "max_output_tokens": 65536,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider_name": "phala",
-          "quantization": "fp8",
-          "reasoning_efforts": [
-            "none",
-            "low",
-            "high",
-            "max"
-          ],
-          "response_formats": [
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "logit_bias"
-          ],
-          "tier": "tee",
-          "upstream_model": "phala/deepseek-v4.1-flash-1017-uncensored"
-        },
-        {
-          "id": "phala",
-          "quantization": "fp8",
-          "sealed_model": "phala/deepseek-v4.1-flash-1017-uncensored",
-          "api_key_env": "PHALA_API_KEY",
-          "attester": "phala",
-          "base_url": "https://inference.phala.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 32768,
-          "included": {
-            "from": "pro"
-          },
-          "input_modalities": [
-            "text",
-            "image"
-          ],
-          "max_output_tokens": 32768,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider_name": "phala",
-          "reasoning_efforts": [
-            "none",
-            "low",
-            "high",
-            "max"
-          ],
-          "requires_plan": "pro",
-          "retention": "zdr",
-          "tier": "e2ee",
-          "upstream_model": "phala/deepseek-v4.1-flash-1017-uncensored"
         }
       ]
     },
@@ -5006,87 +4923,6 @@
       ]
     },
     {
-      "id": "qwen/qwen3.8-27b-uncensored",
-      "base_model": "qwen/qwen3.8-27b",
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "lab": "Alibaba",
-      "label": "Qwen3.8 27B Uncensored",
-      "method": "abliterated",
-      "open_weights": true,
-      "reasoning_efforts": [
-        "medium",
-        "xhigh"
-      ],
-      "prices": {
-        "tee": {
-          "prompt_micros_per_mtok": 330000,
-          "cached_prompt_micros_per_mtok": 60000,
-          "completion_micros_per_mtok": 1700000
-        },
-        "e2ee": {
-          "prompt_micros_per_mtok": 330000,
-          "cached_prompt_micros_per_mtok": 60000,
-          "completion_micros_per_mtok": 1700000
-        }
-      },
-      "uncensored": true,
-      "endpoints": [
-        {
-          "id": "phala-tee",
-          "api_key_env": "PHALA_API_KEY",
-          "attester": "phala",
-          "base_url": "https://inference.phala.com",
-          "context_tokens": 1000000,
-          "default_max_tokens": 65536,
-          "default_reasoning_effort": "medium",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 65536,
-          "openrouter_id": "qwen/qwen3.8-27b",
-          "provider_name": "phala",
-          "quantization": "fp8",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "logit_bias",
-            "presence_penalty",
-            "repetition_penalty",
-            "top_k"
-          ],
-          "tier": "tee",
-          "upstream_model": "phala/qwen3.8-27b-uncensored"
-        },
-        {
-          "id": "phala",
-          "sealed_model": "phala/qwen3.8-27b-uncensored",
-          "api_key_env": "PHALA_API_KEY",
-          "attester": "phala",
-          "base_url": "https://inference.phala.com",
-          "context_tokens": 1000000,
-          "default_max_tokens": 65536,
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 65536,
-          "openrouter_id": "qwen/qwen3.8-27b",
-          "provider_name": "phala",
-          "quantization": "fp8",
-          "requires_plan": "pro",
-          "retention": "zdr",
-          "tier": "e2ee",
-          "upstream_model": "phala/qwen3.8-27b-uncensored"
-        }
-      ]
-    },
-    {
       "id": "qwen/qwen4-35b-a3b",
       "input_modalities": [
         "text",
@@ -5677,37 +5513,6 @@
           "retention": "zdr",
           "tier": "tee",
           "upstream_model": "Qwen/Qwen3.8-27B"
-        },
-        {
-          "id": "phala-tee",
-          "api_key_env": "PHALA_API_KEY",
-          "attester": "phala",
-          "base_url": "https://inference.phala.com",
-          "context_tokens": 1000000,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "medium",
-          "max_output_tokens": 262144,
-          "openrouter_id": "qwen/qwen3.8-27b",
-          "provider_name": "phala",
-          "quantization": "unknown",
-          "reasoning_efforts": [
-            "low",
-            "medium"
-          ],
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "logit_bias",
-            "presence_penalty",
-            "repetition_penalty",
-            "top_k"
-          ],
-          "tier": "tee",
-          "upstream_model": "qwen/qwen3.8-27b"
         },
         {
           "id": "near",
@@ -10561,6 +10366,16 @@
       "endpoint": "lyber"
     },
     {
+      "name": "deepseek-v4.1-flash-1214-uncensored-tee",
+      "model": "deepseek/deepseek-v4.1-flash-1214-uncensored",
+      "endpoint": "phala-tee"
+    },
+    {
+      "name": "phala/deepseek-v4.1-flash-1214-uncensored",
+      "model": "deepseek/deepseek-v4.1-flash-1214-uncensored",
+      "endpoint": "phala"
+    },
+    {
       "name": "deepseek-v4-1-flash",
       "model": "deepseek/deepseek-v4.1-flash-1017",
       "endpoint": "tinfoil"
@@ -10568,17 +10383,12 @@
     {
       "name": "deepseek-v4.1-flash-1017-tee",
       "model": "deepseek/deepseek-v4.1-flash-1017",
-      "endpoint": "phala-tee"
+      "endpoint": "tinfoil-tee"
     },
     {
       "name": "deepseek-v4.1-flash-1017-uncensored",
       "model": "deepseek/deepseek-v4.1-flash-1017-abliterated",
       "endpoint": "heabsy"
-    },
-    {
-      "name": "deepseek-v4.1-flash-1017-uncensored-tee",
-      "model": "deepseek/deepseek-v4.1-flash-1017-abliterated",
-      "endpoint": "phala-tee"
     },
     {
       "name": "kimi-k3.1-pro-uncensored",
@@ -10609,11 +10419,6 @@
       "name": "abliterated-model-large-v2",
       "model": "abliteration/abliterated-model-large-v2",
       "endpoint": "abliteration"
-    },
-    {
-      "name": "phala/deepseek-v4.1-flash-1017-uncensored",
-      "model": "deepseek/deepseek-v4.1-flash-1017-abliterated",
-      "endpoint": "phala"
     },
     {
       "name": "glm-5.3-flash-uncensored",
@@ -10916,11 +10721,6 @@
       "endpoint": "phala-tee"
     },
     {
-      "name": "qwen3.8-27b-uncensored-tee",
-      "model": "qwen/qwen3.8-27b-uncensored",
-      "endpoint": "phala-tee"
-    },
-    {
       "name": "qwen4-35b-a3b-tee",
       "model": "qwen/qwen4-35b-a3b",
       "endpoint": "phala-tee"
@@ -10944,11 +10744,6 @@
       "name": "gemma-4-26b-a4b-uncensored-tee",
       "model": "google/gemma-4-26b-a4b-uncensored",
       "endpoint": "phala-tee"
-    },
-    {
-      "name": "phala/qwen3.8-27b-uncensored",
-      "model": "qwen/qwen3.8-27b-uncensored",
-      "endpoint": "phala"
     },
     {
       "name": "phala/gemma-4-26b-a4b-uncensored",
@@ -11566,14 +11361,9 @@
       "endpoint": "deepinfra"
     },
     {
-      "name": "qwen3.8-27b-near-tee",
-      "model": "qwen/qwen3.8-27b",
-      "endpoint": "near-tee"
-    },
-    {
       "name": "qwen3.8-27b-tee",
       "model": "qwen/qwen3.8-27b",
-      "endpoint": "phala-tee"
+      "endpoint": "near-tee"
     },
     {
       "name": "qwen3.6-35b-a3b",
@@ -11764,7 +11554,7 @@
     },
     {
       "name": "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated",
-      "to": "phala/deepseek-v4.1-flash-1017-uncensored",
+      "to": "phala/deepseek-v4.1-flash-1214-uncensored",
       "since": "2026-11-20"
     },
     {
@@ -11928,6 +11718,36 @@
       "since": "2026-12-23"
     },
     {
+      "name": "qwen/qwen3.8-27b-uncensored",
+      "to": "qwen4-35b-a3b-uncensored-tee",
+      "since": "2026-12-25"
+    },
+    {
+      "name": "qwen3.8-27b-uncensored-tee",
+      "to": "qwen4-35b-a3b-uncensored-tee",
+      "since": "2026-12-25"
+    },
+    {
+      "name": "phala/qwen3.8-27b-uncensored",
+      "to": "phala/qwen4-35b-a3b-uncensored",
+      "since": "2026-12-25"
+    },
+    {
+      "name": "deepseek-v4.1-flash-1017-uncensored-tee",
+      "to": "deepseek-v4.1-flash-1214-uncensored-tee",
+      "since": "2026-12-25"
+    },
+    {
+      "name": "phala/deepseek-v4.1-flash-1017-uncensored",
+      "to": "phala/deepseek-v4.1-flash-1214-uncensored",
+      "since": "2026-12-25"
+    },
+    {
+      "name": "qwen3.8-27b-near-tee",
+      "to": "qwen3.8-27b-tee",
+      "since": "2026-12-25"
+    },
+    {
       "name": "nokeepai/inkling-2-mini-unbound-v3",
       "to": "thinkingmachines/inkling-2-mini-uncensored",
       "since": "2026-11-29"
@@ -12089,12 +11909,11 @@
     "tee": {
       "starts": [
         "deepseek-v4.1-flash-1017-tee",
-        "deepseek-v4.1-flash-1017-uncensored-tee",
+        "deepseek-v4.1-flash-1214-uncensored-tee",
         "glm-5.3-uncensored-tee",
         "glm-5.3-flash-tee",
         "kimi-k3.1-pro-tee",
         "glm-5.3-tee",
-        "qwen3.8-27b-uncensored-tee",
         "gemma-4-26b-a4b-uncensored-tee",
         "qwen3.8-27b-tee",
         "qwen4-35b-a3b-uncensored-tee"
@@ -12103,10 +11922,10 @@
     "e2ee": {
       "picks": [
         {
-          "model": "deepseek/deepseek-v4.1-flash-1017-abliterated"
+          "model": "deepseek/deepseek-v4.1-flash-1214-uncensored"
         },
         {
-          "model": "qwen/qwen3.8-27b-uncensored"
+          "model": "qwen/qwen4-35b-a3b-uncensored"
         },
         {
           "model": "google/gemma-4-26b-a4b-uncensored"
@@ -12132,12 +11951,11 @@
       ],
       "starts": [
         "deepseek-v4-1-flash",
-        "phala/deepseek-v4.1-flash-1017-uncensored",
+        "phala/deepseek-v4.1-flash-1214-uncensored",
         "phala/glm-5.3-uncensored",
         "z-ai/glm-5.3-flash",
         "kimi-k3-1-pro",
         "glm-5-3",
-        "phala/qwen3.8-27b-uncensored",
         "phala/gemma-4-26b-a4b-uncensored",
         "Qwen/Qwen3.8-27B",
         "phala/qwen4-35b-a3b-uncensored",

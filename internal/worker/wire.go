@@ -214,8 +214,8 @@ func until(ctx context.Context, deadline time.Time) (context.Context, context.Ca
 	return context.WithDeadline(ctx, deadline)
 }
 
-// why: WireVersion moves with every field a relay or a worker must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool. 10 is the StoreBuild of the media, job and video read grants, which an older worker would drop and then show a store app pictures nobody read. 11 is ChatAdmission.Enveloped, which an older relay would drop and then cap a NEAR version 4 bill at its claimed hold.
-const WireVersion = 11
+// why: WireVersion moves with every field a relay or a worker must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool. 10 is the StoreBuild of the media, job and video read grants, which an older worker would drop and then show a store app pictures nobody read. 11 is ChatAdmission.Enveloped, which an older relay would drop and then cap a NEAR version 4 bill at its claimed hold. 12 is the opening's Serves, which an older worker would drop and then mark a sealed body used that the relay must pass on whole.
+const WireVersion = 12
 
 const headerWire = "X-Worker-Wire"
 
@@ -298,6 +298,7 @@ type openingWire struct {
 	// why: no WireVersion bump: a worker from before this field leaves a paused model in place, which the relay refuses.
 	Replacements map[string]string `json:"replacements,omitempty"`
 	Reopenable   bool              `json:"reopenable,omitempty"`
+	Serves       []string          `json:"serves,omitzero"`
 	keyFloor     catalog.Tier
 }
 

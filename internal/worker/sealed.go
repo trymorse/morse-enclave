@@ -48,6 +48,7 @@ var SealedBodyCaps = map[string]int{
 var (
 	ErrSealedKeyUnknown  = apierr.Invalid(http.StatusMisdirectedRequest, "sealed_key_unknown", "No entry is sealed to this instance's key. Seal the request to every key in instances and send it once more.")
 	ErrRelayTooOld       = apierr.Invalid(http.StatusServiceUnavailable, "relay_out_of_date", "This call is paid in credits only and the relay in front of the worker is from before that ask. Try again once the relay is updated.")
+	ErrSealedNotYours    = apierr.Invalid(http.StatusMisdirectedRequest, "sealed_not_yours", "The relay does not serve this sealed route. The body is not marked as used, so another relay can still send it.")
 	ErrSealedInvalid     = apierr.Invalid(http.StatusBadRequest, "sealed_invalid", "The sealed request does not open, or its inner request is not one the proxy serves sealed.")
 	errSealedStale       = apierr.Invalid(http.StatusBadRequest, "sealed_stale", "The sealed request's ts is more than 120 seconds from the proxy's clock, which proxy_time gives, or before the proxy started.")
 	errSealedReplay      = apierr.Invalid(http.StatusBadRequest, "sealed_replay", "This sealed request was opened before.")
@@ -120,6 +121,8 @@ type SealedOpening struct {
 	Ultra1214Cutover bool
 	Replacements     map[string]string
 	Reopenable       bool
+	// why: nil is a relay that serves every sealed route, as one that sends no list does; an empty list serves none.
+	Serves []string
 }
 
 type SealedAdmission struct {
@@ -216,10 +219,14 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 	if !req.Fresh(now, w.sealing.started) {
 		return refuse(errSealedStale.EnvelopeWith("proxy_time", now.Unix()), errSealedStale.Status)
 	}
+	pattern, target, ok := sealedRoute(req.Method, req.Path)
+	// why: before Admit, so the relay can pass the untouched body to one that serves the route, which opens it here.
+	if ok && o.Serves != nil && !slices.Contains(o.Serves, pattern) {
+		return SealedAdmission{}, ErrSealedNotYours
+	}
 	if !w.sealing.replays.Admit(req.Enc, now) {
 		return refuse(errSealedReplay.Envelope(), errSealedReplay.Status)
 	}
-	pattern, target, ok := sealedRoute(req.Method, req.Path)
 	if !ok {
 		return refuse(ErrSealedInvalid.Envelope(), ErrSealedInvalid.Status)
 	}
