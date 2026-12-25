@@ -2362,6 +2362,57 @@
       ]
     },
     {
+      "id": "tencent/hy4.1-flash",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "Tencent",
+      "label": "Hy4.1 Flash",
+      "open_weights": true,
+      "reasoning_efforts": [
+        "none",
+        "high"
+      ],
+      "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 70000,
+          "cached_prompt_micros_per_mtok": 3000,
+          "completion_micros_per_mtok": 281000
+        }
+      },
+      "succeeds": {
+        "model": "tencent/hy4-flash",
+        "at": "2026-12-25T04:30:00Z"
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "deepinfra",
+          "api_key_env": "DEEPINFRA_API_KEY",
+          "base_url": "https://api.deepinfra.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 1048576,
+          "openrouter_id": "tencent/hy4.1-flash",
+          "provider": "deepinfra",
+          "provider_name": "deepinfra",
+          "quantization": "fp4",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "tier": "private",
+          "upstream_model": "tencent/Hy4.1-flash"
+        }
+      ]
+    },
+    {
       "id": "tencent/hy4-flash",
       "input_modalities": [
         "text",
@@ -10459,6 +10510,11 @@
       "name": "hy4",
       "model": "tencent/hy4",
       "endpoint": "novita"
+    },
+    {
+      "name": "hy4.1-flash",
+      "model": "tencent/hy4.1-flash",
+      "endpoint": "deepinfra"
     },
     {
       "name": "hy4-flash",

@@ -52,9 +52,8 @@ type Evidence struct {
 	ReasoningCap        int
 	Thinking            ThinkingTime
 	ReasonedAgain       bool
-	// AtLimit marks a reply the worker ended at OutputLimit on a host that generates past the limit it is sent. The host
-	// sent no usage, since it never reached its last chunk, and it may have generated a few tokens more than the client
-	// was shown. The completion is billed at most OutputLimit, which is what the hold reserved.
+	// why: a host that generates past the limit it is sent may have written more than the client was shown by the time the
+	// worker ended the reply at OutputLimit, so the completion is billed at most OutputLimit, which the hold reserved.
 	AtLimit bool
 }
 

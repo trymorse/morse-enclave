@@ -44,6 +44,15 @@ mirrored() {
 golang=$(mirrored "$golang") amazonlinux=$(mirrored "$amazonlinux")
 veil_commit=$(cat "$(dirname "$0")/veil-commit")
 
+# why: nitro-cli's packages depend on nothing built here, so they install while the rootfs builds rather than after it.
+nitro=
+if [ "$step" = eif ]; then
+  nitro=$(docker run -d --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$out:/out" "$amazonlinux" sleep infinity)
+  trap 'docker kill "$nitro" >/dev/null' EXIT
+  docker exec "$nitro" dnf install -y -q "aws-nitro-enclaves-cli-$nitro_cli" "aws-nitro-enclaves-cli-devel-$nitro_cli" >/dev/null &
+  installed=$!
+fi
+
 rm -rf "$out/rootfs" "$out/rootfs.tar"
 docker run --rm -v "$src:/src.tar:ro" -v "$out:/out" -e VERSION="$version" -e ENVIRONMENT="$environment" -e VEIL="$veil_commit" \
   -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$golang" bash -euo pipefail -c '
@@ -91,9 +100,8 @@ blobs=
   chmod +x /blobs/linuxkit
   export NITRO_CLI_BLOBS=/blobs
   "
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$out:/out" -e IMAGE="$image" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-  "$amazonlinux" bash -euo pipefail -c "
-  dnf install -y -q aws-nitro-enclaves-cli-$nitro_cli aws-nitro-enclaves-cli-devel-$nitro_cli >/dev/null
+wait "$installed"
+docker exec -e IMAGE="$image" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$nitro" bash -euo pipefail -c "
   mkdir -p /tmp/artifacts
   ${blobs}NITRO_CLI_ARTIFACTS=/tmp/artifacts nitro-cli build-enclave --docker-uri \"\$IMAGE\" --output-file /out/proxy.eif >/out/measurements.json
   install -m 0755 /usr/bin/nitro-cli /usr/bin/nitro-enclaves-allocator /out/

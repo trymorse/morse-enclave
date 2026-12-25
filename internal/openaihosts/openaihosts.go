@@ -44,15 +44,18 @@ var (
 )
 
 var (
-	Wafer    = Host{Name: "wafer", ZDRHeader: "Wafer-ZDR", limitField: openaicompat.MaxTokens, reasoningKeys: replaysBothKeys}
-	Isoquant = Host{Name: "isoquant", ZDRHeader: "Isoquant-ZDR", admit: openaicompat.FunctionToolsTextAndImages, limitField: openaicompat.MaxTokens, reasoningKeys: replaysReasoningContent}
+	// why: asked for usage on every chunk, Wafer, Isoquant and Morph give the prompt's cached share from the first count on
+	// (live on 2026-12-25). Never ask a host that holds that share back to its last chunk: a count without it takes the
+	// place of the credit worker.cachedByEarlierCall gives a stopped reply.
+	Wafer    = Host{Name: "wafer", ZDRHeader: "Wafer-ZDR", limitField: openaicompat.MaxTokens, usageEachChunk: true, reasoningKeys: replaysBothKeys}
+	Isoquant = Host{Name: "isoquant", ZDRHeader: "Isoquant-ZDR", admit: openaicompat.FunctionToolsTextAndImages, limitField: openaicompat.MaxTokens, usageEachChunk: true, reasoningKeys: replaysReasoningContent}
 	// why: on Novita, Ling 3 and GLM 4.5 Air to 5.1 stop only at max_tokens, and Qwen3.5 and Qwen3.8 27B only at
 	// max_completion_tokens. A whole Ling 3.0 or MiMo V2.6 Pro reply cut there can count its reasoning twice in
 	// completion_tokens, and a stream's usage does not (live requests of 2026-12-03).
 	Novita = Host{Name: "novita", limitField: openaicompat.BothLimitFields, thinkingField: "enable_thinking", reasoningKeys: replaysReasoningContent, streamsOnly: true}
 	// why: Morph documents that x-session-id "reaches both region and worker placement", where prompt_cache_key
 	// "steers region placement only" (https://docs.morphllm.com/sdk/components/caching.md).
-	Morph = Host{Name: "morph", limitField: openaicompat.MaxTokens, cacheKeyHeader: "X-Session-Id", reasoningKeys: replaysReasoningContent}
+	Morph = Host{Name: "morph", limitField: openaicompat.MaxTokens, usageEachChunk: true, cacheKeyHeader: "X-Session-Id", reasoningKeys: replaysReasoningContent}
 	// why: DeepInfra documents that requests with the same prompt_cache_key and model share a KV cache
 	// (https://docs.deepinfra.com/chat/prompt-caching.md). Wafer, Isoquant and Novita document no cache key.
 	DeepInfra = Host{Name: "deepinfra", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent}
