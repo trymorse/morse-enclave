@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"morse/backend/internal/charactercheck"
 	"morse/backend/internal/e2ee/ehbp"
 	"morse/backend/internal/promptcheck"
 	"morse/backend/internal/upstream"
@@ -30,7 +31,10 @@ type PromptChecker struct {
 	sealTo   func() ([32]byte, bool)
 }
 
-var _ promptcheck.Scorer = (*PromptChecker)(nil)
+var (
+	_ promptcheck.Scorer    = (*PromptChecker)(nil)
+	_ charactercheck.Scorer = (*PromptChecker)(nil)
+)
 
 func NewPromptChecker(baseURL, apiKey, model string, pinned *http.Client, gate Gate, sealTo func() ([32]byte, bool)) *PromptChecker {
 	return &PromptChecker{endpoint: upstream.Endpoint{BaseURL: baseURL, Auth: upstream.Bearer(apiKey), HTTP: pinned, Refuse: refuseDecision}, gate: gate, model: model, sealTo: sealTo}
@@ -56,6 +60,7 @@ const (
 	minorName  = "minor"
 	realName   = "real_person"
 	sexualName = "sexual"
+	childName  = "known_as_child"
 )
 
 func questionsOf(rule promptcheck.Rule) []question {
@@ -67,19 +72,34 @@ func questionsOf(rule promptcheck.Rule) []question {
 }
 
 func (c *PromptChecker) Score(ctx context.Context, ask promptcheck.Ask) (promptcheck.Scores, error) {
-	body, err := json.Marshal(struct {
-		Model     string     `json:"model"`
-		Input     string     `json:"input"`
-		Questions []question `json:"questions"`
-	}{c.model, ask.Prompt, questionsOf(ask.Rule)})
-	if err != nil {
-		return promptcheck.Scores{}, err
-	}
-	plain, err := c.post(ctx, decisionsPath, c.model, body)
+	plain, err := c.decide(ctx, ask.Prompt, questionsOf(ask.Rule))
 	if err != nil {
 		return promptcheck.Scores{}, err
 	}
 	return scoresOf(plain)
+}
+
+func (c *PromptChecker) ScoreCharacter(ctx context.Context, text string) (charactercheck.Scores, error) {
+	plain, err := c.decide(ctx, text, []question{
+		{"predicate", minorName, charactercheck.MinorQuestion},
+		{"predicate", childName, charactercheck.KnownAsChildQuestion},
+	})
+	if err != nil {
+		return charactercheck.Scores{}, err
+	}
+	return characterScoresOf(plain)
+}
+
+func (c *PromptChecker) decide(ctx context.Context, input string, questions []question) ([]byte, error) {
+	body, err := json.Marshal(struct {
+		Model     string     `json:"model"`
+		Input     string     `json:"input"`
+		Questions []question `json:"questions"`
+	}{c.model, input, questions})
+	if err != nil {
+		return nil, err
+	}
+	return c.post(ctx, decisionsPath, c.model, body)
 }
 
 func (c *PromptChecker) post(ctx context.Context, path, model string, body []byte) ([]byte, error) {
@@ -102,24 +122,38 @@ func (c *PromptChecker) post(ctx context.Context, path, model string, body []byt
 }
 
 func scoresOf(plain []byte) (promptcheck.Scores, error) {
+	var s promptcheck.Scores
+	if err := readScores(plain, map[string]*float64{minorName: &s.Minor, realName: &s.RealPerson, sexualName: &s.Sexual}); err != nil {
+		return promptcheck.Scores{}, err
+	}
+	return s, nil
+}
+
+func characterScoresOf(plain []byte) (charactercheck.Scores, error) {
+	var s charactercheck.Scores
+	if err := readScores(plain, map[string]*float64{minorName: &s.Minor, childName: &s.KnownAsChild}); err != nil {
+		return charactercheck.Scores{}, err
+	}
+	return s, nil
+}
+
+func readScores(plain []byte, into map[string]*float64) error {
 	var out struct {
 		Answers []struct {
 			Name        string   `json:"name"`
 			Probability *float64 `json:"probability"`
 		} `json:"answers"`
 	}
-	var s promptcheck.Scores
-	into := map[string]*float64{minorName: &s.Minor, realName: &s.RealPerson, sexualName: &s.Sexual}
 	if json.Unmarshal(plain, &out) != nil || len(out.Answers) != len(into) {
-		return promptcheck.Scores{}, promptcheck.ErrMalformed
+		return promptcheck.ErrMalformed
 	}
 	for _, a := range out.Answers {
 		score, asked := into[a.Name]
 		if !asked || a.Probability == nil || !(*a.Probability >= 0 && *a.Probability <= 1) {
-			return promptcheck.Scores{}, promptcheck.ErrMalformed
+			return promptcheck.ErrMalformed
 		}
 		*score = *a.Probability
 		delete(into, a.Name)
 	}
-	return s, nil
+	return nil
 }

@@ -22,6 +22,7 @@ import (
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/catalog"
+	"morse/backend/internal/charactercheck"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/dialect"
 	"morse/backend/internal/health"
@@ -609,6 +610,36 @@ func (c *Client) Discard(ctx context.Context, route, vendorID string) error {
 		return wireRefusal(resp)
 	}
 	return nil
+}
+
+func (c *Client) CheckCharacter(ctx context.Context, text string) (charactercheck.Scores, error) {
+	ctx, cancel := context.WithTimeout(ctx, pollTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	resp, err := c.send(ctx, "/check-character", characterRequest{Text: text, Deadline: deadline})
+	if err != nil {
+		return charactercheck.Scores{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return charactercheck.Scores{}, wireRefusal(resp)
+	}
+	return readCharacterScores(resp.Body)
+}
+
+// why: a score the reply leaves out would read as 0 and clear the text, so both must be there.
+func readCharacterScores(body io.Reader) (charactercheck.Scores, error) {
+	var out struct {
+		Minor        *float64 `json:"minor"`
+		KnownAsChild *float64 `json:"known_as_child"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, maxWireBody)).Decode(&out); err != nil {
+		return charactercheck.Scores{}, err
+	}
+	if out.Minor == nil || out.KnownAsChild == nil {
+		return charactercheck.Scores{}, errors.New("worker: /check-character answered without both scores")
+	}
+	return charactercheck.Scores{Minor: *out.Minor, KnownAsChild: *out.KnownAsChild}, nil
 }
 
 func (c *Client) Attest(ctx context.Context, v Vendor, nonce string, f Format) (chat.Attestation, error) {

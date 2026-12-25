@@ -4,23 +4,28 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/charactercheck"
 	"morse/backend/internal/promptcheck"
 )
 
 const (
 	promptCheckTimeout  = 5 * time.Second
 	promptCheckAttempts = 2
+	// why: a character's text runs to charactercheck.MaxText, and both attempts fit the 30 seconds a caller waits.
+	characterCheckTimeout = 14 * time.Second
 )
 
 type PromptCheck struct {
-	Scorer   promptcheck.Scorer
-	Pictures promptcheck.PictureScorer
-	Timeout  time.Duration
-	Pause    time.Duration
-	totals   promptcheck.Totals
+	Scorer     promptcheck.Scorer
+	Pictures   promptcheck.PictureScorer
+	Characters charactercheck.Scorer
+	Timeout    time.Duration
+	Pause      time.Duration
+	totals     promptcheck.Totals
 }
 
 type Screened struct{ Uncensored, Adult bool }
@@ -58,24 +63,47 @@ func (w *InProcess) verdict(ctx context.Context, kind promptcheck.Kind, refused 
 }
 
 func (c *PromptCheck) refuses(ctx context.Context, ask promptcheck.Ask) (bool, error) {
-	var err error
-	for range promptCheckAttempts {
-		var refused bool
-		if refused, err = c.once(ctx, ask); err == nil || ctx.Err() != nil || errors.Is(err, promptcheck.ErrBusy) {
-			return refused, err
+	return scored(ctx, cmp.Or(c.Timeout, promptCheckTimeout), func(ctx context.Context) (bool, error) {
+		scores, err := c.Scorer.Score(ctx, ask)
+		if err != nil {
+			return false, err
 		}
-	}
-	return false, err
+		return promptcheck.Refuses(ask, scores)
+	})
 }
 
-func (c *PromptCheck) once(ctx context.Context, ask promptcheck.Ask) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(c.Timeout, promptCheckTimeout))
-	defer cancel()
-	scores, err := c.Scorer.Score(ctx, ask)
-	if err != nil {
-		return false, err
+func scored[T any](ctx context.Context, limit time.Duration, ask func(context.Context) (T, error)) (T, error) {
+	var answer T
+	var err error
+	for range promptCheckAttempts {
+		if answer, err = scoredOnce(ctx, limit, ask); err == nil || ctx.Err() != nil || errors.Is(err, promptcheck.ErrBusy) {
+			return answer, err
+		}
 	}
-	return promptcheck.Refuses(ask, scores)
+	return answer, err
+}
+
+func scoredOnce[T any](ctx context.Context, limit time.Duration, ask func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return ask(ctx)
+}
+
+func (w *InProcess) CheckCharacter(ctx context.Context, text string) (charactercheck.Scores, error) {
+	if text == "" || len(text) > charactercheck.MaxText {
+		return charactercheck.Scores{}, apierr.ErrInvalidBody
+	}
+	check := w.promptCheck
+	if check == nil || check.Characters == nil {
+		return charactercheck.Scores{}, apierr.ErrPromptCheckDown
+	}
+	scores, err := scored(ctx, cmp.Or(check.Timeout, characterCheckTimeout), func(ctx context.Context) (charactercheck.Scores, error) {
+		return check.Characters.ScoreCharacter(ctx, text)
+	})
+	if err != nil {
+		return charactercheck.Scores{}, fmt.Errorf("%w: %w", apierr.ErrPromptCheckDown, err)
+	}
+	return scores, nil
 }
 
 func (w *InProcess) promptChecks() []promptcheck.Total {

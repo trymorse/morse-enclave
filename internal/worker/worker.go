@@ -14,6 +14,7 @@ import (
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/billing/money"
 	"morse/backend/internal/catalog"
+	"morse/backend/internal/charactercheck"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/enum"
 	"morse/backend/internal/frameconsent"
@@ -45,6 +46,7 @@ type Worker interface {
 	Cut(h Handle, reason measure.Cut)
 	Poll(ctx context.Context, route, vendorID string) (jobs.Poll, error)
 	Discard(ctx context.Context, route, vendorID string) error
+	CheckCharacter(ctx context.Context, text string) (charactercheck.Scores, error)
 	Attestation(ctx context.Context) (Attested, error)
 	// The vendor evidence a client may audit: an attestation report for its nonce, in the format it asked for
 	// where the route serves one, a receipt, and the attested sessions a gateway lists and serves. A vendor

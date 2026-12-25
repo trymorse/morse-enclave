@@ -126,6 +126,16 @@ func askOf(p protocol, keyCaller bool, req *chat.Request) chatAsk {
 // nothing new. A sealed body (cek) or one the vendor seals is never digested.
 func (o Opening) inTheClear(ask chatAsk) bool { return !o.inEnclave() && ask == askOnBehalf }
 
+func (ask chatAsk) takesOwnCacheKey() bool {
+	switch ask {
+	case askPlain, askOnBehalf:
+		return true
+	case askSealed, askLooksSealed:
+		return false
+	}
+	panic("worker: unhandled chatAsk")
+}
+
 // why: MORS-5968. The relay keys an Ultra pod's home by this hash of the head's privacy_veil_partition, so the relay
 // learns which calls share a chat only for a chat a pod could serve.
 func appChat(o Opening, candidates []openedCandidate) affinity.Digest {

@@ -473,8 +473,10 @@ func (o *openedChat) cacheKey(r chatRoute, g ChatGrant) string {
 	return o.ownCacheKey(r.endpoint)
 }
 
+// why: door API-key calls (askOnBehalf) enter through the enclave with a per-key veilPartition, so deriving their
+// vendor cache keys here keeps all prompt-derived data inside the enclave while restoring vendor prompt caching.
 func (w *InProcess) ownCacheKey(o Opening, ask chatAsk, model catalog.ModelID, aff chatAffinity) func(catalog.EndpointID) string {
-	if !o.inEnclave() || o.KeyCaller || ask != askPlain || !aff.byOpening {
+	if !o.inEnclave() || !ask.takesOwnCacheKey() || !aff.byOpening {
 		return nil
 	}
 	partition, err := base64.RawURLEncoding.DecodeString(o.veilPartition)

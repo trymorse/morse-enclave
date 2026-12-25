@@ -381,6 +381,60 @@
       ]
     },
     {
+      "id": "z-ai/glm-5.4",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "Z.ai",
+      "label": "GLM 5.4",
+      "open_weights": true,
+      "reasoning_efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 1400000,
+          "cached_prompt_micros_per_mtok": 260000,
+          "completion_micros_per_mtok": 4400000
+        }
+      },
+      "succeeds": {
+        "model": "z-ai/glm-5.3",
+        "at": "2026-12-24T20:10:00Z"
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "deepinfra",
+          "api_key_env": "DEEPINFRA_API_KEY",
+          "base_url": "https://api.deepinfra.com",
+          "context_tokens": 1000000,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "max_output_tokens": 1000000,
+          "openrouter_id": "z-ai/glm-5.4",
+          "provider": "deepinfra",
+          "provider_name": "deepinfra",
+          "quantization": "fp4",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "min_p",
+            "top_k"
+          ],
+          "tier": "private",
+          "tokenizer": "glm-5",
+          "upstream_model": "zai-org/GLM-5.4"
+        }
+      ]
+    },
+    {
       "id": "z-ai/glm-5.3",
       "lab": "Z.ai",
       "label": "GLM 5.3",
@@ -10454,6 +10508,11 @@
     {
       "name": "deepseek-v4-pro",
       "model": "deepseek/deepseek-v4-pro-0813",
+      "endpoint": "deepinfra"
+    },
+    {
+      "name": "glm-5.4",
+      "model": "z-ai/glm-5.4",
       "endpoint": "deepinfra"
     },
     {

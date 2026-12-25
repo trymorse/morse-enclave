@@ -199,10 +199,19 @@ type pollRequest struct {
 }
 
 func (p pollRequest) context(ctx context.Context) (context.Context, context.CancelFunc) {
-	if p.Deadline.IsZero() {
+	return until(ctx, p.Deadline)
+}
+
+type characterRequest struct {
+	Text     string    `json:"text"`
+	Deadline time.Time `json:"deadline"`
+}
+
+func until(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+	if deadline.IsZero() {
 		return context.WithCancel(ctx)
 	}
-	return context.WithDeadline(ctx, p.Deadline)
+	return context.WithDeadline(ctx, deadline)
 }
 
 // why: WireVersion moves with every field a relay or a worker must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool. 10 is the StoreBuild of the media, job and video read grants, which an older worker would drop and then show a store app pictures nobody read. 11 is ChatAdmission.Enveloped, which an older relay would drop and then cap a NEAR version 4 bill at its claimed hold.

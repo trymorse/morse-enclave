@@ -115,6 +115,9 @@ func (r *Relay) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 	}
 	header := http.Header{"Accept": {accept}}
 	sealed.Forward(header.Set)
+	if env, ok := sealed.(chat.Enveloped); ok {
+		ctx = upstream.WithOutputLimit(ctx, env.OutputLimit())
+	}
 	resp, err := r.Open(ctx, upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: c.Verbatim(), Reply: upstream.Arrival(!c.Stream)})
 	if err != nil {
 		return chat.Replied{}, err

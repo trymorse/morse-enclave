@@ -257,7 +257,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	var promptCheck *worker.PromptCheck
 	if key := vendors.TinfoilKey(rts, keys); key != "" {
 		checker = tee.NewPromptChecker(key, tinfoil.DecisionSmall, tee.Deps{Base: transport, Unpinned: client, Policy: attestation.NVIDIAPolicy(), Observe: log.attestation})
-		promptCheck = &worker.PromptCheck{Scorer: checker, Pictures: checker}
+		promptCheck = &worker.PromptCheck{Scorer: checker, Pictures: checker, Characters: checker}
 	}
 	instance := rand.Text()
 	seen := &routesSeen{worker: instance, mode: routesMode, boot: digest}

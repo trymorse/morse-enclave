@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,17 @@ import (
 	"sync/atomic"
 	"syscall"
 )
+
+type outputLimitKey struct{}
+
+func WithOutputLimit(ctx context.Context, tokens int) context.Context {
+	return context.WithValue(ctx, outputLimitKey{}, tokens)
+}
+
+func OutputLimitOf(ctx context.Context) int {
+	tokens, _ := ctx.Value(outputLimitKey{}).(int)
+	return tokens
+}
 
 var ErrDispatchLimit = errors.New("upstream: the validation dispatch limit refused this chat")
 
@@ -84,16 +96,9 @@ func (l *DispatchLimit) reserve(req *http.Request) error {
 	if body.Len() > l.BodyBytes {
 		return fmt.Errorf("%w: a body over %d bytes", ErrDispatchLimit, l.BodyBytes)
 	}
-	var asked struct {
-		MaxTokens           int `json:"max_tokens"`
-		MaxCompletionTokens int `json:"max_completion_tokens"`
-	}
-	if err := json.Unmarshal(body.Bytes(), &asked); err != nil {
-		return fmt.Errorf("%w: a body that is not JSON", ErrDispatchLimit)
-	}
-	tokens := max(asked.MaxTokens, asked.MaxCompletionTokens)
-	if tokens <= 0 || tokens > l.MaxTokens {
-		return fmt.Errorf("%w: max_tokens %d, not 1 to %d", ErrDispatchLimit, tokens, l.MaxTokens)
+	tokens, err := askedTokens(req.Context(), body.Bytes(), l.MaxTokens)
+	if err != nil {
+		return err
 	}
 	cost := ceilMicros(int64(body.Len()), l.PromptMicrosPerMtok) + ceilMicros(int64(tokens), l.CompletionMicrosPerMtok)
 	f, err := os.OpenFile(l.used, os.O_RDWR, 0)
@@ -118,6 +123,38 @@ func (l *DispatchLimit) reserve(req *http.Request) error {
 		return fmt.Errorf("%w: %w", ErrDispatchLimit, err)
 	}
 	return f.Sync()
+}
+
+func askedTokens(ctx context.Context, body []byte, limit int) (int, error) {
+	var asked struct {
+		MaxTokens           *int   `json:"max_tokens"`
+		MaxCompletionTokens *int   `json:"max_completion_tokens"`
+		EncryptedRequest    string `json:"encrypted_request"`
+	}
+	if err := json.Unmarshal(body, &asked); err != nil {
+		return 0, fmt.Errorf("%w: a body that is not JSON", ErrDispatchLimit)
+	}
+	tokens, ok := bodyOutputLimit(asked.MaxTokens, asked.MaxCompletionTokens)
+	if !ok && asked.EncryptedRequest != "" {
+		tokens = OutputLimitOf(ctx)
+	}
+	if tokens <= 0 || tokens > limit {
+		return 0, fmt.Errorf("%w: max_tokens %d, not 1 to %d", ErrDispatchLimit, tokens, limit)
+	}
+	return tokens, nil
+}
+
+func bodyOutputLimit(maxTokens, maxCompletion *int) (int, bool) {
+	switch {
+	case maxTokens == nil && maxCompletion == nil:
+		return 0, false
+	case maxTokens == nil:
+		return *maxCompletion, true
+	case maxCompletion == nil:
+		return *maxTokens, true
+	default:
+		return max(*maxTokens, *maxCompletion), true
+	}
 }
 
 func ceilMicros(tokens, microsPerMtok int64) int64 {

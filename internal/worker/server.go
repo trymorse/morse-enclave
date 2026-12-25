@@ -90,6 +90,7 @@ func NewServer(inner *InProcess, routesDigest string) *Server {
 	s.mux.HandleFunc("POST /cut", s.cut)
 	s.mux.HandleFunc("POST /poll", s.poll)
 	s.mux.HandleFunc("POST /discard", s.discard)
+	s.mux.HandleFunc("POST /check-character", s.checkCharacter)
 	s.mux.HandleFunc("POST "+taskAdoptPath, s.taskAdopt)
 	s.mux.HandleFunc("POST "+taskOpenPath, s.taskOpen)
 	s.mux.HandleFunc("POST "+taskNextPath, s.taskNext)
@@ -441,6 +442,22 @@ func (s *Server) discard(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func (s *Server) checkCharacter(w http.ResponseWriter, r *http.Request) {
+	var req characterRequest
+	if !decodeWire(w, r, &req) {
+		return
+	}
+	ctx, cancel := until(r.Context(), req.Deadline)
+	defer cancel()
+	scores, err := s.inner.CheckCharacter(ctx, req.Text)
+	if err != nil {
+		refusal, _ := apierr.Refusal(err, apierr.ErrPromptCheckDown)
+		apierr.WriteError(w, refusal)
+		return
+	}
+	apierr.WriteJSON(w, http.StatusOK, scores)
 }
 
 func (s *Server) serveRoutes(w http.ResponseWriter, r *http.Request) {

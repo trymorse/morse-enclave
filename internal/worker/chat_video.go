@@ -25,7 +25,11 @@ func modelReadsVideo(name chatName) bool {
 }
 
 func readingVideo(name chatName, req *chat.Request) narrowing {
-	return keeping("video", sendsVideo(req) && modelReadsVideo(name), func(r chatRoute) bool { return r.Inputs.Reads(catalog.ModalityVideo) }, func(routes []chatRoute) error {
+	return keeping("video", sendsVideo(req), func(r chatRoute) bool { return r.Inputs.Reads(catalog.ModalityVideo) }, func(routes []chatRoute) error {
+		if !modelReadsVideo(name) {
+			return apierr.Invalid(http.StatusBadRequest, "unsupported_input",
+				fmt.Sprintf("This request's messages carry a video clip, and %s reads %s only (its input_modalities in GET /v1/models). Send the request without video parts, or to a model whose input_modalities include video.", req.Model, routes[0].Inputs)).Naming("messages")
+		}
 		return apierr.Invalid(http.StatusBadRequest, "unsupported_input",
 			fmt.Sprintf("This request's messages carry a video clip, and no eligible endpoint for %s reads video (its input_modalities in GET /v1/models). Send the request without video parts, or allow an endpoint whose input_modalities include video.", req.Model)).Naming("messages")
 	})

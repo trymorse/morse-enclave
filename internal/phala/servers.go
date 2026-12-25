@@ -153,6 +153,7 @@ type Checker struct {
 	Watch
 	records  Gateway
 	slots    chan struct{}
+	fallback chan struct{}
 	now      func() time.Time
 	mu       sync.Mutex
 	verdicts map[string]verdict
@@ -166,7 +167,7 @@ func NewChecker(w Watch, records Gateway) *Checker {
 	if now == nil {
 		now = time.Now
 	}
-	return &Checker{Watch: w, records: records, slots: make(chan struct{}, judgingAtOnce), now: now, verdicts: map[string]verdict{}, judging: map[string]chan struct{}{}, routes: map[string]*pins{}}
+	return &Checker{Watch: w, records: records, slots: make(chan struct{}, judgingAtOnce), fallback: make(chan struct{}, 1), now: now, verdicts: map[string]verdict{}, judging: map[string]chan struct{}{}, routes: map[string]*pins{}}
 }
 
 // why: a model's checked routes share one listing, so no route judges again what another already judged.
@@ -341,16 +342,44 @@ func (c *Checker) judge(ctx context.Context, model, id string, done chan struct{
 	// why: the call clock times one request, and a judgment made on it would claim its time from the chat.
 	judging, cancel := context.WithTimeout(upstream.WithCallClock(ctx, nil), judgeTimeout)
 	defer cancel()
-	judged := c.judgeRecord(judging, id)
+	judged := c.judgeRecord(judging, model, id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.verdicts[id] = verdict{model: model, cause: judged.On(c.Images()), image: judged.Image, at: c.now()}
 }
 
+func (c *Checker) listedBy(model string) (Gateway, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.routes[model]
+	if !ok {
+		return Gateway{}, false
+	}
+	return p.gateway, true
+}
+
+// why: while Phala replaces its gateway, two run at once and hold different sessions, and a kept connection
+// stays with the one it opened to. Asking one at a time over the client that read the list reuses the
+// connection that just listed the sessions instead of spilling onto an older idle connection in the same pool.
+func (c *Checker) sessionFromList(ctx context.Context, gw Gateway, id string) ([]byte, error) {
+	select {
+	case c.fallback <- struct{}{}:
+		defer func() { <-c.fallback }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return gw.Session(ctx, id)
+}
+
 // why: a verdict keeps its cause alone, since an error's text can carry what a host answered and a log line
 // names only the fixed vocabulary.
-func (c *Checker) judgeRecord(ctx context.Context, id string) Judgment {
+func (c *Checker) judgeRecord(ctx context.Context, model, id string) Judgment {
 	record, err := c.records.Session(ctx, id)
+	if err != nil && ctx.Err() == nil {
+		if gw, ok := c.listedBy(model); ok {
+			record, err = c.sessionFromList(ctx, gw, id)
+		}
+	}
 	if err != nil {
 		return Judgment{Cause: FetchFailed}
 	}
