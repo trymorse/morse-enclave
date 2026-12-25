@@ -10,6 +10,7 @@ require (
 	github.com/go-avkit/h264 v0.10.0
 	github.com/google/go-sev-guest v0.15.0
 	github.com/google/go-tdx-guest v0.3.2-0.20261014222600-23b3eac9db39
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.45.0

@@ -97,7 +97,6 @@ func TestTheMergerProducesTheReferenceLoopsTokenIDs(t *testing.T) {
 	}
 	for name := range sources {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			tok, err := Load(name)
 			if err != nil {
 				t.Fatal(err)

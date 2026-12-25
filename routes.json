@@ -5763,6 +5763,60 @@
       ]
     },
     {
+      "id": "inclusionai/ling-3.3-flash",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "lab": "inclusionAI",
+      "label": "Ling 3.3 Flash",
+      "open_weights": true,
+      "reasoning_efforts": [
+        "none",
+        "high"
+      ],
+      "prices": {
+        "private": {
+          "prompt_micros_per_mtok": 350000,
+          "cached_prompt_micros_per_mtok": 70000,
+          "completion_micros_per_mtok": 1050000
+        }
+      },
+      "succeeds": {
+        "model": "inclusionai/ling-3.1-flash",
+        "at": "2026-12-25T17:45:00Z"
+      },
+      "uncensored": false,
+      "endpoints": [
+        {
+          "id": "deepinfra",
+          "api_key_env": "DEEPINFRA_API_KEY",
+          "base_url": "https://api.deepinfra.com",
+          "context_tokens": 262144,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "max_output_tokens": 262144,
+          "provider": "deepinfra",
+          "provider_name": "deepinfra",
+          "quantization": "fp4",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "tier": "private",
+          "upstream_model": "inclusionAI/Ling-3.3-flash"
+        }
+      ]
+    },
+    {
       "id": "inclusionai/ling-3.1-flash",
       "input_modalities": [
         "text"
@@ -11445,6 +11499,11 @@
       "name": "qwen4-max",
       "model": "qwen/qwen4-max",
       "endpoint": "novita"
+    },
+    {
+      "name": "ling-3.3-flash",
+      "model": "inclusionai/ling-3.3-flash",
+      "endpoint": "deepinfra"
     },
     {
       "name": "ling-3.1-flash",

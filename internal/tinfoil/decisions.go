@@ -106,11 +106,7 @@ func (c *PromptChecker) post(ctx context.Context, path, model string, body []byt
 	if !c.gate.Ready() {
 		return nil, promptcheck.ErrUnattested
 	}
-	key, ok := c.sealTo()
-	if !ok {
-		return nil, promptcheck.ErrUnattested
-	}
-	_, plain, err := postSealed(ctx, c.endpoint, key, path, http.Header{ehbp.HeaderModel: {model}}, body, maxDecision)
+	plain, err := c.send(ctx, path, model, body)
 	switch {
 	case errors.Is(err, errKeyStale):
 		c.gate.Wake()
@@ -118,6 +114,22 @@ func (c *PromptChecker) post(ctx context.Context, path, model string, body []byt
 	case errors.Is(err, upstream.ErrMalformed):
 		return nil, promptcheck.ErrMalformed
 	}
+	return plain, err
+}
+
+// why: only an unstamped build's stand-in, which has no attested key to seal to, is given no sealTo, and it reads the
+// body in the clear.
+func (c *PromptChecker) send(ctx context.Context, path, model string, body []byte) ([]byte, error) {
+	if c.sealTo == nil {
+		var plain json.RawMessage
+		_, err := c.endpoint.JSON(ctx, upstream.Request{Method: http.MethodPost, Path: path, Body: body}, &plain, maxDecision)
+		return plain, err
+	}
+	key, ok := c.sealTo()
+	if !ok {
+		return nil, promptcheck.ErrUnattested
+	}
+	_, plain, err := postSealed(ctx, c.endpoint, key, path, http.Header{ehbp.HeaderModel: {model}}, body, maxDecision)
 	return plain, err
 }
 
