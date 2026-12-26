@@ -2,34 +2,110 @@ package privacyveil
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
 var (
-	ssnShape    = regexp.MustCompile(`\d{3}[- ]\d{2}[- ]\d{4}`)
-	bareSSN     = regexp.MustCompile(`\d{9}`)
 	digitRun    = regexp.MustCompile(`\d+(?:[ -]\d+)*`)
 	digitGroup  = regexp.MustCompile(`\d+`)
 	ssnContext  = []string{"ssn", "social security"}
 	contextBack = 40
 )
 
+const (
+	ssnLength = 11
+	ssnDigits = 9
+)
+
 // Validated finds the Social Security and payment card numbers in text that pass their checks, which the filter may
 // miss or label only as an account number.
 func Validated(text string) []Span {
 	var spans []Span
-	for _, at := range ssnShape.FindAllStringIndex(text, -1) {
-		s := text[at[0]:at[1]]
-		if bounded(text, at[0], at[1]) && s[3] == s[6] && validSSN(onlyDigits(s)) {
-			spans = append(spans, Span{Start: at[0], End: at[1], Type: SSN})
+	found := map[Span]bool{}
+	for _, r := range viewsOf(text) {
+		for _, s := range validatedIn(r) {
+			s.Start, s.End = r.source(s.Start, s.End)
+			if !found[s] {
+				found[s] = true
+				spans = append(spans, s)
+			}
 		}
 	}
-	for _, at := range bareSSN.FindAllStringIndex(text, -1) {
-		if bounded(text, at[0], at[1]) && validSSN(text[at[0]:at[1]]) && namesSSN(text[max(0, at[0]-contextBack):at[0]]) {
-			spans = append(spans, Span{Start: at[0], End: at[1], Type: SSN})
+	return spans
+}
+
+func validatedIn(r *view) []Span {
+	return append(r.ssns(), joinCards(r.text, r.cardNumbers())...)
+}
+
+func (v *view) ssns() []Span {
+	return append(v.dashedSSNs(), v.bareSSNs()...)
+}
+
+func (v *view) dashedSSNs() []Span {
+	var spans []Span
+	for i := 0; i+ssnLength <= len(v.text); i++ {
+		s := v.text[i : i+ssnLength]
+		if ssnShapeAt(s) && v.boundedByColour(i, i+ssnLength) && validSSN(onlyDigits(s)) {
+			spans = append(spans, Span{Start: i, End: i + ssnLength, Type: SSN})
 		}
 	}
-	return append(spans, joinCards(text, cardNumbers(text))...)
+	return spans
+}
+
+func ssnShapeAt(s string) bool {
+	if (s[3] != '-' && s[3] != ' ') || s[6] != s[3] {
+		return false
+	}
+	for i := range ssnLength {
+		if i != 3 && i != 6 && !isDigit(rune(s[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+func (v *view) bareSSNs() []Span {
+	var spans []Span
+	for _, at := range digitGroup.FindAllStringIndex(v.text, -1) {
+		if at[1]-at[0] < ssnDigits {
+			continue
+		}
+		spans = append(spans, v.bareSSNsIn(at[0], at[1])...)
+	}
+	return spans
+}
+
+func (v *view) bareSSNsIn(from, to int) []Span {
+	var spans []Span
+	cuts := v.colourCuts(from, to)
+	for i, j := 0, 1; j < len(cuts); {
+		switch diff := cuts[j] - cuts[i]; {
+		case diff < ssnDigits:
+			j++
+		case diff > ssnDigits:
+			i++
+		default:
+			start, end := cuts[i], cuts[j]
+			if validSSN(v.text[start:end]) && namesSSN(v.text[max(0, start-contextBack):start]) {
+				spans = append(spans, Span{Start: start, End: end, Type: SSN})
+			}
+			i++
+			j++
+		}
+	}
+	return spans
+}
+
+func (v *view) colourCuts(start, end int) []int {
+	cuts := []int{start}
+	for at := start + 1; at < end; at++ {
+		if v.colouredAt(at) {
+			cuts = append(cuts, at)
+		}
+	}
+	return append(cuts, end)
 }
 
 const (
@@ -42,31 +118,77 @@ const (
 	longestJoined = 4 * longestCard
 )
 
-func cardNumbers(text string) []Span {
+func (v *view) cardNumbers() []Span {
 	var cards []Span
-	for _, at := range digitRun.FindAllStringIndex(text, -1) {
-		run := text[at[0]:at[1]]
-		groups := digitGroup.FindAllStringIndex(run, -1)
-		for first := range groups {
-			cards = append(cards, cardsFrom(run, groups[first:], at[0], first == 0)...)
+	for _, at := range digitRun.FindAllStringIndex(v.text, -1) {
+		pieces := v.piecesOf(at[0], at[1])
+		for first := range pieces {
+			cards = append(cards, cardsFrom(v.text, pieces[first:])...)
 		}
 	}
 	return cards
 }
 
-func cardsFrom(run string, groups [][]int, offset int, opensRun bool) []Span {
+// why: a colour code can stand inside a card or between a card and another number, so each group of digits is cut into
+// pieces at its colour codes: a card may start and end at a cut but need not.
+type piece struct {
+	start, end int
+	opensRun   bool
+	endsShort  bool
+}
+
+func (v *view) piecesOf(start, end int) []piece {
+	var pieces []piece
+	for _, group := range digitGroup.FindAllStringIndex(v.text[start:end], -1) {
+		from, to := start+group[0], start+group[1]
+		p := piece{start: from, opensRun: from == start}
+		for at := from + 1; at < to; at++ {
+			if v.colouredAt(at) {
+				p.end = at
+				pieces = append(pieces, p)
+				p = piece{start: at, opensRun: true}
+			}
+		}
+		p.end, p.endsShort = to, to-from < printedGroup
+		pieces = append(pieces, p)
+	}
+	return pieces
+}
+
+type printedNumber struct {
+	start, end int
+	digits     string
+}
+
+func numbersPrinted(views []*view) []printedNumber {
+	var numbers []printedNumber
+	for _, r := range views {
+		for _, s := range r.ssns() {
+			start, end := r.source(s.Start, s.End)
+			numbers = append(numbers, printedNumber{start: start, end: end, digits: onlyDigits(r.text[s.Start:s.End])})
+		}
+		for _, c := range r.cardNumbers() {
+			start, end := r.source(c.Start, c.End)
+			numbers = append(numbers, printedNumber{start: start, end: end, digits: onlyDigits(r.text[c.Start:c.End])})
+		}
+	}
+	slices.SortStableFunc(numbers, func(a, b printedNumber) int { return a.start - b.start })
+	return numbers
+}
+
+func cardsFrom(text string, pieces []piece) []Span {
 	var cards []Span
-	start := groups[0][0]
-	for _, at := range groups {
-		s := run[start:at[1]]
+	first := pieces[0]
+	for _, p := range pieces {
+		s := text[first.start:p.end]
 		digits := onlyDigits(s)
 		if len(digits) > longestCard || !consistentGroups(s) {
 			break
 		}
 		if validCard(digits) {
-			cards = append(cards, Span{Start: offset + start, End: offset + at[1], Type: Card})
+			cards = append(cards, Span{Start: first.start, End: p.end, Type: Card})
 		}
-		if !opensRun && at[1]-at[0] < printedGroup {
+		if !first.opensRun && p.endsShort {
 			break
 		}
 	}
@@ -93,9 +215,11 @@ func joinCards(text string, cards []Span) []Span {
 	return joined
 }
 
-// bounded is a number that no digit runs on into.
-func bounded(text string, start, end int) bool {
-	return (start == 0 || !isDigit(rune(text[start-1]))) && (end == len(text) || !isDigit(rune(text[end])))
+// why: only a colour code reads as nothing and parts two digits; a digit escape is still part of the same number.
+func (v *view) boundedByColour(start, end int) bool {
+	opens := start == 0 || !isDigit(rune(v.text[start-1])) || v.colouredAt(start)
+	closes := end == len(v.text) || !isDigit(rune(v.text[end])) || v.colouredAt(end)
+	return opens && closes
 }
 
 func namesSSN(before string) bool {

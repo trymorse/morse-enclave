@@ -176,10 +176,6 @@ def verify_record(logged, environment, history):
     return Verified(logged.origin, logged.index, key_id, spki, born, sender, floor, made)
 
 
-def verify_entry(raw, shards, policy, environment, history):
-    return verify_record(rekor.verify_logged(raw, shards, policy), environment, history)
-
-
 def entry_json(shard, checkpoint, index, body, proof):
     return json.dumps({
         "logIndex": str(index), "logId": {"keyId": rekor.b64_string(shard.log_id)}, "kindVersion": {"kind": "hashedrekord", "version": "0.0.2"},

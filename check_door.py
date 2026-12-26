@@ -271,14 +271,8 @@ def prove(pointer, shard, accepted, cache_dir, records_dir, shards, policy):
 # Language-neutral witness policy file read first on Rust and newer Go exports, before falling back to Go source.
 WITNESS_POLICY_FILE = "deploy/enclave/witness-policy.json"
 
-# Where an image tag keeps the door's witness policy, newest first. The policy moved to internal/door/wire, where it
-# is exported, and internal/door/trust.go stayed as an alias of it; tags cut before the move keep it in
-# internal/door. A tag is read from the first of these it holds, and only from it, so an older copy beside a newer
-# file never stands in for a policy this watcher could not read.
-TRUST_FILES = (
-    ("internal/door/wire/trust.go", "WitnessK", "Witnesses", r"\[\]Witness"),
-    ("internal/door/trust.go", "witnessK", "witnesses", r"\[\]struct\{ vkey, operator string \}"),
-)
+# Where an image tag without that file keeps the door's witness policy.
+TRUST_FILE = "internal/door/wire/trust.go"
 
 
 def parse_witness_policy(source, path=WITNESS_POLICY_FILE):
@@ -303,20 +297,19 @@ def parse_witness_policy(source, path=WITNESS_POLICY_FILE):
     return k, witnesses
 
 
-def parse_trust(source, layout=TRUST_FILES[0]):
-    path, k_name, list_name, list_type = layout
-    k = re.search(rf"\bconst {k_name} = (\d+)\n", source)
-    block = re.search(rf"\nvar {list_name} = {list_type}\{{\n(.*?)\n\}}\n", source, re.S)
+def parse_trust(source):
+    k = re.search(r"\bconst WitnessK = (\d+)\n", source)
+    block = re.search(r"\nvar Witnesses = \[\]Witness\{\n(.*?)\n\}\n", source, re.S)
     if not k or not block:
-        raise Refused(f"{path} holds no {k_name} or no {list_name} list this watcher can read")
+        raise Refused(f"{TRUST_FILE} holds no WitnessK or no Witnesses list this watcher can read")
     lines = [line.strip() for line in block[1].split("\n") if line.strip() and not line.strip().startswith("//")]
     listed = [re.fullmatch(r'\{"([^"]+)", "([^"]+)"\},', line) for line in lines]
     if not all(listed):
-        raise Refused(f"{path}'s {list_name} list has a line this watcher cannot read: {lines[[bool(m) for m in listed].index(False)]!r}")
+        raise Refused(f"{TRUST_FILE}'s Witnesses list has a line this watcher cannot read: {lines[[bool(m) for m in listed].index(False)]!r}")
     try:
         return int(k[1]), [rekor.parse_witness(m[1], m[2]) for m in listed]
     except ValueError as e:
-        raise Refused(f"{path} lists a witness this watcher cannot read: {e}") from e
+        raise Refused(f"{TRUST_FILE} lists a witness this watcher cannot read: {e}") from e
 
 
 def read_trust(enclave_dir, history, environment):
@@ -334,14 +327,11 @@ def read_trust(enclave_dir, history, environment):
     if git(enclave_dir, "ls-tree", "--name-only", f"refs/tags/{tag}", "--", WITNESS_POLICY_FILE).strip() == WITNESS_POLICY_FILE:
         k, witnesses = parse_witness_policy(git(enclave_dir, "show", f"refs/tags/{tag}:{WITNESS_POLICY_FILE}"))
         return tag, k, witnesses
-    for layout in TRUST_FILES:
-        path = layout[0]
-        # ls-tree prints nothing for a path the tag lacks and fails on a broken checkout, so only a missing file
-        # moves on to the older place.
-        if git(enclave_dir, "ls-tree", "--name-only", f"refs/tags/{tag}", "--", path).strip() == path:
-            k, witnesses = parse_trust(git(enclave_dir, "show", f"refs/tags/{tag}:{path}"), layout)
-            return tag, k, witnesses
-    raise Refused(f"{tag} holds neither {WITNESS_POLICY_FILE} nor {' nor '.join(path for path, *_ in TRUST_FILES)}")
+    # ls-tree prints nothing for a path the tag lacks and fails on a broken checkout.
+    if git(enclave_dir, "ls-tree", "--name-only", f"refs/tags/{tag}", "--", TRUST_FILE).strip() == TRUST_FILE:
+        k, witnesses = parse_trust(git(enclave_dir, "show", f"refs/tags/{tag}:{TRUST_FILE}"))
+        return tag, k, witnesses
+    raise Refused(f"{tag} holds neither {WITNESS_POLICY_FILE} nor {TRUST_FILE}")
 
 
 CHECKS = [

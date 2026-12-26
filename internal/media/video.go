@@ -130,6 +130,7 @@ type VideoSpec struct {
 	FirstFrameRequired  bool
 	MaxReferenceImages  int
 	ReferenceMaxSeconds int
+	MaxPromptRunes      int
 }
 
 func (s VideoSpec) Spec() VideoSpec { return s }

@@ -29,16 +29,16 @@ func isClientSideFailure(ctx context.Context, err error, clientErr bool) bool {
 	return clientErr || ctx.Err() != nil || upstream.Lost(ctx)
 }
 
-// why: a key serves every model of its vendor, so a vendor that stopped serving one model refused the endpoint, not the
-// key: EndpointGone neither opens the key's circuit nor moves the call to another key, which would be refused the same.
-// A request the vendor refused inside its stream is likewise no fault of the key.
+// why: a key serves every model of its vendor, so EndpointGone, an in-stream request refusal, and Morph's
+// cluster-wide 429 service_overloaded on a schema request are no fault of one key: none opens the key's circuit or
+// moves the call to another key, which would be refused the same.
 func classifyError(err error, began bool) health.Outcome {
 	switch {
 	case err == nil:
 		return health.OK
 	case errors.Is(err, apierr.ErrEndpointGone):
 		return health.EndpointGone
-	case !began && refusesRequest(err):
+	case !began && (refusesRequest(err) || errors.As(err, new(chat.SchemaOverload))):
 		return health.ClientError
 	}
 	return health.Classify(health.Evidence{Err: err, Began: began})

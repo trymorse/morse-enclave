@@ -63,6 +63,7 @@ type Call struct {
 	Pod            string
 	WaitOnPod      bool
 	Lane           string
+	YieldsSlot     bool
 	CarryReasoning bool
 	AdmitsE2EEV21  bool
 }

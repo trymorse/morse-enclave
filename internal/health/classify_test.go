@@ -215,3 +215,27 @@ func TestABareVendor403Or404AfterTheFirstByteIsStillUpstreamRefusedAndTripsNoBre
 		}
 	}
 }
+
+func TestRequestRefusedRecordsAsClientErrorOnUpstreamErrorAndUpstreamBusyWhileSchemaBusyStaysUpstreamBusy(t *testing.T) {
+	t.Log("intent: a corroborated schema refusal on UpstreamBusy records as ClientError and never trips the breaker while still failing over; an uncorroborated SchemaBusy stays UpstreamBusy")
+	for _, o := range Outcomes() {
+		seen := Observation{Outcome: o, RequestRefused: true}
+		want := o
+		if o == UpstreamError || o == UpstreamBusy {
+			want = ClientError
+		}
+		if seen.Recorded() != want {
+			t.Errorf("request-refused %s recorded as %s, want %s", o, seen.Recorded(), want)
+		}
+	}
+	corroborated := Observation{Outcome: UpstreamBusy, RequestRefused: true}
+	if !corroborated.Outcome.FailsOver() || corroborated.TripsBreaker() || corroborated.Healthy() {
+		t.Errorf("corroborated busy: failsOver=%t trips=%t healthy=%t, want true false false",
+			corroborated.Outcome.FailsOver(), corroborated.TripsBreaker(), corroborated.Healthy())
+	}
+	ambiguous := Observation{Outcome: UpstreamBusy, SchemaBusy: true}
+	if ambiguous.Recorded() != UpstreamBusy || !ambiguous.Outcome.FailsOver() || !ambiguous.TripsBreaker() || ambiguous.Healthy() {
+		t.Errorf("schema-busy: recorded=%s failsOver=%t trips=%t healthy=%t, want upstream_busy true true false",
+			ambiguous.Recorded(), ambiguous.Outcome.FailsOver(), ambiguous.TripsBreaker(), ambiguous.Healthy())
+	}
+}

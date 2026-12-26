@@ -11844,7 +11844,7 @@
     },
     {
       "name": "phala/qwen3.8-27b-uncensored",
-      "to": "phala/qwen4-35b-a3b-uncensored",
+      "to": "qwen4-35b-a3b-uncensored-tee",
       "since": "2026-12-25"
     },
     {

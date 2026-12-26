@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/openaicompat"
@@ -34,6 +35,7 @@ type Host struct {
 	pinsPhala      bool
 	noSeed         bool
 	noParallel     bool
+	respellsTools  bool
 }
 
 // why: each host's chat template reads an assistant message's earlier reasoning from reasoning_content, and Wafer's
@@ -53,9 +55,10 @@ var (
 	// max_completion_tokens. A whole Ling 3.0 or MiMo V2.6 Pro reply cut there can count its reasoning twice in
 	// completion_tokens, and a stream's usage does not (live requests of 2026-12-03).
 	Novita = Host{Name: "novita", limitField: openaicompat.BothLimitFields, thinkingField: "enable_thinking", reasoningKeys: replaysReasoningContent, streamsOnly: true}
-	// why: Morph documents that x-session-id "reaches both region and worker placement", where prompt_cache_key
-	// "steers region placement only" (https://docs.morphllm.com/sdk/components/caching.md).
-	Morph = Host{Name: "morph", limitField: openaicompat.MaxTokens, usageEachChunk: true, cacheKeyHeader: "X-Session-Id", reasoningKeys: replaysReasoningContent}
+	// why: Morph's x-session-id reaches region and worker placement (docs.morphllm.com/sdk/components/caching.md);
+	// dynamo-global also answers uncompilable tool or json_schema requests with 429 service_overloaded (live probes,
+	// 2026-12-26), which morphRefusal marks so openaicompat flags schema-carrying calls.
+	Morph = Host{Name: "morph", limitField: openaicompat.MaxTokens, usageEachChunk: true, cacheKeyHeader: "X-Session-Id", reasoningKeys: replaysReasoningContent, refuse: morphRefusal}
 	// why: DeepInfra documents that requests with the same prompt_cache_key and model share a KV cache
 	// (https://docs.deepinfra.com/chat/prompt-caching.md). Wafer, Isoquant and Novita document no cache key.
 	DeepInfra = Host{Name: "deepinfra", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent}
@@ -79,13 +82,20 @@ var (
 	// another model (https://openuncensored.com/docs, Routing), so every body keeps it to its own GPUs, this model and
 	// zero retention (https://openuncensored.com/privacy), as PhalaZDR's does.
 	OpenUncensored = Host{Name: "openuncensored", limitField: openaicompat.MaxTokens, force: map[string]json.RawMessage{"routing": json.RawMessage(openUncensoredOwnGPUs)}, reasoningKeys: replaysReasoningContent}
-	// why: Relace documents prompt_cache_key (up to 512 chars) for session affinity
-	// (https://docs.relace.ai/docs/open-models/quickstart) and omits seed from supported_parameters on
-	// deepseek-ai/DeepSeek-V4.1-Flash-1214 in GET https://models.relace.ai/v1/models (checked 2026-12-14).
-	Relace = Host{Name: "relace", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent, noSeed: true}
+	// why: Relace documents prompt_cache_key for session affinity (https://docs.relace.ai/docs/open-models/quickstart), omits
+	// seed from supported_parameters in GET https://models.relace.ai/v1/models (checked 2026-12-14), and refuses the tool
+	// schema spellings internal/toolschema rewrites.
+	Relace = Host{Name: "relace", limitField: openaicompat.MaxTokens, sendsCacheKey: true, reasoningKeys: replaysReasoningContent, noSeed: true, respellsTools: true}
 )
 
 const openUncensoredOwnGPUs = `{"only":["openuncensored"],"allow_fallbacks":false,"compliance":["zdr"]}`
+
+func morphRefusal(r upstream.Reply) error {
+	if r.Status == http.StatusTooManyRequests && apierr.VendorCodeOf(r.Body) == "service_overloaded" {
+		return openaicompat.ServiceOverloaded{Err: apierr.ErrUpstreamBusy}
+	}
+	return apierr.SanitizedUpstreamError(r.Status, r.Body)
+}
 
 func Hosts() []Host {
 	return []Host{Wafer, Isoquant, Novita, Morph, DeepInfra, PhalaZDR, Heabsy, Lyber, Abliteration, OpenUncensored, Relace, Bedrock, MorseHosted}
@@ -115,6 +125,7 @@ func (h Host) NewEHBPChat(baseURL, key, model string, to []byte, fixes catalog.F
 	p.Sender = openaicompat.EHBPSender{Endpoint: h.Endpoint(baseURL, key, client), To: to}
 	p.SendsPodOnly = h.Name == MorseHosted.Name
 	p.SendsLane = h.Name == MorseHosted.Name
+	p.SendsYields = h.Name == MorseHosted.Name
 	return p
 }
 
@@ -139,5 +150,6 @@ func (h Host) NewChat(baseURL, key, model string, fixes catalog.Fixes, client *h
 		StreamsOnly:     h.streamsOnly,
 		NoSeed:          h.noSeed,
 		NoParallel:      h.noParallel,
+		RespellsTools:   h.respellsTools,
 	}
 }

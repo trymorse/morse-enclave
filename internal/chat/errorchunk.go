@@ -1,10 +1,30 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 
 	"morse/backend/internal/enum"
 )
+
+// why: Morph's router reports backend schema-compilation errors as 429 service_overloaded, the same status and code it
+// sends under real load. Wrapping the refusal keeps ErrUpstreamBusy for failover and client replies while telling the
+// worker, keypool and breaker that a schema in the request may have triggered it.
+type SchemaOverload struct{ Err error }
+
+func (e SchemaOverload) Error() string { return e.Err.Error() }
+func (e SchemaOverload) Unwrap() error { return e.Err }
+
+type priorRequestRefusedKey struct{}
+
+func WithPriorRequestRefused(ctx context.Context) context.Context {
+	return context.WithValue(ctx, priorRequestRefusedKey{}, true)
+}
+
+func PriorRequestRefused(ctx context.Context) bool {
+	refused, _ := ctx.Value(priorRequestRefusedKey{}).(bool)
+	return refused
+}
 
 type ErrorChunk struct{ Code ErrorCode }
 

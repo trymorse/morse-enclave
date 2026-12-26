@@ -15,25 +15,33 @@ type matcher struct {
 	digits        *digitTrie
 }
 
-type match struct{ start, end, entity int }
+type match struct {
+	start, end, entity int
+	short              bool
+}
 
 type key struct {
 	text   string
 	how    keying
 	entity int
+	short  bool
+	beside neighbours
 }
+
+func (k *key) textWithNeighbours() string { return k.beside.before + k.text + k.beside.after }
 
 func newMatcher(keys []key) *matcher {
 	m := &matcher{folded: &automaton{}, exact: &automaton{}, digits: &digitTrie{}}
 	for _, k := range keys {
+		k.short = short(k.text)
 		switch {
 		case k.text == "":
 		case k.how == byFold:
-			m.folded.add(k.text, k.entity)
+			m.folded.add(k)
 		case k.how == byDigits:
 			m.digits.add(k.text, k.entity)
 		default:
-			m.exact.add(k.text, k.entity)
+			m.exact.add(k)
 		}
 	}
 	m.folded.build()
@@ -43,29 +51,50 @@ func newMatcher(keys []key) *matcher {
 
 // find is every match in text, longest first where two overlap, in order.
 func (m *matcher) find(text string) []match {
+	views := viewsOf(text)
 	var found []match
-	folded, at := foldWithOffsets(text)
-	for _, h := range m.folded.search(folded) {
-		found = appendBounded(found, text, match{start: at[h.start], end: at[h.end], entity: h.entity})
+	for _, r := range views {
+		found = append(found, m.digits.search(r)...)
 	}
-	for _, h := range m.exact.search([]byte(text)) {
-		found = appendBounded(found, text, h)
+	numbers := edgesOf(found)
+	for _, r := range views {
+		folded, at := foldWithOffsets(r.text)
+		for _, h := range m.folded.search(folded) {
+			found = appendBounded(found, r, numbers, hit{start: at[h.start], end: at[h.end], key: h.key})
+		}
+		for _, h := range m.exact.search([]byte(r.text)) {
+			found = appendBounded(found, r, numbers, h)
+		}
 	}
-	found = append(found, m.digits.search(text)...)
 	return choose(found)
 }
 
-// appendBounded keeps a match only where its value stands as its own word.
-func appendBounded(found []match, text string, h match) []match {
-	first, _ := utf8.DecodeRuneInString(text[h.start:])
-	last, _ := utf8.DecodeLastRuneInString(text[:h.end])
-	if before, _ := utf8.DecodeLastRuneInString(text[:h.start]); h.start > 0 && wordRune(first) && wordRune(before) {
+// why: a number is replaced whatever letters touch it, and its placeholder then ends the word beside it, so Jane in
+// Jane4155550199 has to be replaced with it or the last check refuses the chat. The edges are places in the text itself,
+// since one reading of it can show the number and another the name, as in %4155550199J%61ne.
+type edges struct{ starts, ends map[int]bool }
+
+func edgesOf(numbers []match) edges {
+	e := edges{starts: map[int]bool{}, ends: map[int]bool{}}
+	for _, n := range numbers {
+		e.starts[n.start], e.ends[n.end] = true, true
+	}
+	return e
+}
+
+func appendBounded(found []match, r *view, numbers edges, h hit) []match {
+	start, end := r.source(h.start, h.end)
+	if !h.key.endsAt(r.edgeAt(h.start), h.key.beside.before) && !r.partedBefore(h.start) && !numbers.ends[start] {
 		return found
 	}
-	if after, _ := utf8.DecodeRuneInString(text[h.end:]); h.end < len(text) && wordRune(last) && wordRune(after) {
+	if !h.key.endsAt(r.edgeAt(h.end), h.key.beside.after) && !r.partedAfter(h.end) && !numbers.starts[end] {
 		return found
 	}
-	return append(found, h)
+	return append(found, match{start: start, end: end, entity: h.key.entity, short: h.key.short})
+}
+
+func (k *key) endsAt(e edge, beside string) bool {
+	return e == wordEnds || e == wordMayEnd && (!k.short || beside != "")
 }
 
 func wordRune(r rune) bool {
@@ -108,15 +137,19 @@ type automaton struct {
 	next []map[byte]int32
 	fail []int32
 	out  [][]int32
-	keys []string
-	ids  []int
+	keys []key
 }
 
-func (a *automaton) add(text string, entity int) {
+type hit struct {
+	start, end int
+	key        *key
+}
+
+func (a *automaton) add(k key) {
 	if len(a.next) == 0 {
 		a.next, a.out = []map[byte]int32{{}}, [][]int32{nil}
 	}
-	s := int32(0)
+	s, text := int32(0), k.textWithNeighbours()
 	for i := 0; i < len(text); i++ {
 		t, ok := a.next[s][text[i]]
 		if !ok {
@@ -127,7 +160,7 @@ func (a *automaton) add(text string, entity int) {
 		s = t
 	}
 	a.out[s] = append(a.out[s], int32(len(a.keys)))
-	a.keys, a.ids = append(a.keys, text), append(a.ids, entity)
+	a.keys = append(a.keys, k)
 }
 
 func (a *automaton) build() {
@@ -160,11 +193,11 @@ func (a *automaton) build() {
 	}
 }
 
-func (a *automaton) search(text []byte) []match {
+func (a *automaton) search(text []byte) []hit {
 	if len(a.next) == 0 {
 		return nil
 	}
-	var found []match
+	var found []hit
 	s := int32(0)
 	for i, b := range text {
 		for {
@@ -177,8 +210,10 @@ func (a *automaton) search(text []byte) []match {
 			}
 			s = a.fail[s]
 		}
-		for _, k := range a.out[s] {
-			found = append(found, match{start: i + 1 - len(a.keys[k]), end: i + 1, entity: a.ids[k]})
+		for _, out := range a.out[s] {
+			k := &a.keys[out]
+			end := i + 1 - len(k.beside.after)
+			found = append(found, hit{start: end - len(k.text), end: end, key: k})
 		}
 	}
 	return found
@@ -212,37 +247,45 @@ func (t *digitTrie) add(digits string, entity int) {
 
 // search finds each number whose digits are a value's, from a digit no digit stands before to one no digit follows,
 // whatever punctuation stands between them.
-func (t *digitTrie) search(text string) []match {
+func (t *digitTrie) search(r *view) []match {
 	var found []match
-	for start := 0; start < len(text); start++ {
-		if !isDigit(rune(text[start])) || start > 0 && isDigit(rune(text[start-1])) {
+	for start := 0; start < len(r.text); start++ {
+		if !isDigit(rune(r.text[start])) || !r.opensNumber(start) {
 			continue
 		}
-		n, run, best := t, 0, match{start: -1}
-		for i := start; i < len(text); i++ {
-			c := text[i]
-			if isDigit(rune(c)) {
-				if n = n.next[c-'0']; n == nil {
-					break
-				}
-				run = 0
-				if n.ends && (i+1 == len(text) || !isDigit(rune(text[i+1]))) {
-					best = match{start: start, end: i + 1, entity: n.entity}
-				}
-				continue
-			}
-			if run++; run > maxSeparators || !isSeparator(c) {
-				break
-			}
-		}
-		if best.start >= 0 {
-			if best.start > 0 && text[best.start-1] == '(' && strings.Contains(text[best.start:best.end], ")") {
-				best.start--
-			}
+		if best, ok := t.longest(r, start); ok {
+			best.start, best.end = r.source(best.start, best.end)
 			found = append(found, best)
 		}
 	}
 	return found
+}
+
+func (t *digitTrie) longest(r *view, start int) (match, bool) {
+	n, run, best := t, 0, match{start: -1}
+	for i := start; i < len(r.text); i++ {
+		c := r.text[i]
+		if !isDigit(rune(c)) {
+			if run++; run > maxSeparators || !isSeparator(c) {
+				break
+			}
+			continue
+		}
+		if n = n.next[c-'0']; n == nil {
+			break
+		}
+		run = 0
+		if n.ends && r.closesNumber(i+1) {
+			best = match{start: start, end: i + 1, entity: n.entity}
+		}
+	}
+	if best.start < 0 {
+		return best, false
+	}
+	if best.start > 0 && r.text[best.start-1] == '(' && strings.Contains(r.text[best.start:best.end], ")") {
+		best.start--
+	}
+	return best, true
 }
 
 func isSeparator(c byte) bool {

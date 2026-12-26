@@ -10,9 +10,8 @@ import (
 type Restorer struct {
 	v    *Veil
 	held string
-	// wordIn is whether the last byte read from the vendor, before held, is a word byte: a bare placeholder must not
-	// follow one, judged on the vendor's text and not on the values put back.
-	wordIn bool
+	// why: a bare placeholder must not follow a word, judged on the vendor's text and not on the values put back.
+	behind string
 	// releases, when set, makes this a restorer of tool-call arguments: JSON text into which only the types it
 	// releases go back, escaped, while every other placeholder stays as written and is listed as held.
 	releases func(Type) bool
@@ -47,22 +46,15 @@ func (r *Restorer) scan(pending string, final bool) string {
 		return pending
 	}
 	var out strings.Builder
-	read := len(pending)
-	defer func() {
-		if read > 0 {
-			r.wordIn = isWord(pending[read-1])
-		}
-	}()
+	from, said := len(r.behind), r.behind+pending
+	read := len(said)
+	defer func() { r.behind = said[max(0, read-longestEscape):read] }()
 	for i := 0; i < len(pending); {
 		c := pending[i]
-		wordBefore := r.wordIn
-		if i > 0 {
-			wordBefore = isWord(pending[i-1])
-		}
-		if c == '[' || isUpper(c) && !wordBefore {
+		if c == '[' || isUpper(c) && wordCanStartAfter(said[max(0, from+i-longestEscape):from+i]) {
 			e, n, partial := r.v.placeholderAt(pending[i:], final)
 			if partial {
-				r.held, read = pending[i:], i
+				r.held, read = pending[i:], from+i
 				break
 			}
 			if n > 0 {
@@ -75,6 +67,10 @@ func (r *Restorer) scan(pending string, final bool) string {
 		i++
 	}
 	return out.String()
+}
+
+func wordCanStartAfter(text string) bool {
+	return text == "" || !isWord(text[len(text)-1]) || endsWithEscape(text)
 }
 
 // placeholderAt is the entity whose placeholder opens s and its length, or partial when s could still become one: a

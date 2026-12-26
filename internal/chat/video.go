@@ -62,3 +62,31 @@ func videoRefBytes(ref json.RawMessage) int {
 	}
 	return len(rawURL)
 }
+
+type BadImage struct {
+	Message   int
+	Part      int
+	MediaType string
+}
+
+func (r *Request) UnsupportedImage() (BadImage, bool, error) {
+	if !r.HasImage() {
+		return BadImage{}, false, nil
+	}
+	msgs, err := r.Messages()
+	if err != nil {
+		return BadImage{}, false, err
+	}
+	for i, m := range msgs {
+		for j, p := range m.Parts() {
+			if p.Type != "image_url" && p.ImageURL() == nil {
+				continue
+			}
+			mediaType, ok := dataurl.CheckImageDataURL(PartURL(p.ImageURL()))
+			if !ok {
+				return BadImage{Message: i, Part: j, MediaType: mediaType}, true, nil
+			}
+		}
+	}
+	return BadImage{}, false, nil
+}

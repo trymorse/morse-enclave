@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 
+	"morse/backend/internal/chat"
 	"morse/backend/internal/completions"
 	"morse/backend/internal/jsonx"
 )
@@ -38,26 +39,76 @@ func (p *Provider) decodeReply(object []byte) (reply, error) {
 	if !ok {
 		return r, nil
 	}
-	if len(p.ChargeFields) > 0 && string(raw) != "null" {
-		kept, err := without(raw, p.ChargeFields)
-		if err != nil {
-			return reply{}, err
-		}
-		r.set("usage", kept)
-		raw = kept
-	}
-	if p.Bill != nil && string(raw) != "null" {
-		billed, err := p.Bill(raw)
-		if err != nil {
-			return reply{}, err
-		}
-		r.set("usage", billed)
-		raw = billed
-	}
-	if err := json.Unmarshal(raw, &r.usage); err != nil {
+	billed, usage, err := p.readUsage(raw)
+	if err != nil {
 		return reply{}, err
 	}
+	if !bytes.Equal(billed, raw) {
+		r.set("usage", billed)
+	}
+	r.usage = usage
 	return r, nil
+}
+
+type usageReader func(stated json.RawMessage) (billed json.RawMessage, usage *completions.Usage, err error)
+
+func parseUsage(stated json.RawMessage) (_ json.RawMessage, usage *completions.Usage, err error) {
+	err = json.Unmarshal(stated, &usage)
+	return stated, usage, err
+}
+
+func (p *Provider) readUsage(stated json.RawMessage) (json.RawMessage, *completions.Usage, error) {
+	if string(stated) == "null" {
+		return stated, nil, nil
+	}
+	billed := stated
+	var err error
+	if len(p.ChargeFields) > 0 {
+		if billed, err = without(billed, p.ChargeFields); err != nil {
+			return nil, nil, err
+		}
+	}
+	if p.Bill != nil {
+		if billed, err = p.Bill(billed); err != nil {
+			return nil, nil, err
+		}
+	}
+	return parseUsage(billed)
+}
+
+// why: a vendor charges for a reply cut on its way, so the call is billed the usage the reply stated before the cut.
+func usageOfCut(body []byte, read usageReader) chat.Usage {
+	stated, ok := usageBeforeCut(body)
+	if !ok {
+		return chat.Usage{}
+	}
+	_, usage, err := read(stated)
+	if err != nil || usage == nil {
+		return chat.Usage{}
+	}
+	return usage.Domain()
+}
+
+// why: json.Unmarshal reads nothing of a body cut before its end, so each field that arrived whole is read by itself.
+func usageBeforeCut(body []byte) (usage json.RawMessage, stated bool) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
+		return nil, false
+	}
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			break
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			break
+		}
+		if name == "usage" {
+			usage, stated = value, true
+		}
+	}
+	return usage, stated
 }
 
 func (r reply) errorObject() (json.RawMessage, bool) {

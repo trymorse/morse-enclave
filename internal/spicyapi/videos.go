@@ -97,6 +97,12 @@ func NewVideos(baseURL, apiKey, model string, httpClient *http.Client) (*Videos,
 // (https://docs.spicyapi.ai/docs/policy), so a frame goes to them only with the owner's consent to its exact bytes.
 func (p *Videos) FramesNeedConsent() bool { return true }
 
+func (p *Videos) Spec() media.VideoSpec {
+	spec := p.VideoSpec
+	spec.MaxPromptRunes = maxPrompt
+	return spec
+}
+
 func (p *Videos) ResolveVideo(req media.VideoRequest) (media.VideoRequest, error) {
 	if utf8.RuneCountInString(req.Prompt()) > maxPrompt {
 		return media.VideoRequest{}, strictjson.Invalid(fmt.Sprintf("prompt must be at most %d characters for this model.", maxPrompt))

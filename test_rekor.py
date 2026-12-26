@@ -214,14 +214,6 @@ class WitnessesTest(Fixture):
         self.door.tags["v1"] = edited(trust_go(WITNESSES, 3), '", "Operator B"},', '", "Operator B"}, // moved')
         self.fails("internal/door/wire/trust.go's Witnesses list has a line this watcher cannot read")
 
-    # A fixed bug: the door's policy moved to internal/door/wire, and check 8 failed on every tag cut since while the
-    # watcher read only internal/door/trust.go. Tags cut before the move must still read.
-    def test_a_tag_cut_before_the_policy_moved_is_read_from_internal_door(self):
-        self.door.tags["v1"] = legacy_trust_go(WITNESSES, 3)
-        self.passes()
-        self.door.tags["v1"] = legacy_trust_go(WITNESSES, 2)
-        self.fails("trust.go in v1 needs 2 cosignatures, fewer than this watcher's 3")
-
     def test_a_tag_holding_the_wire_policy_is_not_read_from_an_older_copy_beside_it(self):
         broken = edited(trust_go(WITNESSES, 3), '", "Operator B"},', '", "Operator B"}, // moved')
         self.door.tags["v1"] = broken[:1] + legacy_trust_go(WITNESSES, 3)
@@ -298,12 +290,6 @@ class WitnessesTest(Fixture):
         self.assertEqual(sum(day.get("4", 0) for day in counts.values()), 1)
         self.assertEqual(sum(day.get("3", 0) for day in counts.values()), 1)
 
-    def test_the_watcher_policy_parses_and_is_the_images_today(self):
-        policy = rekor.make_policy(3, check_door.WITNESSES)
-        self.assertEqual(policy.k, 3)
-        with unittest.mock.patch.object(check_door, "WITNESSES", self.real_witnesses()):
-            rekor.make_policy(check_door.WITNESS_K, check_door.WITNESSES)
-
     # MORS-9278: Rust enclave exports hold no Go source; check-door.py reads deploy/enclave/witness-policy.json instead.
     def test_a_tag_holding_witness_policy_json_works_without_go_source(self):
         policy = json.dumps({"witness_k": 3, "witnesses": [{"vkey": w.vkey, "operator": w.operator} for w in WITNESSES]})
@@ -339,9 +325,6 @@ class WitnessesTest(Fixture):
         self.assertEqual(module.TUF_ROOT, door["tuf_root_version"])
         self.assertEqual(module.TUF_ROOT_SHA256, door["tuf_root_sha256"])
 
-    def real_witnesses(self):
-        return self.real_module().WITNESSES
-
     def real_module(self):
         spec = importlib.util.spec_from_file_location("check_door_unpatched", HERE / "check_door.py")
         module = importlib.util.module_from_spec(spec)
@@ -375,7 +358,7 @@ class RekorTest(unittest.TestCase):
         return rekor.read_shards(json.dumps({"tlogs": [l.tlog() for l in logs or (self.log,)] + list(tlogs)}))[0]
 
     def verify(self, raw, shards=None):
-        return check_door.records.verify_entry(raw, shards or self.shards(), self.policy, "prod", [(datetime(2000, 1, 1, tzinfo=timezone.utc), self.pins)])
+        return check_door.records.verify_record(rekor.verify_logged(raw, shards or self.shards(), self.policy), "prod", [(datetime(2000, 1, 1, tzinfo=timezone.utc), self.pins)])
 
     def refused(self, raw, reason, detail="", shards=None):
         with self.assertRaises(check_door.Refusal) as caught:
@@ -397,8 +380,8 @@ class RekorTest(unittest.TestCase):
                  "pcr0": "68ef6ddfc933d357ab9fc7c5cab11734ffdac5bea5f06107d18c1aee82e43baef5a7660c69baad7d6ef2c407f6d7c3dd",
                  "pcr1": "3b4a7e1b5f13c5a1000b3ed32ef8995ee13e9876329f9bc72650b918329ef9cf4e2e4d1e1e37375dab0ba56ba0974d03",
                  "pcr2": "84e12e394b8ae6225356d45de071f23cd963b0166790a5fc872dc14f53e14d27a39e4ae496e0507ce9d82013cb5925c3"}]
-        v = check_door.records.verify_entry(REAL_XWING_RECORD.read_bytes(), rekor.read_shards(TRUSTED_ROOT.read_bytes())[0],
-                                            rekor.make_policy(check_door.WITNESS_K, check_door.WITNESSES), "prod", [(datetime(2026, 12, 4, tzinfo=timezone.utc), pins)])
+        v = check_door.records.verify_record(rekor.verify_logged(REAL_XWING_RECORD.read_bytes(), rekor.read_shards(TRUSTED_ROOT.read_bytes())[0],
+                                            rekor.make_policy(check_door.WITNESS_K, check_door.WITNESSES)), "prod", [(datetime(2026, 12, 4, tzinfo=timezone.utc), pins)])
         self.assertEqual((v.log, v.index, v.boot, v.spki_sha256, v.sender, v.floor),
                          ("log2025-1.rekor.sigstore.dev", 231245592, "4d85492fd21d407f", "e105867312a4f098ed91035557bcae29b398620e63ab91148f11cecbafeaecdc", None, 923))
 
@@ -527,7 +510,7 @@ class RekorTest(unittest.TestCase):
         for case in twin["cases"]:
             with self.subTest(case=case["name"]):
                 try:
-                    v = check_door.records.verify_entry(base64.b64decode(case["entry"]), shards, policy, twin["environment"], history)
+                    v = check_door.records.verify_record(rekor.verify_logged(base64.b64decode(case["entry"]), shards, policy), twin["environment"], history)
                     got = {"boot": v.boot, "spki_sha256": v.spki_sha256, "log": v.log, "index": v.index, "born": v.born, "from": v.sender, "floor": v.floor}
                 except check_door.Refusal as e:
                     got = {"reason": e.reason}

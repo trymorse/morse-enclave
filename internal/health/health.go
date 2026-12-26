@@ -128,9 +128,14 @@ type Observation struct {
 	// why: a pod slot that refused a call unsent judged the call's grant or its pod's authorization, not the pod; it
 	// travels as a flag beside Unreachable, which fails the call over, and is recorded as a call no host received.
 	SlotRefused bool `json:",omitempty"`
-	// why: a vendor that refused the request inside a stream, before any reply text, judged the request and not itself.
-	// It travels as a flag beside UpstreamError, which fails the call over, and is recorded as the caller's error.
+	// why: a vendor that refused the request inside a stream, before any reply text, judged the request and not itself,
+	// and Morph's 429 service_overloaded after an earlier vendor already refused the request is the same. It travels
+	// as a flag beside UpstreamError or UpstreamBusy, which fails the call over, and is recorded as the caller's error.
 	RequestRefused bool `json:",omitempty"`
+	// why: Morph's router reports backend schema-compilation errors as 429 service_overloaded, indistinguishable from
+	// load on a single request. When no earlier vendor refused the request, this travels beside UpstreamBusy so the
+	// breaker keeps one customer's bad schema from resting Morph for others while real multi-caller load still opens it.
+	SchemaBusy bool `json:",omitempty"`
 	// Window is the context window the host stated when it refused the prompt as too long (ContextOverflow), or 0
 	// when it stated none.
 	Window        int           `json:",omitempty"`
@@ -174,7 +179,9 @@ func (o Observation) Recorded() Outcome {
 		return UpstreamQuota
 	case o.Outcome == UpstreamUnavailable && o.EndpointGone:
 		return EndpointGone
-	case o.Outcome == Unreachable && o.SlotRefused, o.Outcome == UpstreamError && o.RequestRefused:
+	case o.Outcome == Unreachable && o.SlotRefused,
+		o.Outcome == UpstreamError && o.RequestRefused,
+		o.Outcome == UpstreamBusy && o.RequestRefused:
 		return ClientError
 	}
 	return o.Outcome

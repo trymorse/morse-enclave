@@ -10,7 +10,7 @@ var ErrTooLarge = errors.New("capped: body exceeds the size limit")
 func ReadAll(r io.Reader, limit int64) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return nil, err
+		return body, err
 	}
 	if int64(len(body)) > limit {
 		return nil, ErrTooLarge

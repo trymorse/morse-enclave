@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"morse/backend/internal/apierr"
+	"morse/backend/internal/dataurl"
 	"morse/backend/internal/dialect"
 )
 
@@ -167,6 +168,16 @@ func imagePart(s source, at string) (dialect.ChatPart, error) {
 	}
 	switch image.Type {
 	case "base64":
+		mediaType := strings.ToLower(strings.TrimSpace(image.MediaType))
+		if !dataurl.IsSupportedImageMediaType(mediaType) {
+			what := "an empty media_type"
+			if mediaType != "" {
+				what = mediaType
+			}
+			param := at + ".source.media_type"
+			return nil, apierr.Invalid(400, "unsupported_input",
+				fmt.Sprintf("%s: %s is not a supported image type. Send image/png, image/jpeg, image/webp, or image/gif.", param, what)).Naming(param)
+		}
 		return dialect.ImagePart{URL: "data:" + image.MediaType + ";base64," + image.Data}, nil
 	case "url":
 		return nil, invalid(at + ".source: Morse does not take an image linked by URL. Attach the image as a base64 source.")

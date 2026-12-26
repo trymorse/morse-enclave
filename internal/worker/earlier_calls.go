@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"slices"
 	"sync"
 	"time"
 
@@ -23,8 +22,18 @@ type earlierCalls struct {
 }
 
 type heldPrompt struct {
-	tokens int
-	at     time.Time
+	held       int
+	heldPrompt int
+	heldAt     time.Time
+	prompt     int
+	promptAt   time.Time
+}
+
+func (h heldPrompt) latest() time.Time {
+	if h.promptAt.After(h.heldAt) {
+		return h.promptAt
+	}
+	return h.heldAt
 }
 
 type heldName struct {
@@ -32,50 +41,80 @@ type heldName struct {
 	at   time.Time
 }
 
-func (c *earlierCalls) keep(name chat.Prefix, tokens int, now time.Time) {
+type earlierCredit struct {
+	cached         int
+	promptFloor    int
+	uncachedSuffix int
+}
+
+func (c *earlierCalls) keep(name chat.Prefix, held, prompt int, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.held == nil {
 		c.held = map[chat.Prefix]heldPrompt{}
 	}
-	c.held[name] = heldPrompt{tokens, now}
+	h := c.held[name]
+	if held > 0 {
+		h.held, h.heldPrompt, h.heldAt = held, prompt, now
+	}
+	if prompt > 0 {
+		h.prompt, h.promptAt = prompt, now
+	}
+	c.held[name] = h
 	c.order = append(c.order, heldName{name, now})
 	for len(c.order) > earlierCallsKept || now.Sub(c.order[0].at) > earlierCallLife {
 		oldest := c.order[0]
 		c.order = c.order[1:]
-		if c.held[oldest.name].at.Equal(oldest.at) {
+		if c.held[oldest.name].latest().Equal(oldest.at) {
 			delete(c.held, oldest.name)
 		}
 	}
 }
 
-func (c *earlierCalls) before(names []chat.Prefix, opened time.Time) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, name := range slices.Backward(names) {
-		if h, ok := c.held[name]; ok && !h.at.After(opened) && opened.Sub(h.at) <= earlierCallLife {
-			return h.tokens
-		}
-	}
-	return 0
+func freshBefore(at, opened time.Time) bool {
+	return !at.IsZero() && !at.After(opened) && opened.Sub(at) <= earlierCallLife
 }
 
-func (w *InProcess) cachedByEarlierCall(a attempt, account string, e measure.Evidence, opened time.Time) int {
+func (c *earlierCalls) before(names []chat.Prefix, opened time.Time, suffix func(from int) int) earlierCredit {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out earlierCredit
+	foundCached := false
+	for i := len(names) - 1; i >= 0; i-- {
+		h, ok := c.held[names[i]]
+		if !ok {
+			continue
+		}
+		if !foundCached && h.held > 0 && freshBefore(h.heldAt, opened) {
+			foundCached = true
+			out.cached = h.held
+			out.uncachedSuffix = suffix(i + 1)
+			if h.heldPrompt > 0 {
+				out.promptFloor = max(out.promptFloor, h.heldPrompt+out.uncachedSuffix)
+			}
+		}
+		if h.prompt > 0 && freshBefore(h.promptAt, opened) {
+			out.promptFloor = max(out.promptFloor, h.prompt+suffix(i+1))
+		}
+	}
+	return out
+}
+
+func (w *InProcess) earlierCall(a attempt, account string, e measure.Evidence, opened time.Time) earlierCredit {
 	if account == "" || a.route.speaks != nil || e.Unsent || e.Outcome == measure.Rejected {
-		return 0
+		return earlierCredit{}
 	}
 	reported := e.Upstream.Normalized()
 	held := reported.CachedPromptTokens + reported.CacheWritePromptTokens
-	if reported.PromptTokens > 0 && held == 0 {
-		return 0
-	}
 	names, ok := a.call.Prefixes([]byte(w.instance + "\x00" + string(a.route.endpoint) + "\x00" + string(a.route.model) + "\x00" + a.call.Effort() + "\x00" + account))
 	if !ok || len(names) == 0 {
-		return 0
+		return earlierCredit{}
 	}
 	if reported.PromptTokens > 0 {
-		w.earlier.keep(names[len(names)-1], held, time.Now())
-		return 0
+		w.earlier.keep(names[len(names)-1], held, reported.PromptTokens, time.Now())
+		return earlierCredit{}
 	}
-	return w.earlier.before(names, opened)
+	return w.earlier.before(names, opened, func(from int) int {
+		return a.call.SuffixTokens(from, measure.AttachmentTokens)
+	})
 }

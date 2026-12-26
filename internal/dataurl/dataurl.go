@@ -40,3 +40,24 @@ func Parse(url string) (URL, error) {
 	}
 	return URL{MediaType: strings.ToLower(mediaType), Base64: payload}, nil
 }
+
+func IsSupportedImageMediaType(mediaType string) bool {
+	switch strings.ToLower(strings.TrimSpace(mediaType)) {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return true
+	}
+	return false
+}
+
+func CheckImageDataURL(rawURL string) (mediaType string, ok bool) {
+	if u, err := Parse(rawURL); err == nil {
+		return u.MediaType, IsSupportedImageMediaType(u.MediaType)
+	}
+	const scheme = "data:"
+	if len(rawURL) < len(scheme) || !strings.EqualFold(rawURL[:len(scheme)], scheme) {
+		return "", false
+	}
+	header, _, _ := strings.Cut(rawURL[len(scheme):], ",")
+	mt, _, _ := strings.Cut(header, ";")
+	return strings.ToLower(strings.TrimSpace(mt)), false
+}

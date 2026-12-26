@@ -372,9 +372,8 @@ class Tiles:
     def __init__(self, shard, size, fetch):
         self.base, self.size, self.get, self.read = f"{shard.base_url}/api/v2/", size, fetch, {}
 
-    def fetch(self, path, width, unit):
+    def fetch(self, path, width):
         if path not in self.read:
-            data = None
             try:
                 data = self.get(self.base + path + (f".p/{width}" if width < TILE_WIDTH else ""))
             except urllib.error.HTTPError:
@@ -388,7 +387,7 @@ class Tiles:
         width = min(TILE_WIDTH, (self.size >> (TILE_HEIGHT * level)) - n * TILE_WIDTH)
         if width < 1:
             raise ValueError(f"a tree of size {self.size} has no tile {level}/{n}")
-        data = self.fetch(f"tile/{level}/{tile_index(n)}", width, 32)
+        data = self.fetch(f"tile/{level}/{tile_index(n)}", width)
         if len(data) < width * 32 or (width < TILE_WIDTH and len(data) not in (width * 32, TILE_WIDTH * 32)):
             raise ValueError(f"tile {level}/{n} is {len(data)} bytes, not {width} hashes")
         return data
@@ -434,7 +433,7 @@ class Tiles:
     def entry(self, index):
         n, at = divmod(index, TILE_WIDTH)
         width = min(TILE_WIDTH, self.size - n * TILE_WIDTH)
-        data, entries = self.fetch(f"tile/entries/{tile_index(n)}", width, None), []
+        data, entries = self.fetch(f"tile/entries/{tile_index(n)}", width), []
         while data:
             if len(data) < 2 or len(data) < 2 + int.from_bytes(data[:2], "big"):
                 raise ValueError(f"entry bundle {n} is truncated")

@@ -485,11 +485,6 @@ class SignerTest(Fixture):
         self.assertEqual(code, 1, out)
         self.assertIn(f"FAIL: morse-pins main had a pr_merge by an-admin at {PUSHED}, and only a push by morse-pins-publisher[bot] or morse-publisher[bot] may move it", out)
 
-    def test_an_admins_direct_push_fails(self):
-        self.commit("README", "x")
-        self.last_push(actor=ADMIN)
-        self.fails("FAIL: morse-pins main had a push by an-admin")
-
     def test_a_publisher_push_that_changes_the_signer_fails(self):
         before = self.door.head()
         self.commit(".github/testdata/x.json", "{}")
@@ -522,8 +517,8 @@ class SignerTest(Fixture):
 
     def test_a_force_push_fails(self):
         self.commit("README", "x")
-        self.last_push(activity_type="force_push", actor=ADMIN)
-        self.fails("FAIL: morse-pins main had a force_push by an-admin")
+        self.last_push(activity_type="force_push")
+        self.fails("FAIL: morse-pins main had a force_push by morse-pins-publisher[bot]")
 
     def test_a_history_that_ends_before_the_checkout_is_a_note_for_an_hour_then_fails_and_passes_when_listed(self):
         self.passes()

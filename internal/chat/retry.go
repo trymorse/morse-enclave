@@ -111,7 +111,8 @@ func (t *tries) next(ctx context.Context, err error) Provider {
 	if busy(err) {
 		t.busied = err
 	}
-	if !busy(err) || t.SkipHandBack && podstate.HandedBack(err) || upstream.Lost(ctx) {
+	if !busy(err) || t.SkipHandBack && podstate.HandedBack(err) || upstream.Lost(ctx) ||
+		PriorRequestRefused(ctx) && errors.As(err, new(SchemaOverload)) {
 		return nil
 	}
 	if re, ok := errors.AsType[Reroutable](err); ok && t.rerouted < max(len(t.Waits), 1) {

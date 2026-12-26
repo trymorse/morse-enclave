@@ -335,10 +335,6 @@ func keeping(name string, applies bool, keep func(chatRoute) bool, refuse func([
 	}}
 }
 
-func hasUltraPod(routes []chatRoute) bool {
-	return slices.ContainsFunc(routes, func(r chatRoute) bool { return r.UltraPod })
-}
-
 func plaintextNarrowings(name chatName, c candidateOpenCtx, req *chat.Request, out *narrowedSettings) []narrowing {
 	steps := []narrowing{
 		strictNarrowing{name: "privacy floor", keep: func(routes []chatRoute) ([]chatRoute, error) {
@@ -347,7 +343,7 @@ func plaintextNarrowings(name chatName, c candidateOpenCtx, req *chat.Request, o
 		withoutUnsealable(req),
 	}
 	steps = append(steps, c.want.narrowings(name, c.o.KeyFloor)...)
-	steps = append(steps, readingVideo(name, req), admittingVideo(req))
+	steps = append(steps, admittingImages(req), readingVideo(name, req), admittingVideo(req))
 	if c.o.KeyCaller && !c.compaction {
 		steps = append(steps, settingsNarrowings(c, req, out)...)
 		steps = append(steps, takingTools(req), takingAForcedTool(req), readingImages(req))
@@ -640,7 +636,10 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	}
 	end := chatEnding(ctx, got, rw)
 	e := got.evidence(end, a, g)
-	e.CachedByEarlierCall = w.cachedByEarlierCall(a, g.AccountAlias, e, opened)
+	ec := w.earlierCall(a, g.AccountAlias, e, opened)
+	e.CachedByEarlierCall = ec.cached
+	e.EarlierPromptFloor = ec.promptFloor
+	e.EarlierUncachedTokens = ec.uncachedSuffix
 	m := Measured{Measurement: e.Measure(), Cut: end.cut(), Served: got.callErr == nil, Refusal: end.refusal(got.callErr), Endpoint: a.route.endpoint}
 	m.Health = rw.observed(ctx, got.callErr, false, opened, returned)
 	m.Health.PodPressure = pressure()
@@ -652,12 +651,6 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 		m.Timing = &RunTiming{FirstAnswer: got.firstAnswer.Sub(opened)}
 	}
 	refused, isRefusal := errors.AsType[upstream.Refused](got.callErr)
-	if isRefusal && vendorFaults[m.Health.Recorded()] {
-		reportVendorRefused(w.reports, string(a.route.model), refused.Host, refused.Status, refused.PlainCode, usedKey())
-	}
-	if m.Health.Outcome == health.Unreachable || m.Health.Outcome == health.Stalled {
-		reportVendorUnanswered(w.reports, string(a.route.model), string(a.route.endpoint), m.Health.Outcome, !errors.Is(got.callErr, upstream.ErrNotSent), usedKey())
-	}
 	if isRefusal && m.Health.Outcome == health.ContextOverflow {
 		m.Health.Window = refused.Window
 	}
@@ -666,6 +659,13 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	if chunk, ok := errors.AsType[chat.ErrorChunk](got.callErr); ok {
 		w.reports.UpstreamErrorChunk(a.call.Model, chunk.Code)
 		m.Health.RequestRefused = m.Health.Outcome == health.UpstreamError && chunk.RefusesRequest()
+	}
+	classifySchemaOverload(ctx, got.callErr, &m.Health)
+	if isRefusal && vendorFaults[m.Health.Recorded()] {
+		reportVendorRefused(w.reports, string(a.route.model), refused.Host, refused.Status, refused.PlainCode, usedKey())
+	}
+	if m.Health.Outcome == health.Unreachable || m.Health.Outcome == health.Stalled {
+		reportVendorUnanswered(w.reports, string(a.route.model), string(a.route.endpoint), m.Health.Outcome, !errors.Is(got.callErr, upstream.ErrNotSent), usedKey())
 	}
 	return got, e, m
 }

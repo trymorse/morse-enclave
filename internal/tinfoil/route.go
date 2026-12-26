@@ -128,7 +128,8 @@ func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 		return err
 	})
 	replied := chat.Replied{Events: frames, Tokens: min(tokens, max(c.OutputLimit, 1))}
-	if err == nil {
+	// why: a reply cut on its way still cost what the router counted in the header it began with.
+	if !errors.Is(err, chat.ErrSealBroken) {
 		replied.Usage = r.usage(resp)
 	}
 	return replied, err

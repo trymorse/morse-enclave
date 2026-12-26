@@ -19,6 +19,30 @@ func readingImages(req *chat.Request) narrowing {
 	})
 }
 
+// why: upstream hosts reject non-image payloads in image_url parts with 500 or vague 400s,
+// so refuse unsupported image media types before dialing any host.
+func admittingImages(req *chat.Request) narrowing {
+	return strictNarrowing{name: "image media type", keep: func(routes []chatRoute) ([]chatRoute, error) {
+		if !sendsImage(req) {
+			return routes, nil
+		}
+		bad, found, err := req.UnsupportedImage()
+		if err != nil {
+			return nil, contentRefusal(err)
+		}
+		if !found {
+			return routes, nil
+		}
+		param := fmt.Sprintf("messages[%d].content[%d].image_url", bad.Message, bad.Part)
+		what := "an unsupported or non-base64 data URL"
+		if bad.MediaType != "" {
+			what = bad.MediaType
+		}
+		return nil, apierr.Invalid(http.StatusBadRequest, "unsupported_input",
+			fmt.Sprintf("Image part %s carries %s, which is not a supported image type. Send a base64 data URL with image/png, image/jpeg, image/webp, or image/gif.", param, what)).Naming(param)
+	}}
+}
+
 func modelReadsVideo(name chatName) bool {
 	return slices.ContainsFunc(name.named, func(r chatRoute) bool { return r.Inputs.Reads(catalog.ModalityVideo) }) ||
 		slices.ContainsFunc(name.plaintext, func(r chatRoute) bool { return r.Inputs.Reads(catalog.ModalityVideo) })

@@ -14,6 +14,10 @@ import (
 
 func sendsImage(req *chat.Request) bool { return req.HasImage() }
 
+func hasUltraPod(routes []chatRoute) bool {
+	return slices.ContainsFunc(routes, func(r chatRoute) bool { return r.UltraPod })
+}
+
 func sendsVideo(req *chat.Request) bool { return req.HasVideo() }
 
 func promptCounted(c chat.Call) bool { return c.AllTextPartsCounted() }

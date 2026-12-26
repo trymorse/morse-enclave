@@ -76,6 +76,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	next, retries, hedges := 0, 0, 0
 	retriedAlone := false
 	slotRefusedOnly := true
+	priorRefused := false
 	// why: a last resort drops a setting the chat asked for, so it waits for the routes before it to fail and never
 	// races one that is only silent.
 	races := func(i int) bool {
@@ -112,10 +113,15 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 		next++
 		h := granted[i].hedge(o.call)
 		away := races(i + 1)
-		l := &leg{at: i, a: o.attempt(granted[i], g, i == len(granted)-1, !away), opened: time.Now(), role: role}
+		own := g
+		own.YieldsSlot = g.YieldsSlot && vendorAhead(granted, i)
+		l := &leg{at: i, a: o.attempt(granted[i], own, i == len(granted)-1, !away), opened: time.Now(), role: role}
 		l.rw = claiming(rw, l.opened, func() bool { return claim.CompareAndSwap(nil, l) || claim.Load() == l })
 		legs = append(legs, l)
 		tryCtx := upstream.WithRace(ctx, func() bool { held := claim.Load(); return held != nil && held != l })
+		if priorRefused {
+			tryCtx = chat.WithPriorRequestRefused(tryCtx)
+		}
 		if o.call.Stream {
 			l.clock = new(upstream.CallClock)
 			tryCtx = upstream.WithCallClock(tryCtx, l.clock)
@@ -172,6 +178,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			case end.rw.phase() == lost:
 			case end.failedOver():
 				failed = append(failed, end)
+				priorRefused = priorRefused || end.m.Health.RequestRefused
 				slotRefusedOnly = slotRefusedOnly && errors.Is(end.got.callErr, podstate.ErrSlotRefused)
 				if g.RetryAlone && !isV21(o.protocol.params) && len(granted) == 1 && !retriedAlone && retriesAlone[health.RetryOutcome(end.got.callErr, end.m.Health.Outcome)] && time.Since(end.opened) < aloneRetryWithin {
 					retriedAlone = true
@@ -209,6 +216,10 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 	if final == nil {
 		final, failed = &failed[len(failed)-1], failed[:len(failed)-1]
 	}
+	priorRefused = priorRefused || final.m.Health.RequestRefused
+	if priorRefused {
+		promoteSchemaBusy(&final.m.Health)
+	}
 	m := &final.m
 	if o.call.Stream {
 		m.Timing = cmp.Or(m.Timing, new(RunTiming))
@@ -216,16 +227,26 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 		m.Timing.Legs = timedLegs(legs, flying, final, time.Now())
 	}
 	for _, f := range failed {
-		m.FailedOver = append(m.FailedOver, Try{Endpoint: f.a.route.endpoint, Health: f.m.Health})
+		obs := f.m.Health
+		if priorRefused {
+			promoteSchemaBusy(&obs)
+		}
+		m.FailedOver = append(m.FailedOver, Try{Endpoint: f.a.route.endpoint, Health: obs})
 	}
 	m.Health.Retries, m.Health.Hedges = retries, hedges
 	if m.Health.TTFT > 0 {
 		m.VendorWait = final.opened.Sub(opened) + m.Health.TTFT
 	}
 	if len(flying) > 0 {
-		m.Late, m.Lingers = lingering(w.reports, ended, len(flying)), true
+		m.Late, m.Lingers = lingering(w.reports, ended, len(flying), priorRefused), true
 	}
 	return *final
+}
+
+// why: the relay checked only the GPU hosts before the first vendor, and only for that vendor's health, so a host tried
+// after a vendor failed must neither get the yield mark nor turn the chat away.
+func vendorAhead(granted []chatRoute, i int) bool {
+	return i < slices.IndexFunc(granted, func(r chatRoute) bool { return !r.UltraPod })
 }
 
 func (o *openedChat) givesLess(granted []chatRoute, i int, g ChatGrant) bool {
@@ -290,9 +311,15 @@ func startPrefillKeepAlive(ctx context.Context, rw *replyWriter, claim *atomic.P
 	}
 }
 
+func promoteSchemaBusy(o *health.Observation) {
+	if o.Outcome == health.UpstreamBusy && o.SchemaBusy {
+		o.RequestRefused, o.SchemaBusy = true, false
+	}
+}
+
 // lingering waits out the n tries an answered walk left running, yields each that failed over as it ends, and closes once
 // all have ended. A try that panicked is reported, since no handler is left to raise it.
-func lingering(reports Reporter, ended <-chan legEnd, n int) <-chan Try {
+func lingering(reports Reporter, ended <-chan legEnd, n int, priorRefused bool) <-chan Try {
 	late := make(chan Try, n)
 	go func() {
 		defer close(late)
@@ -301,7 +328,11 @@ func lingering(reports Reporter, ended <-chan legEnd, n int) <-chan Try {
 			case end.panicked != nil:
 				reports.Failed(string(end.a.route.endpoint), fmt.Errorf("worker: a try the walk left running panicked: %v", end.panicked))
 			case end.rw.phase() != lost && end.failedOver():
-				late <- Try{Endpoint: end.a.route.endpoint, Health: end.m.Health}
+				obs := end.m.Health
+				if priorRefused {
+					promoteSchemaBusy(&obs)
+				}
+				late <- Try{Endpoint: end.a.route.endpoint, Health: obs}
 			}
 		}
 	}()
@@ -334,4 +365,15 @@ func timedLegs(legs, flying []*leg, final *legEnd, now time.Time) []Leg {
 		timed = append(timed, t)
 	}
 	return timed
+}
+
+func classifySchemaOverload(ctx context.Context, err error, h *health.Observation) {
+	if !errors.As(err, new(chat.SchemaOverload)) || h.Outcome != health.UpstreamBusy {
+		return
+	}
+	if chat.PriorRequestRefused(ctx) {
+		h.RequestRefused = true
+		return
+	}
+	h.SchemaBusy = true
 }

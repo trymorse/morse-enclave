@@ -67,20 +67,20 @@ func (s SealedSender) Stream(ctx context.Context, body []byte, header http.Heade
 }
 
 func (s SealedSender) Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error) {
-	var opened []byte
+	var reply []byte
 	err := s.sealed(ctx, func(seal Sealing) error {
 		resp, seal, err := s.open(ctx, body, accepting(header, answerJSON), seal)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
-		reply, err := capped.ReadAll(resp.Body, MaxCompletionBody)
+		reply, err = capped.ReadAll(resp.Body, MaxCompletionBody)
 		if err == nil {
-			opened, err = (&opener{seal: seal}).open(reply)
+			reply, err = (&opener{seal: seal}).open(reply)
 		}
 		return ended(seal, answerJSON, err)
 	})
-	return opened, err
+	return reply, err
 }
 
 func (s SealedSender) open(ctx context.Context, body []byte, header http.Header, seal Sealing) (*http.Response, Sealing, error) {

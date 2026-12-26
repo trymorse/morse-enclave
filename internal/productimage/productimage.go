@@ -26,6 +26,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
+	"morse/backend/internal/media"
 	"morse/backend/internal/upstream"
 	"morse/backend/internal/web"
 )
@@ -261,8 +262,8 @@ func redirectTo(from *url.URL, resp *http.Response) (*url.URL, bool) {
 }
 
 func shrink(data []byte) (string, string) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || format == "jpeg" && media.TooManyScans(data) {
 		return "", StepDecode
 	}
 	if cfg.Width > maxSide || cfg.Height > maxSide || cfg.Width*cfg.Height > maxPixels {

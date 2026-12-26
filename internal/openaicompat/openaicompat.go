@@ -19,6 +19,7 @@ import (
 	"morse/backend/internal/chat"
 	"morse/backend/internal/jsonx"
 	"morse/backend/internal/sse"
+	"morse/backend/internal/toolschema"
 	"morse/backend/internal/upstream"
 )
 
@@ -65,6 +66,11 @@ var (
 	errOnlyAnError = fmt.Errorf("%w: openaicompat: upstream answered 200 with only an error", apierr.ErrUpstream)
 )
 
+type ServiceOverloaded struct{ Err error }
+
+func (e ServiceOverloaded) Error() string { return e.Err.Error() }
+func (e ServiceOverloaded) Unwrap() error { return e.Err }
+
 type Sender interface {
 	Stream(ctx context.Context, body []byte, header http.Header, each func(data []byte) (done bool, err error)) error
 	Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error)
@@ -87,10 +93,12 @@ type Provider struct {
 	SendsCacheSalt bool
 	SendsPodOnly   bool
 	SendsLane      bool
+	SendsYields    bool
 	Admit          func(chat.Call) error
 	StreamsOnly    bool
 	NoSeed         bool
 	NoParallel     bool
+	RespellsTools  bool
 	Headers        func(chat.Call) http.Header
 	ChargeFields   []string
 	Bill           func(usage json.RawMessage) (json.RawMessage, error)
@@ -118,6 +126,9 @@ func (p *Provider) Stream(ctx context.Context, c chat.Call, emit func(chat.Chunk
 		// after it must not take it from the client.
 		if sendErr := s.sendHeldFinish(); sendErr != nil {
 			return s.usage, sendErr
+		}
+		if !s.spoke {
+			err = p.markSchemaOverload(c, err)
 		}
 		return s.usage, err
 	}
@@ -351,10 +362,14 @@ func (p *Provider) Complete(ctx context.Context, c chat.Call) (_ chat.Chunk, _ c
 	defer func() { failure = keep(failure) }()
 	body, err := p.Sender.Complete(ctx, reqBody, p.headers(c))
 	if err != nil {
-		return chat.Chunk{}, chat.Usage{}, err
+		return chat.Chunk{}, usageOfCut(body, p.readUsage), p.markSchemaOverload(c, err)
 	}
 	r, err := p.decodeReply(body)
-	if err != nil {
+	switch {
+	case errors.Is(err, errNotAnObject):
+		// why: a connection can close early with no error, and then only the unfinished JSON shows the cut.
+		return chat.Chunk{}, usageOfCut(body, p.readUsage), err
+	case err != nil:
 		return chat.Chunk{}, chat.Usage{}, err
 	}
 	fixes := p.replyFixes(c)
@@ -387,6 +402,34 @@ func (p *Provider) admit(c chat.Call) error {
 		return err
 	}
 	return p.Admit(c)
+}
+
+func (p *Provider) markSchemaOverload(c chat.Call, err error) error {
+	if !errors.As(err, new(ServiceOverloaded)) || !p.carriesSchema(c) {
+		return err
+	}
+	return chat.SchemaOverload{Err: err}
+}
+
+func (p *Provider) carriesSchema(c chat.Call) bool {
+	if !p.Fixes.NoTools && hasActiveTools(c.Request) {
+		return true
+	}
+	if !slices.Contains(c.Settings, "response_format") {
+		return false
+	}
+	format, ok := ResponseFormatOf(c.Request)
+	return ok && format == catalog.ResponseFormatJSONSchema
+}
+
+func hasActiveTools(req *chat.Request) bool {
+	var choice json.RawMessage
+	_ = req.Decode("tool_choice", &choice)
+	if string(bytes.TrimSpace(choice)) == `"none"` {
+		return false
+	}
+	var tools []json.RawMessage
+	return req.Decode("tools", &tools) != nil || len(tools) > 0
 }
 
 type morseHead struct {
@@ -637,6 +680,9 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	if p.SendsLane && c.Lane != "" {
 		set["lane"], _ = json.Marshal(c.Lane)
 	}
+	if p.SendsYields && c.YieldsSlot {
+		set["yields_slot"] = json.RawMessage("true")
+	}
 	if p.SendsCacheSalt && c.CacheSalt != "" {
 		set["cache_salt"], _ = json.Marshal(c.CacheSalt)
 	}
@@ -668,6 +714,9 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	}
 	if p.NoParallel {
 		keep = slices.DeleteFunc(keep, func(name string) bool { return name == "parallel_tool_calls" })
+	}
+	if tools, ok := c.Field("tools"); ok && p.RespellsTools && slices.Contains(keep, "tools") {
+		set["tools"], _ = toolschema.Respell(tools)
 	}
 	return c.EncodeOnly(keep, set), nil
 }

@@ -50,4 +50,6 @@ func (s State) TakesPodOnly() bool { return slices.Contains(s.AcceptedBodyFields
 
 func (s State) TakesLane() bool { return slices.Contains(s.AcceptedBodyFields, "lane") }
 
+func (s State) TakesYieldsSlot() bool { return slices.Contains(s.AcceptedBodyFields, "yields_slot") }
+
 var ErrSlotRefused = errors.New("pod slot refused the call unsent")

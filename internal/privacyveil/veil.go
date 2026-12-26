@@ -3,7 +3,6 @@ package privacyveil
 import (
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode"
@@ -24,11 +23,30 @@ type Veil struct {
 }
 
 type entity struct {
-	Type        Type
-	Placeholder string
-	Bare        string
-	Value       string
-	CardsInside []string
+	Type             Type
+	Placeholder      string
+	Bare             string
+	Value            string
+	Plain            string
+	NumbersInside    []string
+	BesideWhereFound map[neighbours]bool
+}
+
+func (e *entity) keepBeside(n neighbours) {
+	if n == (neighbours{}) {
+		return
+	}
+	if e.BesideWhereFound == nil {
+		e.BesideWhereFound = map[neighbours]bool{}
+	}
+	e.BesideWhereFound[n] = true
+}
+
+func (e entity) spellings() []string {
+	if e.Plain == "" {
+		return []string{e.Value}
+	}
+	return []string{e.Value, e.Plain}
 }
 
 // Entity is one detail and its placeholder, as a report lists it.
@@ -90,9 +108,15 @@ func New(segments []Segment, spans [][]Span) *Veil {
 			owner, _ := wholePart(e, parts)
 			target = index[owner]
 		}
-		keys = append(keys, key{text: e.Type.key(e.Value), how: e.Type.keying(), entity: target})
-		for _, form := range urlForms(e) {
-			keys = append(keys, key{text: e.Type.key(form), how: e.Type.keying(), entity: target})
+		for _, s := range e.spellings() {
+			keys = append(keys, key{text: e.Type.key(s), how: e.Type.keying(), entity: target})
+			// why: a link's query writes a space as + (WHATWG URL, application/x-www-form-urlencoded).
+			if e.Type.keying() != byDigits && strings.Contains(s, " ") {
+				keys = append(keys, key{text: e.Type.key(strings.ReplaceAll(s, " ", "+")), how: e.Type.keying(), entity: target})
+			}
+		}
+		for n := range e.BesideWhereFound {
+			keys = append(keys, key{text: e.Type.key(e.Value), how: e.Type.keying(), entity: target, beside: n})
 		}
 	}
 	for _, w := range slices.Sorted(maps.Keys(parts)) {
@@ -101,10 +125,10 @@ func New(segments []Segment, spans [][]Span) *Veil {
 	for _, w := range shared {
 		keys = append(keys, key{text: w, how: byBytes, entity: sharedIndex[w]})
 	}
-	// why: the first key of a number keeps it, so these come last and a card found by itself keeps its own placeholder.
+	// why: the first key of a number keeps it, so these come last and a number found by itself keeps its own placeholder.
 	for i, e := range found {
-		for _, card := range e.CardsInside {
-			keys = append(keys, key{text: card, how: byDigits, entity: index[i]})
+		for _, number := range e.NumbersInside {
+			keys = append(keys, key{text: number, how: byDigits, entity: index[i]})
 		}
 	}
 	next := map[Type]int{}
@@ -122,22 +146,6 @@ func New(segments []Segment, spans [][]Span) *Veil {
 	return v
 }
 
-// urlForms are the ways a link writes a detail that holds a character it escapes: a query's, with + for each space,
-// and a path's, with %20, so a detail inside a link is veiled, and checked for, as it is in prose. Only details matched
-// case-folded have them; a digit's separators are matched already.
-func urlForms(e entity) []string {
-	if e.Type.keying() != byFold {
-		return nil
-	}
-	var forms []string
-	for _, f := range []string{url.QueryEscape(e.Value), url.PathEscape(e.Value)} {
-		if f != e.Value && !slices.Contains(forms, f) {
-			forms = append(forms, f)
-		}
-	}
-	return forms
-}
-
 // detected is each distinct detail in the spans, in the order it first appears, keyed as its type keys it.
 func detected(segments []Segment, spans [][]Span) []entity {
 	var found []entity
@@ -148,42 +156,62 @@ func detected(segments []Segment, spans [][]Span) []entity {
 		}
 		list := slices.Clone(spans[i])
 		slices.SortStableFunc(list, func(a, b Span) int { return a.Start - b.Start })
-		var cards []Span
+		views := viewsOf(seg.Text)
+		var numbers []printedNumber
 		if slices.ContainsFunc(list, func(s Span) bool { return s.Type.keying() == byDigits }) {
-			cards = cardNumbers(seg.Text)
+			numbers = numbersPrinted(views)
 		}
 		for _, s := range list {
 			if !validSpan(seg.Text, s) {
 				continue
 			}
 			surface := strings.TrimSpace(seg.Text[s.Start:s.End])
-			k := s.Type.key(surface)
-			id := fmt.Sprint(s.Type.keying(), ":", k)
-			if k == "" {
+			if s.Type.key(surface) == "" {
 				continue
 			}
+			id := s.Type.identity(surface)
 			at, again := seen[id]
 			if !again {
 				at = len(found)
 				seen[id] = at
-				found = append(found, entity{Type: s.Type, Value: surface})
+				found = append(found, entity{Type: s.Type, Value: surface, Plain: strings.TrimSpace(plainOf(views, s))})
 			}
 			if s.Type.keying() == byDigits {
-				found[at].CardsInside = withCardsStartingIn(found[at].CardsInside, seg.Text, s, cards)
+				found[at].NumbersInside = withNumbersInside(found[at].NumbersInside, s, numbers)
+				continue
+			}
+			if short(surface) {
+				found[at].keepBeside(neighboursWhereWordMayEnd(seg.Text, s, surface))
 			}
 		}
+	}
+	return withoutPlainOfAnother(found, seen)
+}
+
+func withoutPlainOfAnother(found []entity, seen map[string]int) []entity {
+	for i := range found {
+		e := &found[i]
+		if e.Plain == "" {
+			continue
+		}
+		id := e.Type.identity(e.Plain)
+		if _, ok := seen[id]; ok || e.Type.key(e.Plain) == "" {
+			e.Plain = ""
+			continue
+		}
+		seen[id] = i
 	}
 	return found
 }
 
-func withCardsStartingIn(have []string, text string, s Span, cards []Span) []string {
-	from, _ := slices.BinarySearchFunc(cards, s.Start, func(c Span, start int) int { return c.Start - start })
-	for _, c := range cards[from:] {
-		if c.Start >= s.End {
+func withNumbersInside(have []string, s Span, numbers []printedNumber) []string {
+	from, _ := slices.BinarySearchFunc(numbers, s.Start, func(n printedNumber, start int) int { return n.start - start })
+	for _, n := range numbers[from:] {
+		if n.start >= s.End {
 			break
 		}
-		if digits := onlyDigits(text[c.Start:c.End]); !slices.Contains(have, digits) {
-			have = append(have, digits)
+		if n.end <= s.End && !slices.Contains(have, n.digits) {
+			have = append(have, n.digits)
 		}
 	}
 	return have
@@ -195,7 +223,10 @@ func nameParts(found []entity) (map[string]int, []string) {
 	owners := map[string][]int{}
 	var order []string
 	for i, e := range found {
-		words := nameWords(e)
+		var words []string
+		for _, s := range e.spellings() {
+			words = append(words, nameWords(e.Type, s)...)
+		}
 		if len(words) < 2 {
 			continue
 		}
@@ -221,12 +252,12 @@ func nameParts(found []entity) (map[string]int, []string) {
 	return parts, shared
 }
 
-func nameWords(e entity) []string {
-	if e.Type != Name {
+func nameWords(t Type, spelled string) []string {
+	if t != Name {
 		return nil
 	}
 	var words []string
-	for _, w := range strings.FieldsFunc(e.Value, func(r rune) bool { return unicode.IsSpace(r) || r == ',' }) {
+	for _, w := range strings.FieldsFunc(spelled, func(r rune) bool { return unicode.IsSpace(r) || r == ',' }) {
 		if w = strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && r != '-' && r != '\'' }); w != "" {
 			words = append(words, w)
 		}
@@ -236,7 +267,7 @@ func nameWords(e entity) []string {
 
 // wholePart is the longer name a one-word name is a part of, when exactly one name has that part.
 func wholePart(e entity, parts map[string]int) (int, bool) {
-	if words := nameWords(e); len(words) != 1 {
+	if words := nameWords(e.Type, e.Value); len(words) != 1 {
 		return 0, false
 	}
 	for _, w := range slices.Sorted(maps.Keys(parts)) {
@@ -249,7 +280,7 @@ func wholePart(e entity, parts map[string]int) (int, bool) {
 
 // sharedPart is the part two names share that a one-word name is.
 func sharedPart(e entity, shared []string) (string, bool) {
-	if words := nameWords(e); len(words) != 1 {
+	if words := nameWords(e.Type, e.Value); len(words) != 1 {
 		return "", false
 	}
 	for _, w := range shared {
@@ -304,11 +335,23 @@ func (v *Veil) Holds(text string) bool {
 		return false
 	}
 	for _, h := range v.match.find(text) {
-		if !v.insidePlaceholder(text, h) {
-			return true
+		if v.insidePlaceholder(text, h) {
+			continue
 		}
+		// why: a short detail left in doubt against a longer one ends its word once that is a placeholder, so only here does
+		// it look like one the rewrite missed.
+		if h.short && v.besidePlaceholder(text, h) {
+			continue
+		}
+		return true
 	}
 	return false
+}
+
+func (v *Veil) besidePlaceholder(text string, h match) bool {
+	return slices.ContainsFunc(v.entities, func(e entity) bool {
+		return strings.HasSuffix(text[:h.start], e.Placeholder) || strings.HasPrefix(text[h.end:], e.Placeholder)
+	})
 }
 
 func (v *Veil) insidePlaceholder(text string, h match) bool {

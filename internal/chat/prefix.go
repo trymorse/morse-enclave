@@ -51,3 +51,25 @@ func writeSized(h hash.Hash, b []byte) {
 	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(b))))
 	h.Write(b)
 }
+
+const suffixBytesPerToken = 4
+
+// why: lower-bound token count for messages[from:] so a stopped reply extending a cached prefix
+// keeps its new suffix uncached and raises the prompt floor.
+func (r *Request) SuffixTokens(from, attachmentTokens int) int {
+	msgs, err := r.Messages()
+	if err != nil || from >= len(msgs) {
+		return 0
+	}
+	total := 0
+	for _, m := range msgs[from:] {
+		textBytes := m.TextBytes() + len(m.ToolCalls()) + len(m.ReplayedReasoning())
+		attachments := 0
+		for _, p := range m.Parts() {
+			n, _ := p.attachment()
+			attachments += n
+		}
+		total += max((textBytes+suffixBytesPerToken-1)/suffixBytesPerToken, 1) + attachments*attachmentTokens
+	}
+	return total
+}

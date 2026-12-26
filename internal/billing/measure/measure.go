@@ -27,31 +27,33 @@ func (c Cut) MarshalText() ([]byte, error) { return cutNames.MarshalText(c) }
 func (c *Cut) UnmarshalText(text []byte) error { return cutNames.UnmarshalText(c, text) }
 
 type Evidence struct {
-	Outcome             Outcome
-	Cut                 Cut
-	Unsent              bool
-	Upstream            chat.Usage
-	Counted             Counted
-	PromptBytes         int
-	Attachments         int
-	VideoClips          int
-	VideoTokensPerClip  int
-	PromptBound         int
-	Budgeted            bool
-	CachedByEarlierCall int
-	SealedWhole         bool
-	SealedHexBytes      int
-	Reply               Reply
-	Finish              chat.Finish
-	Unanswered          bool
-	Answer              Answer
-	ReasoningRequested  bool
-	HidesReasoning      bool
-	OutputLimit         int
-	ReplyBytesPerToken  float64
-	ReasoningCap        int
-	Thinking            ThinkingTime
-	ReasonedAgain       bool
+	Outcome               Outcome
+	Cut                   Cut
+	Unsent                bool
+	Upstream              chat.Usage
+	Counted               Counted
+	PromptBytes           int
+	Attachments           int
+	VideoClips            int
+	VideoTokensPerClip    int
+	PromptBound           int
+	Budgeted              bool
+	CachedByEarlierCall   int
+	EarlierPromptFloor    int
+	EarlierUncachedTokens int
+	SealedWhole           bool
+	SealedHexBytes        int
+	Reply                 Reply
+	Finish                chat.Finish
+	Unanswered            bool
+	Answer                Answer
+	ReasoningRequested    bool
+	HidesReasoning        bool
+	OutputLimit           int
+	ReplyBytesPerToken    float64
+	ReasoningCap          int
+	Thinking              ThinkingTime
+	ReasonedAgain         bool
 	// why: a host that generates past the limit it is sent may have written more than the client was shown by the time the
 	// worker ended the reply at OutputLimit, so the completion is billed at most OutputLimit, which the hold reserved.
 	AtLimit bool
@@ -246,7 +248,13 @@ func (e Evidence) Measure() Measurement {
 	if prompt.Method == MethodReported {
 		u.CachedPromptTokens, u.CacheWritePromptTokens = reported.CachedPromptTokens, reported.CacheWritePromptTokens
 	} else {
-		u.CachedPromptTokens = min(e.CachedByEarlierCall, u.PromptTokens)
+		if floor := e.EarlierPromptFloor; floor > 0 {
+			if e.PromptBound > 0 {
+				floor = min(floor, e.PromptBound)
+			}
+			u.PromptTokens = max(u.PromptTokens, floor)
+		}
+		u.CachedPromptTokens = min(e.CachedByEarlierCall, max(u.PromptTokens-e.EarlierUncachedTokens, 0))
 	}
 	if completion.Method == MethodReported {
 		u.ReasoningTokens = reported.ReasoningTokens

@@ -151,7 +151,7 @@ func (r *Relay) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 	if !c.Stream {
 		body, err := capped.ReadAll(body, MaxCompletionBody)
 		if err != nil {
-			return chat.Replied{}, err
+			return chat.Replied{Usage: usageOfCut(body, parseUsage)}, err
 		}
 		if !g.passes(body) {
 			return chat.Replied{}, chat.ErrUnsealedReply

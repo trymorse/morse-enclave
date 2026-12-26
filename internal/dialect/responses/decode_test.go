@@ -105,6 +105,9 @@ func TestFieldsMapOntoTheirChatFields(t *testing.T) {
 		{`"input":"hi"`, "messages", `[{"content":"hi","role":"user"}]`},
 		{`"input":[{"role":"user","content":"hi"}]`, "messages", `[{"content":"hi","role":"user"}]`},
 		{`"input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"low"}]}]`, "messages", `[{"content":[{"image_url":{"detail":"low","url":"data:image/png;base64,AAAA"},"type":"image_url"}],"role":"user"}]`},
+		{`"input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/jpeg;base64,/9j/"}]}]`, "messages", `[{"content":[{"image_url":{"url":"data:image/jpeg;base64,/9j/"},"type":"image_url"}],"role":"user"}]`},
+		{`"input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/webp;base64,UklG"}]}]`, "messages", `[{"content":[{"image_url":{"url":"data:image/webp;base64,UklG"},"type":"image_url"}],"role":"user"}]`},
+		{`"input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/gif;base64,R0lG"}]}]`, "messages", `[{"content":[{"image_url":{"url":"data:image/gif;base64,R0lG"},"type":"image_url"}],"role":"user"}]`},
 		{`"input":[{"type":"function_call","name":"f","arguments":"{}","call_id":"c"},{"type":"function_call_output","call_id":"c","output":"ok"}]`, "messages", `[{"content":null,"role":"assistant","tool_calls":[{"function":{"arguments":"{}","name":"f"},"id":"c","type":"function"}]},{"content":"ok","role":"tool","tool_call_id":"c"}]`},
 		{`"input":[{"type":"function_call","name":"f","arguments":"{}","call_id":"a"},{"type":"function_call_output","call_id":"a","output":"1"},{"type":"function_call","name":"f","arguments":"{}","call_id":"b"},{"type":"function_call_output","call_id":"b","output":"2"}]`, "messages",
 			`[{"content":null,"role":"assistant","tool_calls":[{"function":{"arguments":"{}","name":"f"},"id":"a","type":"function"}]},{"content":"1","role":"tool","tool_call_id":"a"},` +
@@ -174,6 +177,12 @@ func TestWhatMorseCannotServeIsRefusedNamingIt(t *testing.T) {
 		{`[{"type":"function_call_output","call_id":"c","output":[{"type":"input_file","file_data":"x"}]}]`, "input[0].output[0]", "input_file"},
 		{`[{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]`, "input[0].output[0].image_url", "linked by URL"},
 		{`[{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","file_id":"file_1"}]}]`, "input[0].output[0].file_id", "file_id"},
+		{`[{"role":"user","content":[{"type":"input_image","image_url":"data:video/mp4;base64,AAAA"}]}]`, "input[0].content[0].image_url", "video/mp4"},
+		{`[{"role":"user","content":[{"type":"input_image","image_url":"data:text/plain;base64,aGk="}]}]`, "input[0].content[0].image_url", "text/plain"},
+		{`[{"role":"user","content":[{"type":"input_image","image_url":"data:application/pdf;base64,JVBERg=="}]}]`, "input[0].content[0].image_url", "application/pdf"},
+		{`[{"role":"user","content":[{"type":"input_image","image_url":"data:image/svg+xml;base64,PHN2Zz4="}]}]`, "input[0].content[0].image_url", "image/svg+xml"},
+		{`[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png,raw-not-base64"}]}]`, "input[0].content[0].image_url", "not a supported image type"},
+		{`[{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","image_url":"data:video/mp4;base64,AAAA"}]}]`, "input[0].output[0].image_url", "video/mp4"},
 	} {
 		_, err := Decode([]byte(`{"model":"glm-5.3","input":`+c.input+`}`), knows("glm-5.3"))
 		var refusal apierr.Error

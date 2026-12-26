@@ -3,6 +3,7 @@
 package privacyveil
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -97,6 +98,8 @@ func (t Type) key(surface string) string {
 	return surface
 }
 
+func (t Type) identity(surface string) string { return fmt.Sprint(t.keying(), ":", t.key(surface)) }
+
 func fold(s string) string { return strings.Map(unicode.ToLower, s) }
 
 func onlyDigits(s string) string {
@@ -110,8 +113,6 @@ func onlyDigits(s string) string {
 
 func isDigit(r rune) bool { return '0' <= r && r <= '9' }
 
-// isWord is a letter, a digit, an underscore, or any byte of a multi-byte rune, so a value matches only where it
-// stands as its own word, and a user named Mark leaves mark_done alone.
 func isWord(b byte) bool {
 	return b == '_' || '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || b >= 0x80
 }
@@ -123,33 +124,44 @@ func bare(t Type, n int) string { return t.String() + "_" + strconv.Itoa(n) }
 // literals are the numbers already taken in text by a placeholder of each type, bracketed or bare, which a numbering
 // skips so a client's own [NAME_1] never stands for a value.
 func literals(text string, taken map[Type]map[int]bool) {
-	for i := 0; i < len(text); i++ {
-		if !isUpper(text[i]) || i > 0 && isWord(text[i-1]) {
-			continue
-		}
-		j := i
-		for j < len(text) && isUpper(text[j]) {
-			j++
-		}
-		t, ok := ParseType(text[i:j])
-		if !ok || j >= len(text) || text[j] != '_' {
-			i = j
-			continue
-		}
-		k := j + 1
-		for k < len(text) && isDigit(rune(text[k])) {
-			k++
-		}
-		if k > j+1 && (k == len(text) || !isWord(text[k])) {
-			if n, err := strconv.Atoi(text[j+1 : k]); err == nil && n > 0 {
-				if taken[t] == nil {
-					taken[t] = map[int]bool{}
-				}
+	for _, r := range viewsOf(text) {
+		for i := 0; i < len(r.text); i++ {
+			if !isUpper(r.text[i]) || i > 0 && isWord(r.text[i-1]) && !r.partedBefore(i) {
+				continue
+			}
+			t, n, end := r.literalAt(i)
+			if n > 0 && taken[t] == nil {
+				taken[t] = map[int]bool{}
+			}
+			if n > 0 {
 				taken[t][n] = true
 			}
+			i = end
 		}
-		i = k
 	}
+}
+
+func (v *view) literalAt(start int) (Type, int, int) {
+	end := start
+	for end < len(v.text) && isUpper(v.text[end]) {
+		end++
+	}
+	t, ok := ParseType(v.text[start:end])
+	if !ok || end >= len(v.text) || v.text[end] != '_' {
+		return t, 0, end
+	}
+	digits := end + 1
+	for end = digits; end < len(v.text) && isDigit(rune(v.text[end])); {
+		end++
+	}
+	if end < len(v.text) && isWord(v.text[end]) && !v.partedAfter(end) {
+		return t, 0, end
+	}
+	n, err := strconv.Atoi(v.text[digits:end])
+	if err != nil {
+		return t, 0, end
+	}
+	return t, n, end
 }
 
 func isUpper(b byte) bool { return 'A' <= b && b <= 'Z' }

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"morse/backend/internal/apierr"
+	"morse/backend/internal/dataurl"
 	"morse/backend/internal/dialect"
 )
 
@@ -291,8 +293,17 @@ func imageOf(p contentPart, at string) (dialect.ChatPart, error) {
 	switch {
 	case p.FileID != "":
 		return nil, unsupported(at+".file_id", "An image by file_id is not supported: Morse keeps no files. Attach the image as a base64 data URL in image_url.")
-	case !strings.HasPrefix(p.ImageURL, "data:"):
+	case !strings.HasPrefix(strings.ToLower(p.ImageURL), "data:"):
 		return nil, unsupported(at+".image_url", "An image linked by URL is not supported: attach the image as a base64 data URL.")
+	}
+	if mediaType, ok := dataurl.CheckImageDataURL(p.ImageURL); !ok {
+		what := "an unsupported or non-base64 data URL"
+		if mediaType != "" {
+			what = mediaType
+		}
+		param := at + ".image_url"
+		return nil, apierr.Invalid(400, "unsupported_input",
+			fmt.Sprintf("Image part %s carries %s, which is not a supported image type. Send a base64 data URL with image/png, image/jpeg, image/webp, or image/gif.", param, what)).Naming(param)
 	}
 	return dialect.ImagePart{URL: p.ImageURL, Detail: p.Detail}, nil
 }
