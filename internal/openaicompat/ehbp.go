@@ -43,6 +43,9 @@ func (s EHBPSender) Complete(ctx context.Context, body []byte, header http.Heade
 }
 
 func (s EHBPSender) open(ctx context.Context, body []byte, header http.Header) (*http.Response, io.Reader, error) {
+	if err := upstream.CheckEgress(ctx, body); err != nil {
+		return nil, nil, err
+	}
 	to, err := hpke.MLKEM768X25519().NewPublicKey(s.To)
 	if err != nil {
 		return nil, nil, err
@@ -67,7 +70,7 @@ func (s EHBPSender) open(ctx context.Context, body []byte, header http.Header) (
 		}
 		return plain
 	}
-	resp, err := e.Open(ctx, upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: wire})
+	resp, err := e.Open(upstream.WithoutEgress(ctx), upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: wire})
 	if err != nil {
 		return nil, nil, err
 	}

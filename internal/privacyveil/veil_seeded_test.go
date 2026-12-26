@@ -77,6 +77,137 @@ func TestSeededPrivacyVeilTypesValidationAndSpans(t *testing.T) {
 	_ = Validated("random 512447810 and 4111-1111-1111-1112 and 4111 1111-1111-1111")
 }
 
+func wantCardCovered(t *testing.T, before, card, after string) {
+	t.Helper()
+	text, start := before+card+after, len(before)
+	if found := Validated(text); !slices.ContainsFunc(found, func(s Span) bool {
+		return s.Type == Card && s.Start <= start && s.End >= start+len(card) && s.End-s.Start <= 76
+	}) {
+		t.Errorf("Validated(%q) = %+v, want the card %q covered by one span of at most four cards' digits", text, found, card)
+	}
+}
+
+func TestSeededPrivacyVeilFindsACardWhateverDigitsStandBesideIt(t *testing.T) {
+	t.Log("intent: a payment card number is found whatever digits stand beside it, in every pairing below (audit row B0315)")
+	cards := [][]string{
+		{"4111", "1111", "1111", "1111"},
+		{"4111111111111111"},
+		{"5555", "5555", "5555", "4444"},
+		{"3782", "822463", "10005"},
+		{"3056", "930902", "5904"},
+		{"4222", "2222", "2222", "2"},
+	}
+	before := []string{"", "12 ", "1-", "qty 12 ", "2024 ", "4000 ", "4111 ", "12/27 ", "3 4 5 ", "1234567890123456789 ", "555-0100 "}
+	after := []string{"", " 12/27", " 123", "-123", " 12 27 123", " 1111", " 4000 1234", "-1234567890123456789", " 1 2 3 4 5 6 7 8 9"}
+	tried := 0
+	for _, groups := range cards {
+		for _, sep := range []string{" ", "-"} {
+			card := strings.Join(groups, sep)
+			for _, b := range before {
+				for _, a := range after {
+					wantCardCovered(t, "pay "+b, card, a+" today")
+					tried++
+				}
+			}
+		}
+	}
+	t.Logf("%d texts tried", tried)
+	for _, text := range []string{
+		"order 4111-1111-1111-1112 12/27",
+		"scores 12 4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1",
+		"id 41111111111111111111",
+		"years 2019 2020 2021 2022 2023 2024",
+	} {
+		if found := Validated(text); len(found) != 0 {
+			t.Errorf("Validated(%q) = %+v, want nothing found", text, found)
+		}
+	}
+}
+
+func TestSeededPrivacyVeilTakesNoMoreThanTheCardFromTheDigitsBesideIt(t *testing.T) {
+	t.Log("intent: a card found beside other numbers leaves those numbers readable (audit row B0315)")
+	for text, want := range map[string][]string{
+		"pay 4111 1111 1111 1111 12/27 today":        {"4111 1111 1111 1111"},
+		"pay 4111 1111 1111 1111 123 today":          {"4111 1111 1111 1111"},
+		"qty 12 5555-5555-5555-4444 today":           {"5555-5555-5555-4444"},
+		"4111111111111111 and 3782-822463-10005":     {"4111111111111111", "3782-822463-10005"},
+		"4111 1111 1111 1111, then 4222 2222 2222 2": {"4111 1111 1111 1111", "4222 2222 2222 2"},
+	} {
+		var got []string
+		for _, s := range Validated(text) {
+			got = append(got, text[s.Start:s.End])
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("Validated(%q) found %q, want %q", text, got, want)
+		}
+	}
+}
+
+func validatedVeil(texts ...string) *Veil {
+	segments := make([]Segment, len(texts))
+	spans := make([][]Span, len(texts))
+	for i, text := range texts {
+		segments[i] = Segment{Text: text, Literal: true}
+		spans[i] = Validated(text)
+	}
+	return New(segments, spans)
+}
+
+func TestSeededPrivacyVeilHidesACardJoinedToItsCodeWhereverElseItIsWritten(t *testing.T) {
+	t.Log("intent: a payment card number is hidden however the chat writes it again (audit row B0315)")
+	// why: 4242 4242 4242 4242 and the same digits followed by 105 both pass the card check, so the two join.
+	v := validatedVeil("pay 4242 4242 4242 4242 105 today")
+	for _, again := range []string{"4242.4242.4242.4242", "4242424242424242", "4242-4242-4242-4242"} {
+		if got := v.Substitute("card " + again + " again"); got != "card [CARD_1] again" {
+			t.Errorf("Substitute(%q) = %q, want it hidden", again, got)
+		}
+		if !v.Holds("card " + again + " again") {
+			t.Errorf("Holds(%q) = false, want the last check to find it", again)
+		}
+	}
+}
+
+func TestSeededPrivacyVeilBoundsTheSpanAChainOfCardsMakes(t *testing.T) {
+	t.Log("intent: one chat of repeated digits cannot hold a server core, and no digit of a card in it is sent (audit row B0315)")
+	text := strings.Repeat("4242 ", 50<<10)
+	end := 0
+	for _, s := range Validated(text) {
+		if s.End-s.Start > 76 {
+			t.Fatalf("a span of %d bytes, want at most 76", s.End-s.Start)
+		}
+		if strings.Trim(text[end:s.Start], " ") != "" {
+			t.Fatalf("%q before byte %d is left uncovered", text[end:s.Start], s.Start)
+		}
+		end = s.End
+	}
+	if strings.TrimSpace(text[end:]) != "" {
+		t.Fatalf("%q at the end is left uncovered", text[end:])
+	}
+}
+
+func TestSeededPrivacyVeilSendsNoGroupOfAnyCardInAChain(t *testing.T) {
+	t.Log("intent: every card in a run of cards and small numbers is hidden, in 300 seeded runs (audit row B0315)")
+	cards := [][]string{{"4111", "1111", "1111", "1111"}, {"5555", "5555", "5555", "4444"}, {"4242", "4242", "4242", "4242"}, {"3782", "822463", "10005"}}
+	for seed := range uint64(300) {
+		r := rand.New(rand.NewPCG(seed, 315))
+		var chain, hidden []string
+		for range 2 + r.IntN(12) {
+			card := cards[r.IntN(len(cards))]
+			chain, hidden = append(chain, card...), append(hidden, card...)
+			for range r.IntN(3) {
+				chain = append(chain, []string{"12", "2027", "901"}[r.IntN(3)])
+			}
+		}
+		text := strings.Join(chain, " ")
+		sent := validatedVeil(text).Substitute(text)
+		for _, group := range hidden {
+			if strings.Contains(sent, group) {
+				t.Fatalf("seed %d: %q is sent as %q, which still shows %s of a card", seed, text, sent, group)
+			}
+		}
+	}
+}
+
 func TestSeededPrivacyVeilSubstitutionAndReport(t *testing.T) {
 	v := seededVeilOf(
 		[]string{"[NAME_1] Jane Doe met John Doe and Jane. Ivy Stone."},
@@ -243,7 +374,7 @@ func TestSeededPrivacyVeilChecksSkipEachSettingTheSenderForwardsAsWritten(t *tes
 		`"presence_penalty":2000`, `"repetition_penalty":2000`, `"logit_bias":{"2000":-100}`, `"reasoning_effort":"2000"`,
 		`"parallel_tool_calls":2000`, `"stream":2000`, `"stream_options":{"include_usage":2000}`, `"store":2000`,
 		`"pod_only":2000`, `"provider":{"order":["Jane Doe"],"max_price":{"prompt":2000}}`,
-		`"prompt_cache_key":"Jane Doe 2000"`, `"cache_salt":"Jane Doe"`,
+		`"prompt_cache_key":"Jane Doe 2000"`, `"cache_salt":"Jane Doe"`, `"lane":"2000"`,
 		`"generationConfig":{"maxOutputTokens":2000,"candidateCount":2000,"seed":2000,"temperature":2000,"topP":2000,"topK":2000,"presencePenalty":2000,"frequencyPenalty":2000,"thinkingConfig":{"thinkingBudget":2000}}`,
 	} {
 		body := []byte("{" + veiledMessages + "," + setting + "}")

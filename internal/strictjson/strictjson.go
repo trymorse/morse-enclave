@@ -74,8 +74,21 @@ func Decode(body io.Reader, into map[string]any) error {
 }
 
 func UniqueKeys(data []byte) error {
+	return EachObject(data, func() func(string) error {
+		seen := map[string]bool{}
+		return func(key string) error {
+			if seen[key] {
+				return ErrDuplicateKey
+			}
+			seen[key] = true
+			return nil
+		}
+	})
+}
+
+func EachObject(data []byte, checkOfEachObject func() func(keyAsWritten string) error) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := uniqueKeys(dec); err != nil {
+	if err := eachObject(dec, checkOfEachObject); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -84,31 +97,34 @@ func UniqueKeys(data []byte) error {
 	return nil
 }
 
-func uniqueKeys(dec *json.Decoder) error {
+func eachMember(dec *json.Decoder, check func(string) error, checkOfEachObject func() func(keyAsWritten string) error) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	key, _ := tok.(string)
+	if err := check(key); err != nil {
+		return err
+	}
+	return eachObject(dec, checkOfEachObject)
+}
+
+func eachObject(dec *json.Decoder, checkOfEachObject func() func(keyAsWritten string) error) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return err
 	}
 	switch tok {
 	case json.Delim('{'):
-		seen := map[string]bool{}
+		check := checkOfEachObject()
 		for dec.More() {
-			tok, err := dec.Token()
-			if err != nil {
-				return err
-			}
-			key, _ := tok.(string)
-			if seen[key] {
-				return ErrDuplicateKey
-			}
-			seen[key] = true
-			if err := uniqueKeys(dec); err != nil {
+			if err := eachMember(dec, check, checkOfEachObject); err != nil {
 				return err
 			}
 		}
 	case json.Delim('['):
 		for dec.More() {
-			if err := uniqueKeys(dec); err != nil {
+			if err := eachObject(dec, checkOfEachObject); err != nil {
 				return err
 			}
 		}

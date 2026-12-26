@@ -251,11 +251,7 @@ func (d deployerVariables) check(n *yaml.Node, path []string) error {
 			item = resolve(item)
 			at := slices.Concat(path, []string{strconv.Itoa(i)})
 			if data && item.Kind == yaml.ScalarNode {
-				literal := len(item.Value)
-				if name, _, ok := strings.Cut(item.Value, "="); ok {
-					literal = len(name)
-				}
-				if err := d.checkScalar(at, item.Value, literal); err != nil {
+				if err := d.checkListed(at, item.Value); err != nil {
 					return err
 				}
 				continue
@@ -286,8 +282,13 @@ func (d deployerVariables) check(n *yaml.Node, path []string) error {
 			if err := d.check(k, at); err != nil {
 				return err
 			}
-			if data && v.Kind == yaml.ScalarNode {
+			if data && v.Kind == yaml.ScalarNode && !setsCode(path, k.Value) {
 				continue
+			}
+			if setsCode(path, k.Value) && v.Tag == "!!null" {
+				if err := d.checkPassedThrough(at, k.Value); err != nil {
+					return err
+				}
 			}
 			if err := d.check(v, at); err != nil {
 				return err
@@ -295,6 +296,33 @@ func (d deployerVariables) check(n *yaml.Node, path []string) error {
 		}
 	case yaml.ScalarNode:
 		return d.checkScalar(path, n.Value, len(n.Value))
+	}
+	return nil
+}
+
+// why: the program or its loader takes code from these variables, so a deployer value there runs what no pin measured.
+func setsCode(path []string, name string) bool {
+	return holdsDeployerData(path) && path[2] == "environment" && runsCode(name)
+}
+
+func (d deployerVariables) checkListed(at []string, entry string) error {
+	name, _, assigned := strings.Cut(entry, "=")
+	switch code := setsCode(at[:len(at)-1], name); {
+	case !assigned && code:
+		if err := d.checkScalar(at, entry, len(entry)); err != nil {
+			return err
+		}
+		return d.checkPassedThrough(at, name)
+	case !assigned || code:
+		return d.checkScalar(at, entry, len(entry))
+	}
+	return d.checkScalar(at, entry, len(name))
+}
+
+// why: compose gives a variable named without a value the deployer's own value for it.
+func (d deployerVariables) checkPassedThrough(at []string, name string) error {
+	if slices.Contains(d.listed, name) {
+		return fmt.Errorf("%s passes %s through, and allowed_envs lets the deployer set it", strings.Join(at, "."), name)
 	}
 	return nil
 }

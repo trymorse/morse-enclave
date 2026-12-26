@@ -22,6 +22,7 @@ var settingKeys = map[string]bool{
 	"temperature": true, "top_p": true, "top_k": true, "min_p": true, "frequency_penalty": true, "presence_penalty": true,
 	"repetition_penalty": true, "logit_bias": true, "reasoning_effort": true, "parallel_tool_calls": true, "stream": true,
 	"stream_options": true, "store": true, "pod_only": true, "provider": true, "prompt_cache_key": true, "cache_salt": true,
+	"lane": true,
 }
 
 // why: Gemini puts its settings in generationConfig (https://ai.google.dev/api/generate-content#generationconfig).

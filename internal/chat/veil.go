@@ -231,17 +231,16 @@ func (r *Request) rewrite(veil func(role, s string) string, bound func(string) s
 }
 
 func veiledContent(content json.RawMessage, veil func(string) string) (json.RawMessage, error) {
-	var text string
-	if json.Unmarshal(content, &text) == nil {
-		return marshalString(veil(text)), nil
+	if out, ok := veiledString(content, veil); ok {
+		return out, nil
 	}
 	var parts []json.RawMessage
 	if err := json.Unmarshal(content, &parts); err != nil {
 		return nil, errMalformedMessages
 	}
 	for i, raw := range parts {
-		if json.Unmarshal(raw, &text) == nil {
-			parts[i] = marshalString(veil(text))
+		if out, ok := veiledString(raw, veil); ok {
+			parts[i] = out
 			continue
 		}
 		var fields map[string]json.RawMessage
@@ -249,20 +248,34 @@ func veiledContent(content json.RawMessage, veil func(string) string) (json.RawM
 			return nil, errMalformedMessages
 		}
 		for _, key := range []string{"text", "refusal"} {
-			if json.Unmarshal(fields[key], &text) == nil {
-				fields[key] = marshalString(veil(text))
+			if out, ok := veiledString(fields[key], veil); ok {
+				fields[key] = out
 			}
 		}
 		if file, ok := fields["file"]; ok {
 			var f map[string]json.RawMessage
-			if json.Unmarshal(file, &f) == nil && json.Unmarshal(f["filename"], &text) == nil {
-				f["filename"] = marshalString(veil(text))
-				fields["file"] = encodeObject(f)
+			if json.Unmarshal(file, &f) == nil {
+				if out, ok := veiledString(f["filename"], veil); ok {
+					f["filename"] = out
+					fields["file"] = encodeObject(f)
+				}
 			}
 		}
 		parts[i] = encodeObject(fields)
 	}
 	return json.Marshal(parts)
+}
+
+// why: a null holds no text and stays null, or the vendor would be sent an empty string the caller never wrote.
+func veiledString(raw json.RawMessage, veil func(string) string) (json.RawMessage, bool) {
+	var text *string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return nil, false
+	}
+	if text == nil {
+		return raw, true
+	}
+	return marshalString(veil(*text)), true
 }
 
 func veiledArguments(arguments string, veil func(string) string) string {

@@ -8,7 +8,8 @@ import (
 var (
 	ssnShape    = regexp.MustCompile(`\d{3}[- ]\d{2}[- ]\d{4}`)
 	bareSSN     = regexp.MustCompile(`\d{9}`)
-	cardShape   = regexp.MustCompile(`\d(?:[ -]?\d){11,18}`)
+	digitRun    = regexp.MustCompile(`\d+(?:[ -]\d+)*`)
+	digitGroup  = regexp.MustCompile(`\d+`)
 	ssnContext  = []string{"ssn", "social security"}
 	contextBack = 40
 )
@@ -28,30 +29,68 @@ func Validated(text string) []Span {
 			spans = append(spans, Span{Start: at[0], End: at[1], Type: SSN})
 		}
 	}
-	for _, at := range cardShape.FindAllStringIndex(text, -1) {
-		if end, ok := cardEnd(text, at[0], at[1]); ok {
-			spans = append(spans, Span{Start: at[0], End: end, Type: Card})
-		}
-	}
-	return spans
+	return append(spans, joinCards(text, cardNumbers(text))...)
 }
 
-// cardEnd is where a valid card number that opens text[start:end] ends: the whole run, or a run cut back by whole
-// groups, since a card is often followed by its expiry or another number.
-func cardEnd(text string, start, end int) (int, bool) {
-	if start > 0 && isDigit(rune(text[start-1])) {
-		return 0, false
-	}
-	s := text[start:end]
-	if !consistentGroups(s) {
-		return 0, false
-	}
-	for cut := len(s); cut > 0; cut = strings.LastIndexAny(s[:cut], " -") {
-		if (start+cut == len(text) || !isDigit(rune(text[start+cut]))) && validCard(onlyDigits(s[:cut])) {
-			return start + cut, true
+const (
+	longestCard = 19
+	// why: cards are printed in groups of four or more digits but for the last, so only such groups are read as a card
+	// inside a longer run; a list of small numbers would otherwise be taken for cards.
+	printedGroup = 4
+	// why: every digit group is searched against each found number whole, so a long run of cards joined into one number
+	// would cost the square of its length.
+	longestJoined = 4 * longestCard
+)
+
+func cardNumbers(text string) []Span {
+	var cards []Span
+	for _, at := range digitRun.FindAllStringIndex(text, -1) {
+		run := text[at[0]:at[1]]
+		groups := digitGroup.FindAllStringIndex(run, -1)
+		for first := range groups {
+			cards = append(cards, cardsFrom(run, groups[first:], at[0], first == 0)...)
 		}
 	}
-	return 0, false
+	return cards
+}
+
+func cardsFrom(run string, groups [][]int, offset int, opensRun bool) []Span {
+	var cards []Span
+	start := groups[0][0]
+	for _, at := range groups {
+		s := run[start:at[1]]
+		digits := onlyDigits(s)
+		if len(digits) > longestCard || !consistentGroups(s) {
+			break
+		}
+		if validCard(digits) {
+			cards = append(cards, Span{Start: offset + start, End: offset + at[1], Type: Card})
+		}
+		if !opensRun && at[1]-at[0] < printedGroup {
+			break
+		}
+	}
+	return cards
+}
+
+func joinCards(text string, cards []Span) []Span {
+	var joined []Span
+	for _, card := range cards {
+		if len(joined) == 0 || card.Start >= joined[len(joined)-1].End {
+			joined = append(joined, card)
+			continue
+		}
+		last := &joined[len(joined)-1]
+		end := max(last.End, card.End)
+		if end-last.Start <= longestJoined {
+			last.End = end
+			continue
+		}
+		cutHere := strings.TrimRight(text[last.Start:card.Start], " -")
+		last.End = last.Start + len(cutHere)
+		joined = append(joined, Span{Start: card.Start, End: end, Type: Card})
+	}
+	return joined
 }
 
 // bounded is a number that no digit runs on into.

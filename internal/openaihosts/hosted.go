@@ -10,6 +10,7 @@ import (
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/health"
+	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/podstate"
 	"morse/backend/internal/upstream"
 )
@@ -78,7 +79,7 @@ func hostedRefusal(r upstream.Reply) error {
 		case "max_tokens_too_large":
 			return apierr.Invalid(400, "invalid_parameter", "max_tokens is above this model's output limit.").Naming("max_tokens")
 		case "too_many_tools":
-			return apierr.Invalid(400, "invalid_request", "This model takes at most 512 tools in one request. Send fewer tools.").Naming("tools")
+			return openaicompat.ErrTooManyHostedTools
 		case "invalid_response_schema":
 			return apierr.Invalid(400, "invalid_request", "This model could not compile the response_format schema: it must be a JSON Schema object (draft 2020-12) whose references stay inside it.").Naming("response_format")
 		case "schema_over_limit":

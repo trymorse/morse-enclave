@@ -104,7 +104,22 @@ func FunctionToolsTextAndImages(call chat.Call) error {
 	return nil
 }
 
+// why: modelhost refuses more than 512 tools before checking schemas; checking the same limit here bounds one chat
+// request to 513 schemas and returns the same refusal without calling the GPU host.
+const MaxHostedTools = 512
+
+var ErrTooManyHostedTools = apierr.Invalid(400, "invalid_request", "This model takes at most 512 tools in one request. Send fewer tools.").Naming("tools")
+
 func SchemasWithinCaps(call chat.Call) error {
+	var tools []struct {
+		Function struct {
+			Parameters json.RawMessage `json:"parameters"`
+		} `json:"function"`
+	}
+	hasTools := call.Decode("tools", &tools) == nil
+	if hasTools && len(tools) > MaxHostedTools {
+		return ErrTooManyHostedTools
+	}
 	var format struct {
 		Schema struct {
 			Schema json.RawMessage `json:"schema"`
@@ -115,12 +130,7 @@ func SchemasWithinCaps(call chat.Call) error {
 			return err
 		}
 	}
-	var tools []struct {
-		Function struct {
-			Parameters json.RawMessage `json:"parameters"`
-		} `json:"function"`
-	}
-	if call.Decode("tools", &tools) != nil {
+	if !hasTools {
 		return nil
 	}
 	for i, tool := range tools {

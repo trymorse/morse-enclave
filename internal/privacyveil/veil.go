@@ -28,6 +28,7 @@ type entity struct {
 	Placeholder string
 	Bare        string
 	Value       string
+	CardsInside []string
 }
 
 // Entity is one detail and its placeholder, as a report lists it.
@@ -100,6 +101,12 @@ func New(segments []Segment, spans [][]Span) *Veil {
 	for _, w := range shared {
 		keys = append(keys, key{text: w, how: byBytes, entity: sharedIndex[w]})
 	}
+	// why: the first key of a number keeps it, so these come last and a card found by itself keeps its own placeholder.
+	for i, e := range found {
+		for _, card := range e.CardsInside {
+			keys = append(keys, key{text: card, how: byDigits, entity: index[i]})
+		}
+	}
 	next := map[Type]int{}
 	for i := range v.entities {
 		e := &v.entities[i]
@@ -134,13 +141,17 @@ func urlForms(e entity) []string {
 // detected is each distinct detail in the spans, in the order it first appears, keyed as its type keys it.
 func detected(segments []Segment, spans [][]Span) []entity {
 	var found []entity
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for i, seg := range segments {
 		if i >= len(spans) {
 			break
 		}
 		list := slices.Clone(spans[i])
 		slices.SortStableFunc(list, func(a, b Span) int { return a.Start - b.Start })
+		var cards []Span
+		if slices.ContainsFunc(list, func(s Span) bool { return s.Type.keying() == byDigits }) {
+			cards = cardNumbers(seg.Text)
+		}
 		for _, s := range list {
 			if !validSpan(seg.Text, s) {
 				continue
@@ -148,14 +159,34 @@ func detected(segments []Segment, spans [][]Span) []entity {
 			surface := strings.TrimSpace(seg.Text[s.Start:s.End])
 			k := s.Type.key(surface)
 			id := fmt.Sprint(s.Type.keying(), ":", k)
-			if k == "" || seen[id] {
+			if k == "" {
 				continue
 			}
-			seen[id] = true
-			found = append(found, entity{Type: s.Type, Value: surface})
+			at, again := seen[id]
+			if !again {
+				at = len(found)
+				seen[id] = at
+				found = append(found, entity{Type: s.Type, Value: surface})
+			}
+			if s.Type.keying() == byDigits {
+				found[at].CardsInside = withCardsStartingIn(found[at].CardsInside, seg.Text, s, cards)
+			}
 		}
 	}
 	return found
+}
+
+func withCardsStartingIn(have []string, text string, s Span, cards []Span) []string {
+	from, _ := slices.BinarySearchFunc(cards, s.Start, func(c Span, start int) int { return c.Start - start })
+	for _, c := range cards[from:] {
+		if c.Start >= s.End {
+			break
+		}
+		if digits := onlyDigits(text[c.Start:c.End]); !slices.Contains(have, digits) {
+			have = append(have, digits)
+		}
+	}
+	return have
 }
 
 // nameParts finds the whole-word parts of each name of more than one word: those that one name alone has, mapped to

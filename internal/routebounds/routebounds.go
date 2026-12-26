@@ -8,8 +8,10 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode"
 
 	"morse/backend/internal/catalog"
+	"morse/backend/internal/strictjson"
 )
 
 type Rule uint8
@@ -90,6 +92,49 @@ func stringsAt(v any, key string, into *[]string) {
 	}
 }
 
+// why: encoding/json's own folding, by which the routes loader matches a key to a field whatever its case or Unicode
+// spelling, such as baſe_url to base_url.
+func folded(key string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, key)
+}
+
+var readKeys = func() map[string]string {
+	keys := map[string]string{}
+	for _, key := range append([]string{"models", "id", "endpoints", "tier", "retention"}, ValueKeys[:]...) {
+		keys[folded(key)] = key
+	}
+	return keys
+}()
+
+// why: the loader takes the last of several keys it folds together, so a key this reader would miss, or two it cannot
+// tell apart, refuses the whole file.
+func refuseAliases(routes []byte) error {
+	return strictjson.EachObject(routes, func() func(string) error {
+		seen := map[string]string{}
+		return func(key string) error { return refuseAlias(seen, key) }
+	})
+}
+
+func refuseAlias(seen map[string]string, key string) error {
+	reads := folded(key)
+	if first, twice := seen[reads]; twice {
+		return fmt.Errorf("an object holds both %q and %q, which the loader reads as one key", first, key)
+	}
+	seen[reads] = key
+	if want, read := readKeys[reads]; read && key != want {
+		return fmt.Errorf("the key %q reads as %q to the loader", key, want)
+	}
+	return nil
+}
+
 func claimOf(object map[string]any) claim {
 	var c claim
 	if name, ok := object["tier"].(string); ok {
@@ -123,6 +168,9 @@ func decode(raw []byte, into any) error {
 func Read(routes []byte) (Table, error) {
 	var whole any
 	if err := decode(routes, &whole); err != nil {
+		return Table{}, err
+	}
+	if err := refuseAliases(routes); err != nil {
 		return Table{}, err
 	}
 	var file struct {

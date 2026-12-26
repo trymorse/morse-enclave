@@ -166,7 +166,7 @@ func (r *Relay) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 			return chat.Replied{Usage: usage, UnknownFields: g.unknown}, err
 		}
 		if err := write(body, body); err != nil {
-			return chat.Replied{}, err
+			return chat.Replied{Usage: usage, UnknownFields: g.unknown}, err
 		}
 		return chat.Replied{Usage: usage, UnknownFields: g.unknown, Prove: r.proof(resp.Header, peek.ID, read)}, nil
 	}

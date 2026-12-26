@@ -63,3 +63,25 @@ func checkSeededBreachKinds(t *testing.T, boot Table, rng *rand.Rand) {
 		}
 	}
 }
+
+func TestSeededAKeyTheLoaderFoldsOntoAnotherRefusesTheFile(t *testing.T) {
+	t.Log("intent: Breaches never misses a key the routes loader reads, whatever its spelling (audit row B0327)")
+	const clean = `{"models":[{"id":"m/a","endpoints":[{"id":"e1","provider":"p1","api_key_env":"K1","base_url":"https://h1.example","tier":"private","retention":"vendor"}]}]}`
+	if _, err := Read([]byte(clean)); err != nil {
+		t.Fatalf("the file with every key spelled as written: %v", err)
+	}
+	for key, aliases := range map[string][]string{
+		"base_url": {"ba\u017fe_url", `ba\u017fe_url`, "BASE_URL", "Base_url"}, "api_key_env": {"api_\u212aey_env", "Api_Key_Env"},
+		"provider": {"Provider"}, "retention": {"Retention"}, "tier": {"TIER"}, "endpoints": {"endpoint\u017f"}, "models": {"model\u017f"}, "id": {"ID"},
+	} {
+		written := []string{`"` + key + `":null,"` + key + `":`}
+		for _, alias := range aliases {
+			written = append(written, `"`+alias+`":null,"`+key+`":`, `"`+key+`":null,"`+alias+`":`, `"`+alias+`":`)
+		}
+		for _, keys := range written {
+			if _, err := Read([]byte(strings.Replace(clean, `"`+key+`":`, keys, 1))); err == nil {
+				t.Errorf("%s in place of %q: the file was read, want it refused", keys, key)
+			}
+		}
+	}
+}
