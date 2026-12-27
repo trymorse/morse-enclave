@@ -22,6 +22,7 @@ const (
 	HeaderLegacy     = "X-Signing-Algo"
 	HeaderApplied    = "X-E2EE-Applied"
 	HeaderAlgo       = "X-E2EE-Algo"
+	HeaderError      = "X-E2EE-Error"
 	HeaderPrompt     = "X-E2EE-Prompt"
 	PromptToClient   = "client"
 	Version          = "2"

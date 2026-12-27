@@ -52,4 +52,8 @@ func (s State) TakesLane() bool { return slices.Contains(s.AcceptedBodyFields, "
 
 func (s State) TakesYieldsSlot() bool { return slices.Contains(s.AcceptedBodyFields, "yields_slot") }
 
+func (s State) TakesCostAwareHandBack() bool {
+	return slices.Contains(s.AcceptedBodyFields, "cost_aware_handback")
+}
+
 var ErrSlotRefused = errors.New("pod slot refused the call unsent")

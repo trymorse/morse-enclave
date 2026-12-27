@@ -329,9 +329,12 @@ type ChatGrant struct {
 	PodScheduling PodGrant                      `json:",omitzero"`
 	// why: tells the GPU host this chat may be turned away for the slots it keeps for Abliterated, since the next
 	// endpoint takes it. It is no PodGrant field because a non-zero PodGrant stops a silent try from being raced.
-	YieldsSlot bool           `json:",omitempty"`
-	KeyPrice   *money.Price   `json:",omitempty"`
-	VeilPrice  money.VeilRate `json:",omitempty"`
+	YieldsSlot bool `json:",omitempty"`
+	// why: tells the GPU host it may keep large warm-prefix Abliterated prompts ahead of small or cold calls under
+	// pressure, since Lyber is ready behind it. Kept outside PodGrant for the same race reason as YieldsSlot.
+	CostAwareHandBack bool           `json:",omitempty"`
+	KeyPrice          *money.Price   `json:",omitempty"`
+	VeilPrice         money.VeilRate `json:",omitempty"`
 	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post
 	// reach a vendor at most once; a worker that does not allow it refuses the post rather than run it without the cap.
 	OneAttempt     bool `json:",omitempty"`
