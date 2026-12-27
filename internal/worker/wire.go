@@ -16,6 +16,7 @@ import (
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/enum"
+	"morse/backend/internal/photos"
 	"morse/backend/internal/seal"
 	"morse/backend/internal/taskseal"
 	"morse/backend/internal/worker/taskrun"
@@ -276,6 +277,33 @@ type castSynced struct {
 	Digest string `json:"digest"`
 }
 
+type photoWire struct {
+	ID   string `json:"id"`
+	Size int    `json:"size"`
+}
+
+func photosOnWire(copies []photos.Copy) (named []photoWire, size int) {
+	for _, c := range copies {
+		named = append(named, photoWire{ID: c.ID.Encode(), Size: len(c.Sealed)})
+		size += len(c.Sealed)
+	}
+	return named, size
+}
+
+func photosOffWire(body []byte, named []photoWire) (sealed []byte, copies []photos.Copy, ok bool) {
+	at := len(body)
+	copies = make([]photos.Copy, len(named))
+	for n, p := range slices.Backward(named) {
+		id, valid := photos.ParseID(p.ID)
+		if !valid || p.Size <= 0 || p.Size > at {
+			return nil, nil, false
+		}
+		copies[n] = photos.Copy{ID: id, Sealed: body[at-p.Size : at : at]}
+		at -= p.Size
+	}
+	return body[:at:at], copies, true
+}
+
 type openingWire struct {
 	CastDigest     string            `json:"cast_digest,omitempty"`
 	Prompts        []chat.PromptHash `json:"prompts,omitempty"`
@@ -299,7 +327,9 @@ type openingWire struct {
 	Replacements map[string]string `json:"replacements,omitempty"`
 	Reopenable   bool              `json:"reopenable,omitempty"`
 	Serves       []string          `json:"serves,omitzero"`
-	keyFloor     catalog.Tier
+	// why: no WireVersion bump: a worker from before this field reads the copies as part of the sealed body, which then does not open, and it would refuse the head's photos flag anyway.
+	Photos   []photoWire `json:"photos,omitempty"`
+	keyFloor catalog.Tier
 }
 
 func encodeOpeningWire(header http.Header, c chat.Cast, o openingWire, keyFloor catalog.Tier) {

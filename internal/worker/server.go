@@ -207,7 +207,12 @@ func (s *Server) openSealed(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, apierr.ErrRequestTooLarge)
 		return
 	}
-	opened, err := s.inner.OpenSealed(r.Context(), SealedOpening{Body: body, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, Ultra1214Cutover: o.Ultra1214Cutover, Replacements: o.Replacements, Reopenable: wire.Reopenable, Serves: wire.Serves})
+	sealed, copies, ok := photosOffWire(body, wire.Photos)
+	if !ok {
+		apierr.WriteError(w, apierr.ErrInvalidBody)
+		return
+	}
+	opened, err := s.inner.OpenSealed(r.Context(), SealedOpening{Body: sealed, Photos: copies, Cast: o.Cast, Framing: o.Framing, KeyCaller: o.KeyCaller, KeyFloor: o.KeyFloor, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, PrivacyVeil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, Ultra1214Cutover: o.Ultra1214Cutover, Replacements: o.Replacements, Reopenable: wire.Reopenable, Serves: wire.Serves})
 	s.writeSealedAdmission(w, r, opened, err, timed.took(began))
 }
 

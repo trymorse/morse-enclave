@@ -244,13 +244,15 @@ func (c *Client) callOpen(ctx context.Context, req *http.Request) ([]byte, http.
 func (c *Client) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmission, error) {
 	for attempt := range 2 {
 		cast, castDigest := c.prepareCast(ctx, o.Cast, true)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/open-sealed", bytes.NewReader(o.Body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/open-sealed", sealedWithPhotos(o))
 		if err != nil {
 			return SealedAdmission{}, err
 		}
+		named, size := photosOnWire(o.Photos)
+		req.ContentLength = int64(len(o.Body) + size)
 		req.Header.Set("Content-Type", seal.ContentType)
 		req.Header.Set(headerWire, strconv.Itoa(WireVersion))
-		encodeOpeningWire(req.Header, cast, openingWire{CastDigest: castDigest, Launch: o.Launch, Own: o.Own, Writing: o.Writing, KeyCaller: o.KeyCaller, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, Veil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, Ultra1214Cutover: o.Ultra1214Cutover, Replacements: o.Replacements, Reopenable: o.Reopenable, Serves: o.Serves}, o.KeyFloor)
+		encodeOpeningWire(req.Header, cast, openingWire{CastDigest: castDigest, Launch: o.Launch, Own: o.Own, Writing: o.Writing, KeyCaller: o.KeyCaller, KeySettings: o.KeySettings, CallerHost: o.CallerHost, Country: o.Country, Veil: o.PrivacyVeil, PhalaE2EEV21: o.PhalaE2EEV21, ModelFallbacks: o.ModelFallbacks, UltraPodSettings: o.UltraPodSettings, Ultra1214Cutover: o.Ultra1214Cutover, Replacements: o.Replacements, Reopenable: o.Reopenable, Serves: o.Serves, Photos: named}, o.KeyFloor)
 		data, header, err := c.callOpen(ctx, req)
 		switch {
 		case err != nil:
@@ -271,6 +273,17 @@ func (c *Client) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmissi
 		return admissionOf(data)
 	}
 	return SealedAdmission{}, apierr.ErrUnavailable
+}
+
+func sealedWithPhotos(o SealedOpening) io.Reader {
+	if len(o.Photos) == 0 {
+		return bytes.NewReader(o.Body)
+	}
+	parts := []io.Reader{bytes.NewReader(o.Body)}
+	for _, c := range o.Photos {
+		parts = append(parts, bytes.NewReader(c.Sealed))
+	}
+	return io.MultiReader(parts...)
 }
 
 func (c *Client) ReopenSealed(ctx context.Context, h Handle, o SealedOpening) (SealedAdmission, error) {

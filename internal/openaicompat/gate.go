@@ -2,6 +2,7 @@ package openaicompat
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"regexp"
 	"slices"
@@ -194,6 +195,9 @@ func relayGated(body io.Reader, g *gate, write func(frame, event []byte) error, 
 		}
 		return nil
 	})
+	if failed := tap.failedUnsaid(); failed != nil && !errors.Is(err, chat.ErrUnsealedReply) {
+		return failed
+	}
 	if err == nil && !done {
 		return sse.ErrTruncated
 	}

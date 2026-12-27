@@ -112,7 +112,7 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	if err == nil {
 		delivered = len(imgs.List)
 	}
-	m := Measured{Served: err == nil, Delivered: delivered, Cost: imgs.Cost, Endpoint: o.endpoint, ResultRefused: cmp.Or(imgs.Refused, health.WhyRefused(err))}
+	m := Measured{Served: err == nil, Delivered: delivered, Cost: imgs.Cost, Endpoint: o.endpoint, ResultRefused: cmp.Or(imgs.Refused, health.WhyRefused(err)), PromptCheck: measuredDown(err)}
 	end := endingOf(o.cuts.client, nil, nil)
 	cutForCaller := end == cutByClient && cancels
 	if end != cutByClient {

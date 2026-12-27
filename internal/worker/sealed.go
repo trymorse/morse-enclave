@@ -29,6 +29,7 @@ import (
 	"morse/backend/internal/lookup"
 	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/nitro/verify"
+	"morse/backend/internal/photos"
 	"morse/backend/internal/plugins"
 	"morse/backend/internal/research"
 	"morse/backend/internal/seal"
@@ -52,6 +53,7 @@ var (
 	ErrSealedInvalid     = apierr.Invalid(http.StatusBadRequest, "sealed_invalid", "The sealed request does not open, or its inner request is not one the proxy serves sealed.")
 	errSealedStale       = apierr.Invalid(http.StatusBadRequest, "sealed_stale", "The sealed request's ts is more than 120 seconds from the proxy's clock, which proxy_time gives, or before the proxy started.")
 	errSealedReplay      = apierr.Invalid(http.StatusBadRequest, "sealed_replay", "This sealed request was opened before.")
+	errPhotosGone        = apierr.Invalid(http.StatusConflict, "photos_gone", "A photo this message names is no longer held, or does not open. Send the message again with its photos inside.")
 	errSealedUnavailable = apierr.Error{Status: http.StatusServiceUnavailable, Type: "server_error", Code: "sealed_unavailable", Message: "This proxy holds no sealing key."}
 )
 
@@ -121,6 +123,7 @@ type SealedOpening struct {
 	Ultra1214Cutover bool
 	Replacements     map[string]string
 	Reopenable       bool
+	Photos           []photos.Copy
 	// why: nil is a relay that serves every sealed route, as one that sends no list does; an empty list serves none.
 	Serves []string
 }
@@ -250,6 +253,11 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 		}
 		return refuse(ErrSealedInvalid.Envelope(), ErrSealedInvalid.Status)
 	}
+	if req.Photos {
+		if err := rebuildPhotos(&req, pattern, o.Photos); err != nil {
+			return refuse(err.Envelope(), err.Status)
+		}
+	}
 	if limit, capped := SealedBodyCaps[pattern]; capped && len(req.Body) > limit {
 		return refuse(apierr.ErrRequestTooLarge.Envelope(), apierr.ErrRequestTooLarge.Status)
 	}
@@ -281,6 +289,21 @@ func (w *InProcess) OpenSealed(ctx context.Context, o SealedOpening) (SealedAdmi
 		return SealedAdmission{}, SealedRefusal{Reply: sealedReplyOf(req.CEK, refusal.Status, refusal.Envelope()), ReopenHandle: reopenHandle}
 	}
 	return SealedAdmission{Pattern: pattern, Admission: admitted}, nil
+}
+
+func rebuildPhotos(req *seal.Request, pattern string, copies []photos.Copy) *apierr.Error {
+	if pattern != ChatPattern {
+		return &ErrSealedInvalid
+	}
+	body, err := photos.Rebuild(req.Body, copies, seal.MaxBody)
+	switch {
+	case errors.Is(err, photos.ErrTooBig):
+		return &apierr.ErrRequestTooLarge
+	case err != nil:
+		return &errPhotosGone
+	}
+	req.Body = body
+	return nil
 }
 
 func (w *InProcess) ReopenSealed(ctx context.Context, h Handle, o SealedOpening) (SealedAdmission, error) {

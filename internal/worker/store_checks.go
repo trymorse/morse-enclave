@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -50,7 +49,7 @@ var (
 // and a refusal wins over an outage so a person is told to change what they sent rather than to try it again.
 func (w *InProcess) screenStore(ctx context.Context, kind promptcheck.Kind, words string, uploads []string) error {
 	if w.promptCheck == nil || w.promptCheck.Pictures == nil {
-		return apierr.ErrPromptCheckDown
+		return checkDown(promptcheck.ErrNotConfigured)
 	}
 	var wordsErr, uploadsErr error
 	var both sync.WaitGroup
@@ -61,10 +60,13 @@ func (w *InProcess) screenStore(ctx context.Context, kind promptcheck.Kind, word
 	})
 	both.Go(func() { uploadsErr = w.screenPictures(ctx, kind, uploads) })
 	both.Wait()
-	if wordsErr == nil || errors.Is(uploadsErr, apierr.ErrPictureRefused) && !errors.Is(wordsErr, apierr.ErrPromptRefused) {
+	switch {
+	case errors.Is(wordsErr, apierr.ErrPromptRefused):
+		return wordsErr
+	case errors.Is(uploadsErr, apierr.ErrPictureRefused):
 		return uploadsErr
 	}
-	return wordsErr
+	return gravest(wordsErr, uploadsErr)
 }
 
 // why: some image models draw what a negative prompt names, and one naming clothes asks for nudity as plainly as the
@@ -90,17 +92,15 @@ func (w *InProcess) screenPictures(ctx context.Context, kind promptcheck.Kind, p
 	}
 	c := w.promptCheck
 	if c == nil || c.Pictures == nil {
-		return apierr.ErrPromptCheckDown
+		return checkDown(promptcheck.ErrNotConfigured)
 	}
 	group, running := errgroup.WithContext(ctx)
 	group.SetLimit(picturesAtOnce)
-	var unjudged atomic.Pointer[error]
-	for _, picture := range pictures {
+	unjudged := make([]error, len(pictures))
+	for i, picture := range pictures {
 		group.Go(func() error {
 			refused, err := c.refusesPicture(running, picture)
-			if err != nil {
-				unjudged.Store(&err)
-			}
+			unjudged[i] = err
 			if refused {
 				return errPictureRefused
 			}
@@ -110,22 +110,19 @@ func (w *InProcess) screenPictures(ctx context.Context, kind promptcheck.Kind, p
 	if group.Wait() != nil {
 		return w.verdict(ctx, kind, true, nil, apierr.ErrPictureRefused)
 	}
-	if err := unjudged.Load(); err != nil {
-		return w.verdict(ctx, kind, false, *err, apierr.ErrPictureRefused)
-	}
-	return w.verdict(ctx, kind, false, nil, apierr.ErrPictureRefused)
+	return w.verdict(ctx, kind, false, gravest(unjudged...), apierr.ErrPictureRefused)
 }
 
 func (c *PromptCheck) refusesPicture(ctx context.Context, picture string) (bool, error) {
 	var err error
 	for attempt := range pictureCheckAttempts {
 		if ctx.Err() != nil {
-			return false, ctx.Err()
+			return false, cmp.Or(err, ctx.Err())
 		}
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return false, ctx.Err()
+				return false, err
 			case <-time.After(cmp.Or(c.Pause, pictureCheckPause)):
 			}
 		}
@@ -160,12 +157,12 @@ func (w *InProcess) sendCheckedClip(ctx context.Context, rw *replyWriter, g Vide
 	case media.Unjudged:
 	}
 	if w.promptCheck == nil {
-		return clipUnchecked(rw, apierr.ErrPromptCheckDown)
+		return clipUnchecked(rw, checkDown(promptcheck.ErrNotConfigured))
 	}
 	id := checkedClipID{route: g.Route, id: clip.id}
 	turn, err := w.clipPlaces.turn(checking, g.Holder, id, w.now)
 	if err != nil {
-		return clipUnchecked(rw, w.verdict(checking, promptcheck.Video, false, err, apierr.ErrPictureRefused))
+		return clipUnchecked(rw, w.verdict(checking, promptcheck.Video, false, promptcheck.ErrClipUnready, apierr.ErrPictureRefused))
 	}
 	switch turn {
 	case clipTurnPassed:
@@ -203,7 +200,7 @@ func (w *InProcess) checkedClip(ctx context.Context, body io.Reader) ([]byte, er
 		stills, err = clipframes.Stills(ctx, clip)
 	}
 	if err != nil {
-		return nil, w.verdict(ctx, promptcheck.Video, false, err, apierr.ErrPictureRefused)
+		return nil, w.verdict(ctx, promptcheck.Video, false, promptcheck.ErrClipUnready, apierr.ErrPictureRefused)
 	}
 	return clip, w.screenPictures(ctx, promptcheck.Video, stills)
 }
@@ -215,7 +212,7 @@ func clipUnchecked(rw *replyWriter, err error) Measured {
 		return Measured{Measurement: measure.Measurement{Outcome: measure.Rejected}}
 	case errors.Is(err, apierr.ErrPromptCheckDown):
 		apierr.WriteError(rw, errClipUnchecked)
-		return Measured{Measurement: measure.Measurement{Outcome: measure.Failed}}
+		return Measured{Measurement: measure.Measurement{Outcome: measure.Failed}, PromptCheck: measuredDown(err)}
 	}
 	apierr.WriteError(rw, errClipUnchecked)
 	return Measured{Measurement: measure.Measurement{Outcome: measure.Cancelled}}

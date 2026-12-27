@@ -28,6 +28,13 @@ func PriorRequestRefused(ctx context.Context) bool {
 
 type ErrorChunk struct{ Code ErrorCode }
 
+// why: MORS-8510. A vendor can open a reply and report an error before any text, so bytes may be out though the vendor
+// said nothing. Such a call is billed only the tokens the vendor reported, like one whose vendor sent only an error.
+type NothingSaid struct{ Err error }
+
+func (e NothingSaid) Error() string { return e.Err.Error() }
+func (e NothingSaid) Unwrap() error { return e.Err }
+
 func (e ErrorChunk) Error() string {
 	return "chat: the upstream stream carried an error chunk, code " + e.Code.String()
 }

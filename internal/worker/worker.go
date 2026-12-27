@@ -446,6 +446,7 @@ type Measured struct {
 	FailedOver   []Try               `json:",omitempty"`
 	VendorWait   time.Duration       `json:",omitempty"`
 	PrivacyVeil  *VeilMeasure        `json:",omitempty"`
+	PromptCheck  *promptcheck.Down   `json:",omitempty"`
 	Late         <-chan Try          `json:"-"`
 	Lingers      bool                `json:",omitempty"`
 	Counted      <-chan Count        `json:"-"`

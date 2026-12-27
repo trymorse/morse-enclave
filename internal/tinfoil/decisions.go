@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 
+	"morse/backend/internal/apierr"
+	"morse/backend/internal/capped"
 	"morse/backend/internal/charactercheck"
 	"morse/backend/internal/e2ee/ehbp"
 	"morse/backend/internal/promptcheck"
@@ -41,13 +42,17 @@ func NewPromptChecker(baseURL, apiKey, model string, pinned *http.Client, gate G
 }
 
 func refuseDecision(r upstream.Reply) error {
-	if r.Status == http.StatusUnprocessableEntity && bytes.Contains(r.Body, []byte(keyConfigProblem)) {
+	switch {
+	case r.Status == http.StatusUnprocessableEntity && bytes.Contains(r.Body, []byte(keyConfigProblem)):
 		return errKeyStale
-	}
-	if r.Status == http.StatusTooManyRequests {
+	case r.Status == http.StatusTooManyRequests:
 		return promptcheck.ErrBusy
+	case r.Status == http.StatusRequestTimeout:
+		return promptcheck.Down{Reason: promptcheck.TimedOut, Status: r.Status}
+	case r.Status >= http.StatusInternalServerError:
+		return promptcheck.Down{Reason: promptcheck.Unreachable, Status: r.Status}
 	}
-	return fmt.Errorf("tinfoil: the checker answered %d", r.Status)
+	return promptcheck.Down{Reason: promptcheck.Rejected, Status: r.Status}
 }
 
 type question struct {
@@ -110,8 +115,12 @@ func (c *PromptChecker) post(ctx context.Context, path, model string, body []byt
 	switch {
 	case errors.Is(err, errKeyStale):
 		c.gate.Wake()
+		return nil, promptcheck.Down{Reason: promptcheck.Unattested, Status: http.StatusUnprocessableEntity}
+	case errors.Is(err, apierr.ErrUnattested):
 		return nil, promptcheck.ErrUnattested
-	case errors.Is(err, upstream.ErrMalformed):
+	case errors.Is(err, upstream.ErrUnreachable):
+		return nil, promptcheck.Down{Reason: promptcheck.Unreachable}
+	case errors.Is(err, upstream.ErrMalformed), errors.Is(err, capped.ErrTooLarge):
 		return nil, promptcheck.ErrMalformed
 	}
 	return plain, err

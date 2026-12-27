@@ -144,6 +144,7 @@ type toolCall struct {
 type Writer struct {
 	emit     func(delta, *Finish) error
 	started  bool
+	said     bool
 	finished bool
 	reasoned bool
 	apart    bool
@@ -170,12 +171,21 @@ func (w *Writer) Start() error {
 // the vendor's code can no longer choose the answer.
 func (w *Writer) Fail(code string, otherwise apierr.Error) error {
 	if w.started {
-		return fmt.Errorf("%w: %w", ErrStreamFailed, chat.ErrorChunkCoded(code))
+		failed := fmt.Errorf("%w: %w", ErrStreamFailed, chat.ErrorChunkCoded(code))
+		if w.said {
+			return failed
+		}
+		return chat.NothingSaid{Err: fmt.Errorf("%w: %w", apierr.ErrUpstream, failed)}
 	}
 	if known, ok := apierr.VendorCode(code); ok {
 		return known
 	}
 	return otherwise
+}
+
+func (w *Writer) say(d delta) error {
+	w.said = true
+	return w.emit(d, nil)
 }
 
 func (w *Writer) Calls() int { return len(w.calls) }
@@ -184,7 +194,7 @@ func (w *Writer) Text(fragment string) error {
 	if err := w.Start(); err != nil || fragment == "" {
 		return err
 	}
-	return w.emit(delta{Content: &fragment}, nil)
+	return w.say(delta{Content: &fragment})
 }
 
 func (w *Writer) ReasoningBlock() { w.apart = w.reasoned }
@@ -200,14 +210,14 @@ func (w *Writer) Reasoning(fragment string) error {
 		fragment = "\n\n" + fragment
 	}
 	w.reasoned, w.apart = true, false
-	return w.emit(delta{ReasoningContent: &fragment}, nil)
+	return w.say(delta{ReasoningContent: &fragment})
 }
 
 func (w *Writer) Refusal(fragment string) error {
 	if err := w.Start(); err != nil || fragment == "" {
 		return err
 	}
-	return w.emit(delta{Refusal: &fragment}, nil)
+	return w.say(delta{Refusal: &fragment})
 }
 
 func (w *Writer) ToolStart(key int, id, name string) error {
@@ -222,7 +232,7 @@ func (w *Writer) ToolStart(key int, id, name string) error {
 	}
 	call := &toolCall{index: len(w.calls)}
 	w.calls[key] = call
-	return w.emit(toolDelta(call.index, ToolCall{ID: id, Type: "function", Function: FunctionCall{Name: name}}), nil)
+	return w.say(toolDelta(call.index, ToolCall{ID: id, Type: "function", Function: FunctionCall{Name: name}}))
 }
 
 func (w *Writer) ToolArguments(key int, fragment string) error {

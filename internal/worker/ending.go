@@ -7,6 +7,7 @@ import (
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
+	"morse/backend/internal/chat"
 	"morse/backend/internal/health"
 	"morse/backend/internal/upstream"
 )
@@ -77,6 +78,9 @@ func endingOf(ctx context.Context, writeErr, callErr error) ending {
 // why: once reply bytes went out, a mid-stream refusal (such as a version 4 stream cut past its claimed limit without
 // usage) still did work and must bill what was delivered rather than settle at 0.
 func chatEnding(ctx context.Context, got served, rw *replyWriter) ending {
+	if errors.As(got.callErr, new(chat.NothingSaid)) {
+		return rejected
+	}
 	end := endingOf(ctx, got.writeErr, got.callErr)
 	if got.attempts.Refused {
 		// The retry loop held a busy refusal, which Anthropic sends inside a 200 stream with no status, so no

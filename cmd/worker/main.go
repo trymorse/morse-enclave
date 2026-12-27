@@ -146,7 +146,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	if err != nil {
 		return built{}, err
 	}
-	self := nitro.Self{Attester: attester, Identity: identity, Environment: environment}
+	self := nitro.Self{Attester: attester, Identity: identity, Environment: environment, PublishXWing: true}
 	gate, err := door.New(environment, self, trust, floor)
 	if err != nil {
 		return built{}, err

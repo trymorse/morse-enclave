@@ -1,6 +1,7 @@
 package openaicompat
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -165,7 +166,7 @@ func (r *Relay) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 		if err := checkWholeReply(claimedLimit(sealed), usage); err != nil {
 			return chat.Replied{Usage: usage, UnknownFields: g.unknown}, err
 		}
-		if err := write(body, body); err != nil {
+		if err := cmp.Or(write(body, body), errorAlone(body)); err != nil {
 			return chat.Replied{Usage: usage, UnknownFields: g.unknown}, err
 		}
 		return chat.Replied{Usage: usage, UnknownFields: g.unknown, Prove: r.proof(resp.Header, peek.ID, read)}, nil
@@ -206,6 +207,36 @@ type usageTap struct {
 	last    chat.Usage
 	events  int
 	claimed int
+	said    bool
+	failed  error
+}
+
+func (t *usageTap) hear(data []byte) {
+	if t.said {
+		return
+	}
+	t.said = says(data)
+	if r, ok := parseReply(data); ok && t.failed == nil {
+		if event, failed := r.errorObject(); failed {
+			t.failed = nothingSaid(chat.ErrorChunkOf(event))
+		}
+	}
+}
+
+func (t *usageTap) failedUnsaid() error {
+	if t.said {
+		return nil
+	}
+	return t.failed
+}
+
+func errorAlone(body []byte) error {
+	r, ok := parseReply(body)
+	if !ok || !r.holdsOnlyAnError() {
+		return nil
+	}
+	event, _ := r.errorObject()
+	return nothingSaid(chat.ErrorChunkOf(event))
 }
 
 // why: NEAR holds a version 4 reply to the limit sealed in the chat, and the balance was held for the one beside it. A
@@ -263,5 +294,6 @@ func (t *usageTap) observe(data []byte) (done bool, err error) {
 			t.last = peek.Usage.Domain()
 		}
 	}
+	t.hear(data)
 	return false, t.checkNext()
 }

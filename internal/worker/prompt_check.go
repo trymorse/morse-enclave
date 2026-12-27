@@ -40,7 +40,7 @@ func (s Screened) rule() promptcheck.Rule {
 func (w *InProcess) screen(ctx context.Context, kind promptcheck.Kind, ask promptcheck.Ask) error {
 	check := w.promptCheck
 	if check == nil || check.Scorer == nil {
-		return apierr.ErrPromptCheckDown
+		return checkDown(promptcheck.ErrNotConfigured)
 	}
 	refused, err := check.refuses(ctx, ask)
 	return w.verdict(ctx, kind, refused, err, apierr.ErrPromptRefused)
@@ -53,13 +53,48 @@ func (w *InProcess) verdict(ctx context.Context, kind promptcheck.Kind, refused 
 		return ctx.Err()
 	case err != nil:
 		totals.Add(w.now(), kind, promptcheck.Unavailable)
-		return apierr.ErrPromptCheckDown
+		return checkDown(err)
 	case refused:
 		totals.Add(w.now(), kind, promptcheck.Refused)
 		return refusal
 	}
 	totals.Add(w.now(), kind, promptcheck.Allowed)
 	return nil
+}
+
+func failureOf(err error) promptcheck.Down {
+	if down, ok := errors.AsType[promptcheck.Down](err); ok {
+		return down
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return promptcheck.Down{Reason: promptcheck.TimedOut}
+	}
+	return promptcheck.Down{}
+}
+
+// why: health.Classify reads an unreachable or timed-out call inside an error as the image vendor's own failure, so the
+// checker's error is replaced by its reason, never wrapped.
+func checkDown(err error) error {
+	return fmt.Errorf("%w: %w", apierr.ErrPromptCheckDown, failureOf(err))
+}
+
+func measuredDown(err error) *promptcheck.Down {
+	if !errors.Is(err, apierr.ErrPromptCheckDown) {
+		return nil
+	}
+	down := failureOf(err)
+	return &down
+}
+
+// why: a request two checks failed pages as ours when either failure is ours, whichever ended last.
+func gravest(failures ...error) error {
+	var worst error
+	for _, err := range failures {
+		if err != nil && (worst == nil || failureOf(worst).Reason.VendorFailed() && !failureOf(err).Reason.VendorFailed()) {
+			worst = err
+		}
+	}
+	return worst
 }
 
 func (c *PromptCheck) refuses(ctx context.Context, ask promptcheck.Ask) (bool, error) {

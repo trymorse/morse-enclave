@@ -98,9 +98,8 @@ type Self struct {
 	Attester    Attester
 	Identity    *seal.Identity
 	Environment string
-	// why: websites, installed apps, doors and watchers that read only version 1 refuse a document naming an X-Wing
-	// key, so nothing production builds sets this until they all read version 2. A field the enclave's own code sets,
-	// not a runtime flag, since the host must not choose what the enclave attests.
+	// why: a reader that knows only version 1 refuses a document naming an X-Wing key. A field the enclave's own code
+	// sets, not a runtime flag, since the host must not choose what the enclave attests.
 	PublishXWing bool
 }
 

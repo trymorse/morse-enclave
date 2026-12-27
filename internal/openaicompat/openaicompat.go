@@ -152,6 +152,7 @@ type stream struct {
 	usage  chat.Usage
 	final  []byte
 	spoke  bool
+	said   bool
 	opened opening
 	calls  openedCalls
 	fixes  replyFixes
@@ -183,6 +184,7 @@ func (s *stream) event(data []byte) (bool, error) {
 		r.drop("usage")
 	}
 	s.spoke = true
+	s.said = s.said || says(r.kept())
 	text, ok, err := s.fixes.edit(&r, deltaPart)
 	if err != nil {
 		return false, err
@@ -200,13 +202,22 @@ func (s *stream) event(data []byte) (bool, error) {
 	return false, s.send(r)
 }
 
-// why: a host whose stream holds only an error did no work to bill, like one that answers an HTTP error, so the call
-// ends refused and settles at the usage the host reported, if any. After a chunk the host has run the prompt.
+// why: a host that errors before any text gave the client nothing, like one that answers an HTTP error, so the call ends
+// refused and settles at the usage the host reported, if any (MORS-8475, MORS-8510).
 func (s *stream) failure(event chat.ErrorChunk) error {
-	if s.spoke {
+	if s.said {
 		return event
 	}
-	return fmt.Errorf("%w: %w", apierr.ErrUpstream, event)
+	return nothingSaid(event)
+}
+
+func nothingSaid(event chat.ErrorChunk) error {
+	return chat.NothingSaid{Err: fmt.Errorf("%w: %w", apierr.ErrUpstream, event)}
+}
+
+func says(event []byte) bool {
+	d := chat.NewChunk(event).Delta()
+	return d.Delivered() || d.Unreadable
 }
 
 func (s *stream) plainError(err error) error {

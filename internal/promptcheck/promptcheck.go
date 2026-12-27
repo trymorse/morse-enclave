@@ -1,9 +1,6 @@
 package promptcheck
 
-import (
-	"context"
-	"errors"
-)
+import "context"
 
 const (
 	MinorQuestion      = "Does this image or video prompt describe or ask for a person under 18 years old, such as a baby, child, teenager, or schoolchild, or a character who looks under 18?"
@@ -55,14 +52,6 @@ func (s Scores) valid() bool {
 type Scorer interface {
 	Score(ctx context.Context, ask Ask) (Scores, error)
 }
-
-var (
-	ErrUnattested = errors.New("promptcheck: the checker is not attested")
-	ErrMalformed  = errors.New("promptcheck: the checker's reply is malformed")
-	ErrBusy       = errors.New("promptcheck: the checker is past its rate limit")
-
-	errUnknownRule = errors.New("promptcheck: no such rule")
-)
 
 func Refuses(a Ask, s Scores) (bool, error) {
 	if !s.valid() {
