@@ -1474,27 +1474,6 @@
           "provider": "lyber",
           "provider_name": "lyber",
           "quantization": "unknown",
-          "retention": "zdr",
-          "tier": "private",
-          "tokenizer": "deepseek-v4",
-          "upstream_model": "deepseek-v4.1-flash-1214-abliterated"
-        },
-        {
-          "id": "openuncensored",
-          "unnamed": true,
-          "api_key_env": "OPENUNCENSORED_API_KEY",
-          "base_url": "https://api.openuncensored.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 131072,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
-          "provider": "openuncensored",
-          "provider_name": "openuncensored",
-          "quantization": "fp8",
           "response_formats": [
             "json_object",
             "json_schema"
@@ -1502,7 +1481,7 @@
           "retention": "zdr",
           "tier": "private",
           "tokenizer": "deepseek-v4",
-          "upstream_model": "deepseek-v4.1-flash-1214-uncensored"
+          "upstream_model": "deepseek-v4.1-flash-1214-abliterated"
         },
         {
           "id": "phala-tee",

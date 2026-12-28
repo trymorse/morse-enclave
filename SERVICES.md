@@ -13,7 +13,6 @@ Model and media vendors that serve the developer API, and the Morse Chat app too
 - Morph, `api.morphllm.com`
 - NEAR AI, `cloud-api.near.ai`
 - Novita AI, `api.novita.ai`
-- OpenUncensored, `api.openuncensored.com`
 - Phala, `inference.phala.com`
 - Relace, `models.relace.ai`
 - Tinfoil, `inference.tinfoil.sh`
