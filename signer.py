@@ -37,10 +37,12 @@ SIGNED_FILES = ("enclave_pins.json", DESKTOP_RELEASES, *VENDOR_FILES)
 # service root and lives under v5/. The publisher owns every path under v5/, as it owns the root files.
 V5_DIR = "v5/"
 V5_VENDOR_FILES = ("near_pins.json", "phala_model_pins.json", V5_DIR + "phala_pins.json", "tinfoil_pins.json")
-# A morse-vendor-pins-v6 statement covers the v5 set and the system images a Phala-run model server may boot, under
-# v6/. The publisher owns every path under v6/ too.
+# why: v6 signs hash-only Phala model server images under v6/; v7 signs boot-register-pinned images under v7/.
+# The publisher owns every path under v6/ and v7/ too.
 V6_DIR = "v6/"
 V6_VENDOR_FILES = (*V5_VENDOR_FILES, V6_DIR + "phala_server_images.json")
+V7_DIR = "v7/"
+V7_VENDOR_FILES = (*V5_VENDOR_FILES, V7_DIR + "phala_server_images.json")
 # sign.yml signs routes/<environment>/routes.json and the base beside it, and refuses to sign anything while routes/
 # holds another path, so every path under routes/ is the signer's.
 ROUTES_DIR = "routes/"
@@ -54,7 +56,7 @@ PODS_DIR = "pods/"
 
 def signs(path):
     """Whether sign.yml reads the morse-pins file at path, so that only the publisher may push it."""
-    return path in SIGNED_FILES or path.startswith((ROUTES_DIR, PODS_DIR, V5_DIR, V6_DIR))
+    return path in SIGNED_FILES or path.startswith((ROUTES_DIR, PODS_DIR, V5_DIR, V6_DIR, V7_DIR))
 
 OID = "1.3.6.1.4.1.57264.1."
 ISSUER_V1, ISSUER_V2, BUILD_SIGNER, RUNNER, SOURCE_URI, SOURCE_DIGEST, SOURCE_REF, SOURCE_ID, OWNER, CONFIG_URI, CONFIG_DIGEST, TRIGGER, RUN = (
@@ -235,9 +237,9 @@ def expected_statement(statement, show, count):
         body = {"environment": statement.get("environment"), "images": images}
     elif kind == "morse-vendor-pins-v1":
         body = {"files": {f"v4/{name}": jcs_sha256(show(name)) for name in VENDOR_FILES}}
-    elif kind in ("morse-vendor-pins-v5", "morse-vendor-pins-v6"):
-        paths = V5_VENDOR_FILES if kind == "morse-vendor-pins-v5" else V6_VENDOR_FILES
-        body = {"files": {path if path.startswith((V5_DIR, V6_DIR)) else f"v4/{path}": jcs_sha256(show(path)) for path in paths}}
+    elif kind in ("morse-vendor-pins-v5", "morse-vendor-pins-v6", "morse-vendor-pins-v7"):
+        paths = {"morse-vendor-pins-v5": V5_VENDOR_FILES, "morse-vendor-pins-v6": V6_VENDOR_FILES, "morse-vendor-pins-v7": V7_VENDOR_FILES}[kind]
+        body = {"files": {path if path.startswith((V5_DIR, V6_DIR, V7_DIR)) else f"v4/{path}": jcs_sha256(show(path)) for path in paths}}
     elif kind == "morse-routes-v1":
         environment = statement.get("environment")
         if environment not in ROUTES_ENVIRONMENTS:

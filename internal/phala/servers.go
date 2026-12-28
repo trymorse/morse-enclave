@@ -63,15 +63,15 @@ func (c Cause) retried() bool {
 // verified its GPUs, its firmware is up to date and its system image is listed.
 type Rules struct{ Policy attestation.Policy }
 
-// why: a signed vendor release can replace the image list while a server is judged, so a judgment names the image the
-// server runs and the list is read as its verdict is kept.
+// why: a signed vendor release can replace the image list while a server is judged, so a judgment names the hardware
+// boot measurements and OS image hash the server runs, and the list is read as its verdict is kept.
 type Judgment struct {
 	Cause Cause
-	Image string
+	OS    attestation.OSMeasurement
 }
 
-func (j Judgment) On(images []string) Cause {
-	if j.Cause == Serves && !slices.Contains(images, j.Image) {
+func (j Judgment) On(images []attestation.OSImage) Cause {
+	if j.Cause == Serves && !attestation.ListsOSMeasurement(images, j.OS) {
 		return OSImageUnpinned
 	}
 	return j.Cause
@@ -97,7 +97,7 @@ func Rule(session attestation.PhalaDirectSession) Judgment {
 	if session.TCB.Status != attestation.TCBUpToDate {
 		return Judgment{Cause: TCBNotUpToDate}
 	}
-	return Judgment{Cause: Serves, Image: session.OSImageHash}
+	return Judgment{Cause: Serves, OS: session.OSMeasurement}
 }
 
 type Judged struct {
@@ -117,7 +117,7 @@ type Unserved struct {
 type Watch struct {
 	Mode       ServerCheck
 	Judge      func(ctx context.Context, id string, record []byte) Judgment
-	Images     func() []string
+	Images     func() []attestation.OSImage
 	OnJudged   func(Judged)
 	OnUnserved func(Unserved)
 	Now        func() time.Time
@@ -142,7 +142,7 @@ var ErrUnserved = fmt.Errorf("%w: %w: phala: no listed server Phala runs passed 
 type verdict struct {
 	model    string
 	cause    Cause
-	image    string
+	os       attestation.OSMeasurement
 	at       time.Time
 	reported bool
 }
@@ -294,7 +294,7 @@ func (c *Checker) Rejudge() {
 	defer c.mu.Unlock()
 	images := c.Images()
 	maps.DeleteFunc(c.verdicts, func(_ string, v verdict) bool {
-		return v.cause == OSImageUnpinned || v.cause == Serves && !slices.Contains(images, v.image)
+		return v.cause == OSImageUnpinned || v.cause == Serves && !attestation.ListsOSMeasurement(images, v.os)
 	})
 }
 
@@ -345,7 +345,7 @@ func (c *Checker) judge(ctx context.Context, model, id string, done chan struct{
 	judged := c.judgeRecord(judging, model, id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.verdicts[id] = verdict{model: model, cause: judged.On(c.Images()), image: judged.Image, at: c.now()}
+	c.verdicts[id] = verdict{model: model, cause: judged.On(c.Images()), os: judged.OS, at: c.now()}
 }
 
 func (c *Checker) listedBy(model string) (Gateway, bool) {

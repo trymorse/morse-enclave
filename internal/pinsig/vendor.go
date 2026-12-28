@@ -11,16 +11,20 @@ import (
 	"morse/backend/internal/sigstore/rekorv2"
 )
 
-// why: released apps and enclaves refuse a v5 statement that digests any other file, so Phala's system image list
-// (MORS-5393) takes a v6 format; sign.yml signs one statement of each format at every commit, each in its own feed.
+// why: deployed enclaves parse earlier statements and v6/phala_server_images.json strictly with DisallowUnknownFields,
+// so adding TDX boot registers to Phala's model server image list takes a v7 format beside v6 and v5.
 type VendorFormat string
 
 const (
 	VendorV5 VendorFormat = "morse-vendor-pins-v5"
 	VendorV6 VendorFormat = "morse-vendor-pins-v6"
+	VendorV7 VendorFormat = "morse-vendor-pins-v7"
 )
 
-const PhalaServerImagesFile = "v6/phala_server_images.json"
+const (
+	PhalaServerImagesFile   = "v6/phala_server_images.json"
+	PhalaServerImagesV7File = "v7/phala_server_images.json"
+)
 
 var VendorFiles = [...]string{
 	"v5/phala_pins.json",
@@ -35,6 +39,8 @@ func (f VendorFormat) Files() []string {
 		return VendorFiles[:]
 	case VendorV6:
 		return append(VendorFiles[:len(VendorFiles):len(VendorFiles)], PhalaServerImagesFile)
+	case VendorV7:
+		return append(VendorFiles[:len(VendorFiles):len(VendorFiles)], PhalaServerImagesV7File)
 	}
 	panic(fmt.Sprintf("pinsig: unknown vendor format %q", string(f)))
 }

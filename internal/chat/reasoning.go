@@ -64,6 +64,13 @@ func (r *Request) readReasoning() error {
 	return nil
 }
 
+func (r *Request) AskedEffort() string {
+	if r == nil || r.effort == nil {
+		return ""
+	}
+	return *r.effort
+}
+
 func (r *Request) ExcludesReasoning() bool { return r.excludesReasoning }
 
 var budgetEfforts = []struct {

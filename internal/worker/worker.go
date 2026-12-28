@@ -330,11 +330,11 @@ type ChatGrant struct {
 	// why: tells the GPU host this chat may be turned away for the slots it keeps for Abliterated, since the next
 	// endpoint takes it. It is no PodGrant field because a non-zero PodGrant stops a silent try from being raced.
 	YieldsSlot bool `json:",omitempty"`
-	// why: tells the GPU host it may keep large warm-prefix Abliterated prompts ahead of small or cold calls under
-	// pressure, since Lyber is ready behind it. Kept outside PodGrant for the same race reason as YieldsSlot.
-	CostAwareHandBack bool           `json:",omitempty"`
-	KeyPrice          *money.Price   `json:",omitempty"`
-	VeilPrice         money.VeilRate `json:",omitempty"`
+	// why: tells the GPU host the next ready vendor's paid pricing and 10-minute warmth for value-per-GPU-second
+	// hand-back. Kept outside PodGrant so it does not stop a silent try from being raced.
+	ValueHandBack *chat.ValueHandBack `json:",omitempty"`
+	KeyPrice      *money.Price        `json:",omitempty"`
+	VeilPrice     money.VeilRate      `json:",omitempty"`
 	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post
 	// reach a vendor at most once; a worker that does not allow it refuses the post rather than run it without the cap.
 	OneAttempt     bool `json:",omitempty"`
@@ -442,16 +442,18 @@ type Measured struct {
 	DeferredRefusal *HeldRefusal `json:",omitempty"`
 	// why: the worker's word that it wrote the grant's Answer; a run that never reached it, or failed on the way, leaves
 	// this false, and the relay then records no heavy-on-host refusal.
-	Answered     bool                `json:",omitempty"`
-	FailedOver   []Try               `json:",omitempty"`
-	VendorWait   time.Duration       `json:",omitempty"`
-	PrivacyVeil  *VeilMeasure        `json:",omitempty"`
-	PromptCheck  *promptcheck.Down   `json:",omitempty"`
-	Late         <-chan Try          `json:"-"`
-	Lingers      bool                `json:",omitempty"`
-	Counted      <-chan Count        `json:"-"`
-	Timing       *RunTiming          `json:",omitempty"`
-	MorseReceipt *chat.ProvenReceipt `json:",omitempty"`
+	Answered        bool                `json:",omitempty"`
+	FailedOver      []Try               `json:",omitempty"`
+	VendorWait      time.Duration       `json:",omitempty"`
+	PrivacyVeil     *VeilMeasure        `json:",omitempty"`
+	PromptCheck     *promptcheck.Down   `json:",omitempty"`
+	Late            <-chan Try          `json:"-"`
+	Lingers         bool                `json:",omitempty"`
+	Counted         <-chan Count        `json:"-"`
+	Timing          *RunTiming          `json:",omitempty"`
+	MorseReceipt    *chat.ProvenReceipt `json:",omitempty"`
+	EffortAsked     string              `json:",omitempty"`
+	EffortForwarded string              `json:",omitempty"`
 }
 
 type HeldRefusal struct {

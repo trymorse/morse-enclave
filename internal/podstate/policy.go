@@ -40,10 +40,26 @@ type Receipt struct {
 	Mode    Mode   `json:"mode"`
 }
 
+type LoopShadow struct {
+	Flagged        int64 `json:"flagged"`
+	TokensAfter    int64 `json:"tokens_after"`
+	EndedNatural   int64 `json:"ended_natural"`
+	EndedLength    int64 `json:"ended_length"`
+	EndedCancelled int64 `json:"ended_cancelled"`
+	EndedOther     int64 `json:"ended_other"`
+}
+
+func (l LoopShadow) Valid() bool {
+	return l.Flagged >= 0 && l.TokensAfter >= 0 &&
+		l.EndedNatural >= 0 && l.EndedLength >= 0 &&
+		l.EndedCancelled >= 0 && l.EndedOther >= 0
+}
+
 type State struct {
-	Policy             *Receipt            `json:"policy"`
-	AcceptedBodyFields []string            `json:"accepted_body_fields"`
-	Models             map[string]Pressure `json:"models"`
+	Policy             *Receipt              `json:"policy"`
+	AcceptedBodyFields []string              `json:"accepted_body_fields"`
+	Models             map[string]Pressure   `json:"models"`
+	LoopShadow         map[string]LoopShadow `json:"loop_shadow,omitempty"`
 }
 
 func (s State) TakesPodOnly() bool { return slices.Contains(s.AcceptedBodyFields, "pod_only") }
@@ -52,8 +68,8 @@ func (s State) TakesLane() bool { return slices.Contains(s.AcceptedBodyFields, "
 
 func (s State) TakesYieldsSlot() bool { return slices.Contains(s.AcceptedBodyFields, "yields_slot") }
 
-func (s State) TakesCostAwareHandBack() bool {
-	return slices.Contains(s.AcceptedBodyFields, "cost_aware_handback")
+func (s State) TakesValueHandBack() bool {
+	return slices.Contains(s.AcceptedBodyFields, "value_handback")
 }
 
 var ErrSlotRefused = errors.New("pod slot refused the call unsent")

@@ -30,9 +30,10 @@ const (
 var MaxSealed = clip.SealedSize(MaxPlain)
 
 var (
-	ErrGone    = errors.New("photos: a photo the message names is missing or does not open")
-	ErrTooBig  = errors.New("photos: the rebuilt body is over the limit")
-	errPicture = errors.New("photos: the picture does not fit a copy")
+	ErrGone     = errors.New("photos: a photo the message names is missing or does not open")
+	ErrTooBig   = errors.New("photos: the rebuilt body is over the limit")
+	ErrExpanded = errors.New("photos: the rebuilt body expands past its copies' budget")
+	errPicture  = errors.New("photos: the picture does not fit a copy")
 )
 
 type ID [16]byte
@@ -75,9 +76,14 @@ func FormatHeader(ids []ID) string {
 	return strings.Join(texts, ",")
 }
 
-func OnStep(sealed int64) bool {
+func plainSize(sealed int64) (int64, bool) {
 	plain, err := clip.PlainSize(sealed)
-	return err == nil && plain > 0 && plain <= MaxPlain && plain%Step == 0
+	return plain, err == nil && plain > 0 && plain <= MaxPlain && plain%Step == 0
+}
+
+func OnStep(sealed int64) bool {
+	_, ok := plainSize(sealed)
+	return ok
 }
 
 type MediaType uint8
@@ -108,6 +114,22 @@ type Copy struct {
 type Picture struct {
 	Media MediaType
 	Bytes []byte
+}
+
+var maxURLPrefix = func() int {
+	longest := 0
+	for _, m := range mediaTypes {
+		longest = max(longest, len(m))
+	}
+	return len("data:") + longest + len(";base64,")
+}()
+
+func copyURLBudget(c Copy) int {
+	plain, ok := plainSize(int64(len(c.Sealed)))
+	if !ok {
+		return 0
+	}
+	return maxURLPrefix + base64.StdEncoding.EncodedLen(int(plain)-frontSize)
 }
 
 func (p Picture) urlLen() int {

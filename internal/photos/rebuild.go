@@ -3,6 +3,7 @@ package photos
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 )
 
 type span struct{ from, to int }
@@ -14,7 +15,8 @@ func Rebuild(body []byte, copies []Copy, limit int) ([]byte, error) {
 	}
 	opened := map[name]Picture{}
 	named := make([]name, len(spans))
-	size := len(body)
+	var namedBytes, writtenBytes int
+	overflow := false
 	for n, s := range spans {
 		at, ok := parseName(string(body[s.from:s.to]))
 		if !ok {
@@ -29,10 +31,24 @@ func Rebuild(body []byte, copies []Copy, limit int) ([]byte, error) {
 			opened[at] = picture
 		}
 		named[n] = at
-		size += picture.urlLen() - (s.to - s.from)
+		namedBytes += s.to - s.from
+		urlLen := picture.urlLen()
+		if urlLen > math.MaxInt-writtenBytes {
+			overflow = true
+		} else {
+			writtenBytes += urlLen
+		}
 	}
+	base := len(body) - namedBytes
+	if overflow || writtenBytes > math.MaxInt-base {
+		return nil, ErrTooBig
+	}
+	size := base + writtenBytes
 	if size > limit {
 		return nil, ErrTooBig
+	}
+	if size > len(body) && size-len(body) > copiesURLBudget(copies) {
+		return nil, ErrExpanded
 	}
 	rebuilt := make([]byte, 0, size)
 	from := 0
@@ -42,6 +58,18 @@ func Rebuild(body []byte, copies []Copy, limit int) ([]byte, error) {
 		from = s.to
 	}
 	return append(rebuilt, body[from:]...), nil
+}
+
+func copiesURLBudget(copies []Copy) int {
+	var total int
+	for _, c := range copies {
+		add := copyURLBudget(c)
+		if add > math.MaxInt-total {
+			return math.MaxInt
+		}
+		total += add
+	}
+	return total
 }
 
 func openFrom(copies []Copy, at name) (Picture, error) {

@@ -49,13 +49,14 @@ func ParseMode(s string) (Mode, error) {
 	return "", fmt.Errorf("vendor pins mode %q is not off, log or enforce", s)
 }
 
-// why: sign.yml signs one statement of each format at every commit, each into its own folder. The v6 feed carries the
-// Phala model servers' system image list, and a branch that holds no v6 feed yet is read through its v5 feed, which
-// keeps the image list in force, so vendor pins keep updating while the signer is not yet signing v6.
+// why: sign.yml signs one statement of each format at every commit, each into its own folder. The v7 feed carries
+// Phala model servers' boot-register-pinned image list; a branch lacking v7 falls back to v6 or v5 while keeping
+// the boot-register image list already in force.
 var feeds = [...]struct {
 	dir    string
 	format pinsig.VendorFormat
 }{
+	{"vendor-v7", pinsig.VendorV7},
 	{"vendor-v6", pinsig.VendorV6},
 	{"vendor-v5", pinsig.VendorV5},
 }
@@ -234,8 +235,8 @@ func (l *Loader) once(ctx context.Context) error {
 	return nil
 }
 
-// why: an unreadable v6 feed is a failure, never a reason to read v5 pins that would keep an older image list; only
-// a feed the commit lacks falls back.
+// why: an unreadable newer feed is a failure, never a reason to read an older feed that would keep an older image list;
+// only a feed the commit lacks falls back.
 func index(ctx context.Context, branch pinsbranch.Reader, commit string) (pinsig.VendorFormat, []pinsbranch.Candidate, error) {
 	for _, f := range feeds[:len(feeds)-1] {
 		candidates, err := branch.Index(ctx, commit, f.dir)
@@ -331,27 +332,27 @@ func readFiles(ctx context.Context, branch pinsbranch.Reader, st pinsig.VendorSt
 func parseSet(format pinsig.VendorFormat, canonical map[string][]byte, source attestation.VendorSource) (attestation.VendorSet, error) {
 	files := attestation.VendorFiles{Phala: canonical["v5/phala_pins.json"], Near: canonical["v4/near_pins.json"], Tinfoil: canonical["v4/tinfoil_pins.json"]}
 	switch format {
-	case pinsig.VendorV6:
-		files.ServerImages = canonical[pinsig.PhalaServerImagesFile]
+	case pinsig.VendorV7:
+		files.ServerImages = canonical[pinsig.PhalaServerImagesV7File]
 		return attestation.ParseVendorSet(files, source)
-	case pinsig.VendorV5:
+	case pinsig.VendorV6, pinsig.VendorV5:
 		return attestation.ParseVendorSetKeepingImages(files, source, attestation.Vendors())
 	}
 	panic(fmt.Sprintf("vendorpins: unknown vendor format %q", string(format)))
 }
 
 // why: the signed keys name the private pins repository's paths; trymorse/morse-pins flattens its v4 files to the
-// root and keeps the files under v5/ and v6/ at the same paths.
+// root and keeps the files under v5/, v6/ and v7/ at the same paths.
 func publicPath(key string) (string, error) {
 	if name, ok := strings.CutPrefix(key, "v4/"); ok && name != "" && !strings.Contains(name, "/") {
 		return name, nil
 	}
-	for _, dir := range []string{"v5/", "v6/"} {
+	for _, dir := range []string{"v5/", "v6/", "v7/"} {
 		if name, ok := strings.CutPrefix(key, dir); ok && name != "" && !strings.Contains(name, "/") {
 			return key, nil
 		}
 	}
-	return "", fmt.Errorf("vendor statement key %q is not v4/<name>, v5/<name> or v6/<name>", key)
+	return "", fmt.Errorf("vendor statement key %q is not v4/<name>, v5/<name>, v6/<name> or v7/<name>", key)
 }
 
 func (l *Loader) observe(e Event) {

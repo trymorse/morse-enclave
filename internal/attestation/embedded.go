@@ -62,14 +62,14 @@ func (s VendorSource) String() string {
 	return fmt.Sprintf("sequence %d, statement sha256 %s", s.Sequence, s.StatementSHA256)
 }
 
-// why: MORS-5393: a signed v6 release replaces every vendor pin at once, and a v5 release all but the image list,
-// which it does not sign.
+// why: a signed v7 release replaces every vendor pin at once, including Phala's boot-register-pinned model server
+// images; v6 and v5 releases keep the boot-register image list already in force.
 type VendorSet struct {
 	Phala             IdentityPins
 	PhalaKMSRoot      string
 	Near              GatewayModelPins
 	Tinfoil           RouterPins
-	PhalaServerImages []string
+	PhalaServerImages []OSImage
 	Source            VendorSource
 }
 
@@ -109,8 +109,8 @@ func ParseVendorSet(files VendorFiles, source VendorSource) (VendorSet, error) {
 	return set, nil
 }
 
-// why: a v5 statement digests no image list (MORS-5393), so a set it carries keeps the list of kept, the set it
-// replaces, and files.ServerImages goes unread.
+// why: v5 statements digest no image list and v6 statements carry only hash-only entries without hardware boot
+// registers, so both keep the boot-register-pinned list of kept and leave files.ServerImages unread.
 func ParseVendorSetKeepingImages(files VendorFiles, source VendorSource, kept VendorSet) (VendorSet, error) {
 	set, err := parseVendorPins(files.Phala, files.Near, files.Tinfoil, source)
 	if err != nil {
@@ -166,7 +166,7 @@ func NearPins() GatewayModelPins { return Vendors().Near }
 
 func TinfoilPins() RouterPins { return Vendors().Tinfoil }
 
-func PhalaServerImages() []string { return slices.Clone(Vendors().PhalaServerImages) }
+func PhalaServerImages() []OSImage { return slices.Clone(Vendors().PhalaServerImages) }
 
 // TinfoilFilterPins are the pins of the Privacy Veil's filter.
 func TinfoilFilterPins() RouterPins { return filterPins() }

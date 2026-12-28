@@ -296,6 +296,7 @@ func rebuildPhotos(req *seal.Request, pattern string, copies []photos.Copy) *api
 		return &ErrSealedInvalid
 	}
 	body, err := photos.Rebuild(req.Body, copies, seal.MaxBody)
+	// why: over-budget expansion within seal.MaxBody maps to photos_gone so clients retry with photos inline.
 	switch {
 	case errors.Is(err, photos.ErrTooBig):
 		return &apierr.ErrRequestTooLarge

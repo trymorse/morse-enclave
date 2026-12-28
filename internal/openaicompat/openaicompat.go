@@ -90,19 +90,19 @@ type Provider struct {
 	CacheKeyHeader  string
 	// why: SGLang puts cache_salt at the front of every prefix-cache key, so calls with different salts share no
 	// cached prompt tokens (MORS-5262).
-	SendsCacheSalt    bool
-	SendsPodOnly      bool
-	SendsLane         bool
-	SendsYields       bool
-	SendsCostHandBack bool
-	Admit             func(chat.Call) error
-	StreamsOnly       bool
-	NoSeed            bool
-	NoParallel        bool
-	RespellsTools     bool
-	Headers           func(chat.Call) http.Header
-	ChargeFields      []string
-	Bill              func(usage json.RawMessage) (json.RawMessage, error)
+	SendsCacheSalt     bool
+	SendsPodOnly       bool
+	SendsLane          bool
+	SendsYields        bool
+	SendsValueHandBack bool
+	Admit              func(chat.Call) error
+	StreamsOnly        bool
+	NoSeed             bool
+	NoParallel         bool
+	RespellsTools      bool
+	Headers            func(chat.Call) http.Header
+	ChargeFields       []string
+	Bill               func(usage json.RawMessage) (json.RawMessage, error)
 }
 
 var _ chat.Provider = (*Provider)(nil)
@@ -695,8 +695,12 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	if p.SendsYields && c.YieldsSlot {
 		set["yields_slot"] = json.RawMessage("true")
 	}
-	if p.SendsCostHandBack && c.CostAwareHandBack {
-		set["cost_aware_handback"] = json.RawMessage("true")
+	if p.SendsValueHandBack && c.ValueHandBack != nil {
+		b, err := json.Marshal(c.ValueHandBack)
+		if err != nil {
+			return nil, fmt.Errorf("marshal value_handback: %w", err)
+		}
+		set["value_handback"] = b
 	}
 	if p.SendsCacheSalt && c.CacheSalt != "" {
 		set["cache_salt"], _ = json.Marshal(c.CacheSalt)

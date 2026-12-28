@@ -1,10 +1,13 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
 	"morse/backend/internal/catalog"
+	"morse/backend/internal/chat"
+	"morse/backend/internal/health"
 	"morse/backend/internal/podstate"
 )
 
@@ -21,7 +24,7 @@ func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool)
 	c.WaitOnPod = schedules && support.AcceptsWaitField && (last || g.PodScheduling.KeepOnPod)
 	c.Lane = g.PodScheduling.Lane
 	c.YieldsSlot = g.YieldsSlot
-	c.CostAwareHandBack = g.CostAwareHandBack
+	c.ValueHandBack = g.ValueHandBack
 	c = o.withPodDefaults(r, g, c)
 	if r.lastResort() {
 		c.Settings = slices.DeleteFunc(slices.Clone(c.Settings), func(name string) bool { return slices.Contains(r.sentWithout, name) })
@@ -58,4 +61,16 @@ func pressureOfAttempt(ctx context.Context, a attempt) (context.Context, func() 
 		return podstate.Track(ctx)
 	}
 	return ctx, func() *podstate.Pressure { return nil }
+}
+
+func setMeasuredEffort(m *Measured, plaintext bool, call chat.Call) {
+	if !plaintext {
+		return
+	}
+	m.EffortAsked = cmp.Or(call.AskedEffort(), health.UltraEffortUnset)
+	if forwarded, ok := call.ForwardedEffort(); ok {
+		m.EffortForwarded = forwarded
+		return
+	}
+	m.EffortForwarded = health.UltraEffortUnset
 }

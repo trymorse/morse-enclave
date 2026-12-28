@@ -194,6 +194,27 @@ class SignerTest(Fixture):
             self.assertIn(f"FAIL: {path} lists other files than the vendor pins files at {head} give it", out, case)
             self.door.statements.pop()
 
+    def test_a_v7_vendor_statement_hashes_the_v5_set_and_the_boot_register_image_list(self):
+        v5 = self.vendor_v5()
+        (self.door.root / "pins" / "v7").mkdir()
+        body = '{"images":[{"mrtd":"' + "83" * 48 + '","name":"dstack-0.6.7","os_image_hash":"' + "e6" * 32 + '","rtmr0":"' + "a4" * 48 + '","rtmr1":"' + "21" * 48 + '","rtmr2":"' + "d2" * 48 + '"}],"version":2}'
+        (self.door.root / "pins" / "v7/phala_server_images.json").write_text(body + "\n")
+        self.door.git("add", "-A")
+        self.door.git("commit", "-q", "-m", "vendor v7")
+        head = self.door.head()
+        images = hashlib.sha256(body.encode()).hexdigest()
+        files = {**v5["files"], "v7/phala_server_images.json": images}
+        statement = {**v5, "type": "morse-vendor-pins-v7", "sequence": v5["sequence"] + 1, "pins_commit": head, "files": files}
+        self.door.statements.append(("vendor-v7/1.statement.json", json.dumps(statement).encode(), fake_bundle(head)))
+        self.assertEqual(self.check7(self.passes()), "  OK")
+        wrong = {"the v5 set": v5["files"], "another image list": {**files, "v7/phala_server_images.json": "0" * 64}}
+        for n, (case, listed) in enumerate(wrong.items(), 2):
+            path = f"vendor-v7/{n}.statement.json"
+            self.door.statements.append((path, json.dumps({**statement, "files": listed}).encode(), fake_bundle(head)))
+            out = self.check7(self.door.run()[1])
+            self.assertIn(f"FAIL: {path} lists other files than the vendor pins files at {head} give it", out, case)
+            self.door.statements.pop()
+
     def test_a_v1_vendor_statement_still_covers_the_four_root_files_beside_v5(self):
         statement = self.vendor_v5()
         v4 = {"v4/phala_pins.json": hashlib.sha256(b'{"name":"phala_pins.json","v":4}').hexdigest(),
@@ -329,11 +350,11 @@ class SignerTest(Fixture):
             self.assertEqual(code, 1, out)
             self.assertIn(f"FAIL: the push by morse-publisher[bot] at {PUSHED}, from {before} to {self.door.head()}, changes {file}: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
 
-    def test_the_signer_signs_its_pins_files_and_every_path_under_routes_v5_and_v6(self):
+    def test_the_signer_signs_its_pins_files_and_every_path_under_routes_v5_v6_and_v7(self):
         for path in ("enclave_pins.json", *signer.VENDOR_FILES, "routes/prod/routes.json", "routes/prod/base", "routes/dev/routes.json", "routes/staging/x", "routes/README",
-                     "pods/prod/pods.json", "pods/README", "v5/phala_pins.json", "v5/near_pins.json", "v5/README", "v6/phala_server_images.json", "v6/README"):
+                     "pods/prod/pods.json", "pods/README", "v5/phala_pins.json", "v5/near_pins.json", "v5/README", "v6/phala_server_images.json", "v6/README", "v7/phala_server_images.json", "v7/README"):
             self.assertTrue(signer.signs(path), path)
-        for path in ("README.md", "composes/a.yml", "routes", "routes.json", "pods", "pods.json", "v4/routes/prod/routes.json", "v5", "v6", "v4/v5/phala_pins.json", "v4/v6/phala_server_images.json", ".github/workflows/sign.yml", "sigstore_trusted_root.json"):
+        for path in ("README.md", "composes/a.yml", "routes", "routes.json", "pods", "pods.json", "v4/routes/prod/routes.json", "v5", "v6", "v7", "v4/v5/phala_pins.json", "v4/v6/phala_server_images.json", "v4/v7/phala_server_images.json", ".github/workflows/sign.yml", "sigstore_trusted_root.json"):
             self.assertFalse(signer.signs(path), path)
 
     def runs_bound(self):

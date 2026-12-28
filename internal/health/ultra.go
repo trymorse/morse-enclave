@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"morse/backend/internal/billing/money"
+	"morse/backend/internal/chat"
 	"morse/backend/internal/podstate"
 )
 
@@ -56,6 +57,90 @@ type UltraPressure struct {
 	At              time.Time
 	Model, Endpoint string
 	podstate.Pressure
+	LoopShadow *podstate.LoopShadow
+}
+
+const (
+	UltraEffortUnset  = "unset"
+	UltraCallerApp    = "app"
+	UltraCallerAPIKey = "api_key"
+)
+
+func UltraEffortNames() []string {
+	return append([]string{UltraEffortUnset}, chat.EffortLadder...)
+}
+
+func UltraCallerKinds() []string {
+	return []string{UltraCallerApp, UltraCallerAPIKey}
+}
+
+type ultraEffortKey struct {
+	hour            time.Time
+	accountID       [16]byte
+	model           string
+	callerKind      string
+	effortAsked     string
+	effortForwarded string
+	onHost          bool
+}
+
+type UltraEffort struct {
+	Hour            time.Time
+	AccountID       [16]byte
+	Model           string
+	CallerKind      string
+	EffortAsked     string
+	EffortForwarded string
+	OnHost          bool
+	Calls           int64
+	ReasoningTokens int64
+	ReplyTokens     int64
+}
+
+func (r *Recorder) UltraEffort(row UltraEffort) {
+	if r == nil || row.Calls <= 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ultraEfforts == nil {
+		r.ultraEfforts = map[ultraEffortKey]*UltraEffort{}
+	}
+	key := ultraEffortKey{
+		hour:            row.Hour.UTC().Truncate(time.Hour),
+		accountID:       row.AccountID,
+		model:           row.Model,
+		callerKind:      row.CallerKind,
+		effortAsked:     row.EffortAsked,
+		effortForwarded: row.EffortForwarded,
+		onHost:          row.OnHost,
+	}
+	if cur, ok := r.ultraEfforts[key]; ok {
+		cur.Calls += row.Calls
+		cur.ReasoningTokens += row.ReasoningTokens
+		cur.ReplyTokens += row.ReplyTokens
+		return
+	}
+	row.Hour = key.hour
+	copy := row
+	r.ultraEfforts[key] = &copy
+}
+
+func (r *Recorder) DrainUltraEfforts() []UltraEffort {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.ultraEfforts) == 0 {
+		return nil
+	}
+	out := make([]UltraEffort, 0, len(r.ultraEfforts))
+	for _, row := range r.ultraEfforts {
+		out = append(out, *row)
+	}
+	r.ultraEfforts = nil
+	return out
 }
 
 func (r *Recorder) UltraCall(row UltraCall) {

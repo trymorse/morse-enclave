@@ -204,6 +204,7 @@ type CallEvent struct {
 type Recorder struct {
 	ultraCalls    []UltraCall
 	ultraPressure []UltraPressure
+	ultraEfforts  map[ultraEffortKey]*UltraEffort
 	mu            sync.Mutex
 	meters        map[Key]*Meter
 	clock         func() time.Time

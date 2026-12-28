@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"morse/backend/internal/clip"
@@ -102,9 +104,35 @@ func copiesOf(held []sentPhoto) []photos.Copy {
 	return out
 }
 
+func expectedBudget(copies []photos.Copy) int {
+	const (
+		salt       = 32
+		step       = 64 << 10
+		sealedStep = step + 16
+		maxSteps   = 16
+		front      = 5
+		maxPrefix  = len("data:image/jpeg;base64,")
+	)
+	total := 0
+	for _, c := range copies {
+		body := len(c.Sealed) - salt
+		if body <= 0 || body%sealedStep != 0 {
+			continue
+		}
+		steps := body / sealedStep
+		if steps < 1 || steps > maxSteps {
+			continue
+		}
+		plain := steps*step - front
+		total += maxPrefix + ((plain+2)/3)*4
+	}
+	return total
+}
+
 func TestARebuiltBodyIsTheInlineBodyByteForByteAndNeverOverTheCap(t *testing.T) {
 	t.Parallel()
-	t.Log("intent: the approved plan's rules that a rebuilt request equals today's byte for byte, and that its size never passes today's cap")
+	t.Log("intent: the approved plan's rules that a rebuilt request equals today's byte for byte, and that its size never passes today's cap or its copies' expansion budget")
+	inBudgetCount, overBudgetCount := 0, 0
 	for seed := range uint64(rebuildSeeds) {
 		rng := rand.New(rand.NewPCG(seed, 0x70686f746f))
 		held := make([]sentPhoto, 1+rng.IntN(4))
@@ -113,9 +141,19 @@ func TestARebuiltBodyIsTheInlineBodyByteForByteAndNeverOverTheCap(t *testing.T) 
 		}
 		named, inline := bodiesOf(rng, held)
 		sent := bytes.Clone(named)
-		got, err := photos.Rebuild(named, copiesOf(held), len(inline))
-		if err != nil || !bytes.Equal(got, inline) {
-			t.Fatalf("seed %d at a cap of the inline body's own %d bytes: %v, equal %v", seed, len(inline), err, bytes.Equal(got, inline))
+		copies := copiesOf(held)
+		budget := expectedBudget(copies)
+		got, err := photos.Rebuild(named, copies, len(inline))
+		if len(inline) <= len(named)+budget {
+			inBudgetCount++
+			if err != nil || !bytes.Equal(got, inline) {
+				t.Fatalf("seed %d at a cap of the inline body's own %d bytes (budget %d): %v, equal %v", seed, len(inline), budget, err, bytes.Equal(got, inline))
+			}
+		} else {
+			overBudgetCount++
+			if !errors.Is(err, photos.ErrExpanded) || got != nil {
+				t.Fatalf("seed %d over copies budget (%d > %d + %d): %d bytes and %v, want ErrExpanded", seed, len(inline), len(named), budget, len(got), err)
+			}
 		}
 		if !bytes.Equal(named, sent) {
 			t.Fatalf("seed %d: the rebuild wrote into the body it was given", seed)
@@ -123,9 +161,237 @@ func TestARebuiltBodyIsTheInlineBodyByteForByteAndNeverOverTheCap(t *testing.T) 
 		if bytes.Equal(named, inline) {
 			continue
 		}
-		if got, err := photos.Rebuild(named, copiesOf(held), len(inline)-1); !errors.Is(err, photos.ErrTooBig) || got != nil {
+		if got, err := photos.Rebuild(named, copies, len(inline)-1); !errors.Is(err, photos.ErrTooBig) || got != nil {
 			t.Fatalf("seed %d one byte under the inline body: %d bytes and %v, want ErrTooBig", seed, len(got), err)
 		}
+	}
+	if inBudgetCount == 0 || overBudgetCount == 0 {
+		t.Fatalf("expected both in-budget (%d) and over-budget (%d) cases across %d seeds", inBudgetCount, overBudgetCount, rebuildSeeds)
+	}
+}
+
+func sealFixture(t *testing.T, media photos.MediaType, raw []byte) (string, photos.Copy) {
+	t.Helper()
+	id, key := photos.NewID(), clip.NewKey()
+	c, err := photos.Seal(key, id, photos.Picture{Media: media, Bytes: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return photos.Name(id, key), c
+}
+
+func assertRebuildErr(t *testing.T, label string, body []byte, copies []photos.Copy, limit int, want error) {
+	t.Helper()
+	if got, err := photos.Rebuild(body, copies, limit); !errors.Is(err, want) || got != nil {
+		t.Fatalf("%s: %d bytes and %v, want %v", label, len(got), err, want)
+	}
+}
+
+func TestRebuildNeverExpandsPastItsCopiesBudget(t *testing.T) {
+	t.Parallel()
+	t.Log("intent: rebuilt body size stays within min(limit, len(body)+copiesURLBudget(copies)) so repeating a photo cannot amplify enclave memory")
+	const limit = 32 << 20
+	ref, oneStep := sealFixture(t, photos.PNG, bytes.Repeat([]byte{0x42}, photos.Step-5))
+	single := messageNaming(ref)
+	if got, err := photos.Rebuild(single, []photos.Copy{oneStep}, limit); err != nil || len(got) > len(single)+expectedBudget([]photos.Copy{oneStep}) {
+		t.Fatalf("single reference: %d bytes, %v", len(got), err)
+	}
+	for _, repeats := range []int{2, 383} {
+		assertRebuildErr(t, fmt.Sprintf("%d repeats within 32 MiB", repeats), messageNaming(slices.Repeat([]string{ref}, repeats)...), []photos.Copy{oneStep}, limit, photos.ErrExpanded)
+	}
+	assertRebuildErr(t, "384 repeats over 32 MiB", messageNaming(slices.Repeat([]string{ref}, 384)...), []photos.Copy{oneStep}, limit, photos.ErrTooBig)
+	assertBudgetBoundaries(t, ref, oneStep)
+}
+
+func assertBudgetBoundaries(t *testing.T, ref string, oneStep photos.Copy) {
+	t.Helper()
+	jName, jpegCopy := sealFixture(t, photos.JPEG, make([]byte, 43_752))
+	pName, pngCopy := sealFixture(t, photos.PNG, make([]byte, 43_752))
+	pair := []photos.Copy{jpegCopy, pngCopy}
+	atBudget := messageNaming(pName, pName, pName)
+	if got, err := photos.Rebuild(atBudget, pair, 1<<30); err != nil || len(got) != len(atBudget)+expectedBudget(pair) {
+		t.Fatalf("exact boundary: %d bytes (want %d), err %v", len(got), len(atBudget)+expectedBudget(pair), err)
+	}
+	overByOne := messageNaming(jName, pName, pName)
+	assertRebuildErr(t, "one byte over budget", overByOne, pair, 1<<30, photos.ErrExpanded)
+	withInvalid := []photos.Copy{jpegCopy, pngCopy, {ID: photos.NewID(), Sealed: make([]byte, 10<<20)}, {ID: photos.NewID()}}
+	assertRebuildErr(t, "invalid copies add zero budget", overByOne, withInvalid, 1<<30, photos.ErrExpanded)
+
+	tinyName, tinyCopy := sealFixture(t, photos.PNG, nil)
+	pairShrink := []photos.Copy{oneStep, tinyCopy}
+	shrunk := messageNaming(append([]string{ref, ref, ref}, slices.Repeat([]string{tinyName}, 1245)...)...)
+	if got, err := photos.Rebuild(shrunk, pairShrink, 1<<30); err != nil || len(got) > len(shrunk)+expectedBudget(pairShrink) {
+		t.Fatalf("shrinking spans back inside budget: %d bytes, %v", len(got), err)
+	}
+	stillOver := messageNaming(append([]string{ref, ref, ref}, slices.Repeat([]string{tinyName}, 1244)...)...)
+	assertRebuildErr(t, "shrinking spans still over budget", stillOver, pairShrink, 1<<30, photos.ErrExpanded)
+}
+
+const base64StdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+type propertyPhoto struct {
+	name  string
+	media photos.MediaType
+	raw   []byte
+	copy  photos.Copy
+}
+
+func (p propertyPhoto) inlineLen(enc *base64.Encoding) int {
+	return len("data:") + len(mediaNames[p.media]) + len(";base64,") + enc.EncodedLen(len(p.raw))
+}
+
+func (p propertyPhoto) appendInline(dst []byte, enc *base64.Encoding) []byte {
+	dst = append(dst, "data:"...)
+	dst = append(dst, mediaNames[p.media]...)
+	dst = append(dst, ";base64,"...)
+	return enc.AppendEncode(dst, p.raw)
+}
+
+func pickPropertyPhoto(t *testing.T, rng *rand.Rand) propertyPhoto {
+	t.Helper()
+	sizes := []int{0, 1, 2, 3, 64, 4096, photos.Step - 5, photos.Step - 4, 2*photos.Step - 5, photos.MaxPlain - 5}
+	raw := make([]byte, sizes[rng.IntN(len(sizes))])
+	for i := range raw {
+		raw[i] = byte(rng.Uint32())
+	}
+	media := photos.MediaType(1 + rng.IntN(4))
+	id, key := photos.NewID(), clip.NewKey()
+	sealed, err := photos.Seal(key, id, photos.Picture{Media: media, Bytes: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return propertyPhoto{name: photos.Name(id, key), media: media, raw: raw, copy: sealed}
+}
+
+const (
+	repeatBodyHead = `{"messages":[{"role":"user","content":[`
+	repeatBodyOpen = `{"type":"image_url","image_url":{"url":"`
+	repeatBodyShut = `"}}`
+	repeatBodyTail = `]}]}`
+)
+
+func propertyCaseOf(rng *rand.Rand, held []propertyPhoto, enc *base64.Encoding) (named []byte, picks []int, inlineLen int) {
+	picks = make([]int, 1+rng.IntN(10))
+	namedLen := len(repeatBodyHead) + len(repeatBodyTail) + len(picks)*(len(repeatBodyOpen)+len(repeatBodyShut)) + len(picks) - 1
+	inlineLen = namedLen
+	for i := range picks {
+		picks[i] = rng.IntN(len(held))
+		namedLen += len(held[picks[i]].name)
+		inlineLen += held[picks[i]].inlineLen(enc)
+	}
+	named = make([]byte, 0, namedLen)
+	named = append(named, repeatBodyHead...)
+	for i, p := range picks {
+		if i > 0 {
+			named = append(named, ',')
+		}
+		named = append(named, repeatBodyOpen...)
+		named = append(named, held[p].name...)
+		named = append(named, repeatBodyShut...)
+	}
+	return append(named, repeatBodyTail...), picks, inlineLen
+}
+
+func inlineBodyOf(held []propertyPhoto, picks []int, inlineLen int, enc *base64.Encoding) []byte {
+	inline := make([]byte, 0, inlineLen)
+	inline = append(inline, repeatBodyHead...)
+	for i, p := range picks {
+		if i > 0 {
+			inline = append(inline, ',')
+		}
+		inline = append(inline, repeatBodyOpen...)
+		inline = held[p].appendInline(inline, enc)
+		inline = append(inline, repeatBodyShut...)
+	}
+	return append(inline, repeatBodyTail...)
+}
+
+func validSealedBytes(copies []photos.Copy) int {
+	total := 0
+	for _, c := range copies {
+		if photos.OnStep(int64(len(c.Sealed))) {
+			total += len(c.Sealed)
+		}
+	}
+	return total
+}
+
+type ceilingCase struct {
+	seed      uint64
+	named     []byte
+	inline    []byte
+	inlineLen int
+	copies    []photos.Copy
+}
+
+func checkCeilingCase(t *testing.T, c ceilingCase) {
+	t.Helper()
+	budget, validSealed := expectedBudget(c.copies), validSealedBytes(c.copies)
+	for _, lim := range []int{c.inlineLen - 1, c.inlineLen, len(c.named) + budget, 1 << 30} {
+		got, err := photos.Rebuild(c.named, c.copies, lim)
+		switch {
+		case c.inlineLen > lim:
+			if !errors.Is(err, photos.ErrTooBig) || got != nil {
+				t.Fatalf("seed %d lim %d (inline %d): %d bytes and %v, want ErrTooBig", c.seed, lim, c.inlineLen, len(got), err)
+			}
+		case c.inlineLen > len(c.named)+budget:
+			if !errors.Is(err, photos.ErrExpanded) || got != nil {
+				t.Fatalf("seed %d lim %d (inline %d > %d+%d): %d bytes and %v, want ErrExpanded", c.seed, lim, c.inlineLen, len(c.named), budget, len(got), err)
+			}
+		case err != nil || !bytes.Equal(got, c.inline):
+			t.Fatalf("seed %d lim %d: %v, equal %v", c.seed, lim, err, bytes.Equal(got, c.inline))
+		case len(got) > lim || len(got) > len(c.named)+budget:
+			t.Fatalf("seed %d lim %d: rebuilt %d exceeds min(%d, %d+%d)", c.seed, lim, len(got), lim, len(c.named), budget)
+		case len(got) > len(c.named) && 100*(len(got)-len(c.named)) > 134*validSealed:
+			t.Fatalf("seed %d: growth %d exceeds 1.34x of %d valid sealed bytes", c.seed, len(got)-len(c.named), validSealed)
+		}
+	}
+}
+
+func checkCeilingSeed(t *testing.T, seed uint64, enc *base64.Encoding) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(seed+1, 0x6361705f62756467))
+	held := make([]propertyPhoto, 1+rng.IntN(4))
+	copies := make([]photos.Copy, len(held))
+	for i := range held {
+		held[i] = pickPropertyPhoto(t, rng)
+		copies[i] = held[i].copy
+	}
+	named, picks, inlineLen := propertyCaseOf(rng, held, enc)
+	if rng.IntN(2) == 0 {
+		copies = append(copies, photos.Copy{ID: photos.NewID(), Sealed: make([]byte, 1+rng.IntN(4096))})
+	}
+	var inline []byte
+	if inlineLen <= len(named)+expectedBudget(copies) {
+		inline = inlineBodyOf(held, picks, inlineLen, enc)
+		if len(inline) != inlineLen {
+			t.Fatalf("seed %d: inline len %d, want %d", seed, len(inline), inlineLen)
+		}
+	}
+	checkCeilingCase(t, ceilingCase{seed: seed, named: named, inline: inline, inlineLen: inlineLen, copies: copies})
+}
+
+func TestRebuildExpansionCeilingProperty(t *testing.T) {
+	t.Parallel()
+	t.Log("intent: property check that for every generated body, copies list and limit, Rebuild never exceeds min(limit, len(body)+copiesURLBudget(copies)) or 1.34x valid sealed bytes")
+	const (
+		seeds      = 500
+		maxWorkers = 4
+	)
+	workers := min(seeds, max(1, runtime.GOMAXPROCS(0)), maxWorkers)
+	var next atomic.Uint64
+	for w := range workers {
+		t.Run(fmt.Sprintf("worker_%d", w), func(t *testing.T) {
+			t.Parallel()
+			enc := base64.NewEncoding(base64StdAlphabet)
+			for {
+				seed := next.Add(1) - 1
+				if seed >= seeds {
+					return
+				}
+				checkCeilingSeed(t, seed, enc)
+			}
+		})
 	}
 }
 

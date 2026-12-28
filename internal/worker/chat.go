@@ -641,6 +641,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	e.EarlierPromptFloor = ec.promptFloor
 	e.EarlierUncachedTokens = ec.uncachedSuffix
 	m := Measured{Measurement: e.Measure(), Cut: end.cut(), Served: got.callErr == nil, Refusal: end.refusal(got.callErr), Endpoint: a.route.endpoint}
+	setMeasuredEffort(&m, o.protocol.scheme == nil, a.call)
 	m.Health = rw.observed(ctx, got.callErr, false, opened, returned)
 	m.Health.PodPressure = pressure()
 	m.Health.HandedBack = a.route.UltraPod && (!a.call.WaitOnPod || a.endsOnHandBack) && podstate.HandedBack(got.callErr)

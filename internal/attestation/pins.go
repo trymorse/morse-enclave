@@ -63,6 +63,16 @@ func (r osRegisters) String() string { return joinRegisters(r[:]) }
 
 func (r osRegisters) complete() bool { return !slices.Contains(r[:], Register{}) }
 
+func (m OSMeasurement) Complete() bool {
+	return m.OSImageHash != "" && m.registers().complete()
+}
+
+func ListsOSMeasurement(images []OSImage, observed OSMeasurement) bool {
+	return observed.Complete() && slices.ContainsFunc(images, func(i OSImage) bool {
+		return i.OSMeasurement == observed
+	})
+}
+
 func joinRegisters(r []Register) string {
 	parts := make([]string, len(r))
 	for i, v := range r {
