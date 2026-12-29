@@ -105,6 +105,13 @@ type endpoint[K Key] struct {
 	keys     []K
 }
 
+type initialFetch uint8
+
+const (
+	initialPending initialFetch = iota
+	initialDone
+)
+
 type Gate[K Key] struct {
 	scope    string
 	verifier Verifier[K]
@@ -129,6 +136,7 @@ type Gate[K Key] struct {
 	attempt     *attempt
 	lastAttempt time.Time
 	verifiedAt  time.Time
+	initial     initialFetch
 }
 
 func NewGate[K Key](c Config[K]) *Gate[K] { return newGate(c, func(uint64) {}) }
@@ -247,6 +255,7 @@ func (g *Gate[K]) admit(verdicts attestation.Verdicts[K], judged []attestation.R
 		g.pruneLocked(now)
 		g.round++
 		g.verifiedAt = now
+		g.initial = initialDone
 		g.forgetLocked(judged)
 		for _, e := range verdicts.Endpoints {
 			notAfter := e.NotAfter
@@ -324,14 +333,33 @@ func (g *Gate[K]) refuse(anchor *Anchor[K], changed bool, err error) error {
 }
 
 func (g *Gate[K]) failed(err error) {
-	ev := Event{Kind: RefreshFailed, Err: err}
+	g.mu.Lock()
+	phase := g.initial
+	g.initial = initialDone
+	g.mu.Unlock()
+	ev := Event{Kind: g.failureKind(phase, err), Err: err}
 	if a := g.anchor.Load(); a != nil {
 		ev.Generation = a.Generation
 	}
-	if !g.Ready() {
-		ev.Kind = Unpinned
-	}
 	g.observe(ev)
+}
+
+// why: a freshly started server's first transient fetch failure retries in 5s and should not ring UpstreamUnpinnedAlarm
+// unless the retry also fails; a refused report or any failure after the first attempt still reports Unpinned at once.
+func (g *Gate[K]) failureKind(phase initialFetch, err error) Kind {
+	if g.Ready() {
+		return RefreshFailed
+	}
+	switch phase {
+	case initialPending:
+		if !errors.Is(err, ErrReportRefused) {
+			return RefreshFailed
+		}
+		return Unpinned
+	case initialDone:
+		return Unpinned
+	}
+	panic(fmt.Sprintf("attested: unexpected initial fetch phase %d", phase))
 }
 
 func (g *Gate[K]) rebuild(mutate func()) (*Anchor[K], bool) {

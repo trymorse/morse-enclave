@@ -103,7 +103,8 @@ func (rw *relayWriter) writeKeepalive() {
 	if rw.err != nil || rw.written == 0 || !rw.atLineStart {
 		return
 	}
-	if _, rw.err = io.WriteString(rw.w, ": keepalive\n\n"); rw.err == nil {
+	// why: issue #4639: released receipt verifiers strip single-newline : wm-pad lines, never : keepalive.
+	if _, rw.err = rw.w.Write(e2ee.PadComment(filler())); rw.err == nil {
 		rw.err = rw.rc.Flush()
 	}
 }
