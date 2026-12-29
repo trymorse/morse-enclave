@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hpke"
+	"errors"
 	"io"
 	"net/http"
 
@@ -19,7 +20,8 @@ import (
 // recording of it closed to a future quantum computer.
 type EHBPSender struct {
 	upstream.Endpoint
-	To []byte
+	To         []byte
+	RefreshKey func(ctx context.Context, rejected []byte) ([]byte, error)
 }
 
 var _ Sender = EHBPSender{}
@@ -42,11 +44,28 @@ func (s EHBPSender) Complete(ctx context.Context, body []byte, header http.Heade
 	return capped.ReadAll(reply, MaxCompletionBody)
 }
 
+func isKeyChanged(err error) bool {
+	var changed interface{ KeyChanged() bool }
+	return errors.As(err, &changed) && changed.KeyChanged()
+}
+
 func (s EHBPSender) open(ctx context.Context, body []byte, header http.Header) (*http.Response, io.Reader, error) {
 	if err := upstream.CheckEgress(ctx, body); err != nil {
 		return nil, nil, err
 	}
-	to, err := hpke.MLKEM768X25519().NewPublicKey(s.To)
+	resp, reader, err := s.openOnce(ctx, body, header.Clone(), s.To)
+	if err == nil || !isKeyChanged(err) || s.RefreshKey == nil {
+		return resp, reader, err
+	}
+	fresh, refreshErr := s.RefreshKey(ctx, s.To)
+	if refreshErr != nil {
+		return nil, nil, refreshErr
+	}
+	return s.openOnce(ctx, body, header.Clone(), fresh)
+}
+
+func (s EHBPSender) openOnce(ctx context.Context, body []byte, header http.Header, toBytes []byte) (*http.Response, io.Reader, error) {
+	to, err := hpke.MLKEM768X25519().NewPublicKey(toBytes)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -142,6 +142,11 @@
       "name": "confidential-model-router v0.0.197",
       "digest": "4696c2dbf0f054052850f5116f0528820ac3d9eb3748f07441c2ad89d39b7d15",
       "measurement": "6add73edb18cdfdd7992819916568c620602dee841011fe845a3930ba6e77055a65b6116436f158706510d2840e4ada3"
+    },
+    {
+      "name": "confidential-model-router v0.0.198",
+      "digest": "9a4ed828756eebe3d256a4b759d8548218d70229294efd98d5c6700c6d12c3d7",
+      "measurement": "c27bf8740e865cc126d692cf6527188d33e1907e554fd82ee41a811779ae395bcd8f6110eb4f0b9407dcc46c35830e90"
     }
   ],
   "policy": "0x30000",

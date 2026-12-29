@@ -11,18 +11,21 @@ import (
 )
 
 const (
-	ArchiveKey  = "basemap.pmtiles"
-	PlacesKey   = "places.pmtiles"
-	PlaceZoom   = 14
-	fontsPrefix = "fonts/"
-	namesPrefix = "names/"
-	maxFontSize = 1 << 20
+	ArchiveKey   = "basemap.pmtiles"
+	PlacesKey    = "places.pmtiles"
+	PlaceZoom    = 14
+	fontsPrefix  = "fonts/"
+	namesPrefix  = "names/"
+	photosPrefix = "photos/"
+	maxFontSize  = 1 << 20
 	// why: a name file holds every division whose name starts with its three characters, worldwide, so a common start
 	// such as "san" runs to a few megabytes of gzip.
 	maxNamesSize = 8 << 20
+	maxPhotoSize = 128 << 10
 	SquareType   = "application/vnd.mapbox-vector-tile"
 	FontType     = "application/x-protobuf"
 	GzipType     = "application/gzip"
+	PhotoType    = "image/jpeg"
 )
 
 var Fonts = []string{"Noto Sans Regular", "Noto Sans Medium", "Noto Sans Italic"}
@@ -32,6 +35,7 @@ var (
 	fontPath   = regexp.MustCompile(`^/fonts/([A-Za-z ]{1,40})/([0-9]{1,5})-([0-9]{1,5})$`)
 	placePath  = regexp.MustCompile(`^/places/14/([0-9]{1,5})/([0-9]{1,5})$`)
 	namesPath  = regexp.MustCompile(`^/names/([a-z0-9]{1,3})$`)
+	photoPath  = regexp.MustCompile(`^/photos/([a-f0-9]{8,64}(?:-(?:thumb|hero))?)\.jpg$`)
 )
 
 var ErrNoObject = errors.New("basemap: the store holds no such object")
@@ -107,6 +111,14 @@ func namesOf(path string) (string, bool) {
 	return namesPrefix + m[1] + ".json.gz", true
 }
 
+func photoOf(path string) (string, bool) {
+	m := photoPath.FindStringSubmatch(path)
+	if m == nil {
+		return "", false
+	}
+	return photosPrefix + m[1] + ".jpg", true
+}
+
 func fontOf(path string) (string, bool) {
 	m := fontPath.FindStringSubmatch(path)
 	if m == nil {
@@ -130,17 +142,21 @@ func (s *Store) Allows(path string) bool {
 	_, font := fontOf(path)
 	_, place := placeOf(path)
 	_, names := namesOf(path)
-	return square || font || place || names
+	_, photo := photoOf(path)
+	return square || font || place || names || photo
 }
 
 func (s *Store) ContentType(path string) string {
 	_, place := placeOf(path)
 	_, names := namesOf(path)
+	_, photo := photoOf(path)
 	switch _, font := fontOf(path); {
 	case font:
 		return FontType
 	case place || names:
 		return GzipType
+	case photo:
+		return PhotoType
 	}
 	return SquareType
 }
@@ -156,6 +172,9 @@ func (s *Store) Get(ctx context.Context, path string) ([]byte, error) {
 	}
 	if key, ok := namesOf(path); ok {
 		return emptyIfNone(s.object(ctx, key, maxNamesSize))
+	}
+	if key, ok := photoOf(path); ok {
+		return emptyIfNone(s.object(ctx, key, maxPhotoSize))
 	}
 	// why: a font has no file for a range it draws no glyph of, and MapLibre reads an empty range as no glyphs.
 	if key, ok := fontOf(path); ok {

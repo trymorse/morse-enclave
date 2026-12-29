@@ -327,6 +327,7 @@ type ChatGrant struct {
 	Pods          map[catalog.EndpointID]string `json:",omitempty"`
 	PodDefaults   bool                          `json:",omitempty"`
 	PodScheduling PodGrant                      `json:",omitzero"`
+	RetriesBusy   []catalog.EndpointID          `json:",omitempty"`
 	// why: tells the GPU host this chat may be turned away for the slots it keeps for Abliterated, since the next
 	// endpoint takes it. It is no PodGrant field because a non-zero PodGrant stops a silent try from being raced.
 	YieldsSlot bool `json:",omitempty"`

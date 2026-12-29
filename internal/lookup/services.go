@@ -12,16 +12,20 @@ import (
 // Service is one third-party JSON API the relay reaches. Paths are the exact paths the app's tools
 // call and nothing broader: the relay is not an open proxy.
 type Service struct {
-	Base       string
-	Paths      []string
-	TTL        func(reply http.Header, now time.Time) time.Duration
-	Limit      limits.SharedLimit
-	AuthHeader http.Header
-	AuthQuery  url.Values
-	Source     Source
+	Base        string
+	Paths       []string
+	TTL         func(reply http.Header, now time.Time) time.Duration
+	Limit       limits.SharedLimit
+	AuthHeader  http.Header
+	AuthQuery   url.Values
+	Source      Source
+	QuerySource QuerySource
 }
 
-const MapService = "map"
+const (
+	MapService         = "map"
+	PlacePhotosService = "placephotos"
+)
 
 type Source interface {
 	Allows(path string) bool
@@ -29,10 +33,17 @@ type Source interface {
 	Get(ctx context.Context, path string) ([]byte, error)
 }
 
+type QuerySource interface {
+	Allows(path string) bool
+	ContentType(path string) string
+	Get(ctx context.Context, path string, query url.Values) ([]byte, error)
+}
+
 type Keys struct {
-	CoinGecko string
-	OpenAlex  string
-	Map       Source
+	CoinGecko   string
+	OpenAlex    string
+	Map         Source
+	PlacePhotos QuerySource
 }
 
 func Services(k Keys) map[string]Service {
@@ -69,6 +80,9 @@ func Services(k Keys) map[string]Service {
 		// why: one map view asks for a few dozen squares at once and the store sets no rate of its own; the squares are
 		// fixed for as long as the archive is, so a day's copy is as good as a fresh one.
 		services[MapService] = Service{Source: k.Map, TTL: fixed(24 * time.Hour), Limit: shared("map", 30_000)}
+	}
+	if k.PlacePhotos != nil {
+		services[PlacePhotosService] = Service{QuerySource: k.PlacePhotos, TTL: fixed(15 * time.Minute), Limit: shared("placephotos", 300)}
 	}
 	return services
 }

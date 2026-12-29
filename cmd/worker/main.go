@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -32,9 +33,11 @@ import (
 	"morse/backend/internal/nitro"
 	"morse/backend/internal/phala"
 	"morse/backend/internal/pinsig"
+	"morse/backend/internal/placephotos"
 	"morse/backend/internal/plugins"
 	"morse/backend/internal/podpins"
 	"morse/backend/internal/privacyveil"
+	"morse/backend/internal/productimage"
 	"morse/backend/internal/routes"
 	"morse/backend/internal/routesdata"
 	"morse/backend/internal/seal"
@@ -231,7 +234,19 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	if err != nil {
 		return built{}, err
 	}
-	services := lookup.Services(lookup.Keys{CoinGecko: getenv("COINGECKO_API_KEY"), OpenAlex: getenv("OPENALEX_API_KEY"), Map: mapStore})
+	zdr := getenv("BRAVE_ZDR_ENABLED") == "1" || strings.EqualFold(getenv("BRAVE_ZDR_ENABLED"), "true")
+	placePhotos := placephotos.NewBrave(placephotos.Config{
+		APIKey:     getenv("BRAVE_SEARCH_API_KEY"),
+		ZDR:        zdr,
+		HTTPClient: client,
+		Images:     productimage.New(),
+	})
+	services := lookup.Services(lookup.Keys{
+		CoinGecko:   getenv("COINGECKO_API_KEY"),
+		OpenAlex:    getenv("OPENALEX_API_KEY"),
+		Map:         mapStore,
+		PlacePhotos: placePhotos,
+	})
 	pluginRelay, err := pluginsIn(attester, getenv, environment)
 	if err != nil {
 		return built{}, err

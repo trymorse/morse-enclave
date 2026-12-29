@@ -21,7 +21,7 @@ import (
 	"morse/backend/internal/routes"
 )
 
-var imageSettings = []string{"PROXY_WORKER_ADDR", "PROXY_WORKER_VSOCK_PORT", "PROXY_ROUTES_FILE", "PROXY_ENVIRONMENT", "PROXY_DOOR_FLOOR", "PROXY_DOOR_ADDR", "PROXY_DOOR_RELAY_URL", "PROXY_DOOR_PROXY_PROTOCOL", "PROXY_DOOR_PROXY_PEERS", "PROXY_VENDOR_PINS", "PROXY_POD_PINS", "PROXY_PHALA_SERVER_CHECK", "PROXY_ROUTES_DATA", "PROXY_PRIVACY_VEIL_FILTER_CALLS", "PROXY_CLIP_UPLOAD_ORIGIN", "PROXY_CLIP_STORE_URL"}
+var imageSettings = []string{"PROXY_WORKER_ADDR", "PROXY_WORKER_VSOCK_PORT", "PROXY_ROUTES_FILE", "PROXY_ENVIRONMENT", "PROXY_DOOR_FLOOR", "PROXY_DOOR_ADDR", "PROXY_DOOR_RELAY_URL", "PROXY_DOOR_PROXY_PROTOCOL", "PROXY_DOOR_PROXY_PEERS", "PROXY_VENDOR_PINS", "PROXY_POD_PINS", "PROXY_PHALA_SERVER_CHECK", "PROXY_ROUTES_DATA", "PROXY_PRIVACY_VEIL_FILTER_CALLS", "PROXY_CLIP_UPLOAD_ORIGIN", "PROXY_CLIP_STORE_URL", "BRAVE_ZDR_ENABLED"}
 
 var neverInAnImage = []string{"PROXY_HPKE_DEV_KEY"}
 
@@ -415,5 +415,14 @@ func TestTheWorkerStartsOnlyOnceTheEnclavesListenQueuesAreRaised(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the host never heard why the worker did not start")
+	}
+}
+
+func TestBraveCredentialsAllowlist(t *testing.T) {
+	if !slices.Contains(hostCredentials, "BRAVE_SEARCH_API_KEY") {
+		t.Fatalf("hostCredentials must include BRAVE_SEARCH_API_KEY")
+	}
+	if slices.Contains(hostCredentials, "BRAVE_ZDR_ENABLED") {
+		t.Fatalf("hostCredentials must not include BRAVE_ZDR_ENABLED; it belongs in measured enclave env files")
 	}
 }

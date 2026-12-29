@@ -11,8 +11,6 @@ import (
 	"morse/backend/internal/podstate"
 )
 
-// attempt is the call on r. Only the last endpoint waits out a busy refusal, and only one whose hedge has no next
-// endpoint to go to hedges in place.
 func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool) attempt {
 	c := o.call
 	if o.protocol.scheme == nil {
@@ -33,8 +31,11 @@ func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool)
 	a.waitsPodOnly = g.PodScheduling.PodOnly && c.WaitOnPod
 	a.endsOnHandBack = a.waitsPodOnly || g.PodScheduling.EndsOnHandBack && r.UltraPod
 	a.skipHandBack = a.endsOnHandBack || schedules && !last && !g.PodScheduling.KeepOnPod
-	if last {
+	switch {
+	case last:
 		a.waits = r.Upstream.busyWaits()
+	case slices.Contains(g.RetriesBusy, r.endpoint):
+		a.waits = chat.BusyWaits[:1]
 	}
 	h := r.hedge(c)
 	a.stallAfter = h.Stall(o.promptTokens())

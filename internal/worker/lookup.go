@@ -23,8 +23,9 @@ func (w *InProcess) openLookup(o Opening, pathValue func(string) string) (Admiss
 		return nil, errNoSuchRoute
 	}
 	service, path := pathValue("service"), pathValue("path")
-	// why: a map square's path names where the person is looking, so it is read only inside a seal the host cannot open.
-	if service == lookup.MapService && o.cek == nil {
+	sealedOnly := service == lookup.MapService || service == lookup.PlacePhotosService
+	// why: a map square's path or place photo lookup names where the person is looking, so it is read only inside a seal the host cannot open.
+	if sealedOnly && o.cek == nil {
 		return nil, errMapSealedOnly
 	}
 	l, err := w.lookup.Look(service, path, o.Query)

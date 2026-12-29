@@ -98,7 +98,19 @@ type target struct {
 
 func (r *Relay) resolve(name, path, rawQuery string) (target, error) {
 	s, ok := r.services[name]
-	if !ok || s.Source == nil && !slices.Contains(s.Paths, "/"+path) || s.Source != nil && !s.Source.Allows("/"+path) {
+	if !ok {
+		return target{}, ErrNotFound
+	}
+	allowed := false
+	switch {
+	case s.Source != nil:
+		allowed = s.Source.Allows("/" + path)
+	case s.QuerySource != nil:
+		allowed = s.QuerySource.Allows("/" + path)
+	default:
+		allowed = slices.Contains(s.Paths, "/"+path)
+	}
+	if !allowed {
 		return target{}, ErrNotFound
 	}
 	if len(rawQuery) > maxQueryBytes {
@@ -129,8 +141,15 @@ func (r *Relay) Look(service, path, rawQuery string) (Lookup, error) {
 }
 
 func (r *Relay) ContentType(service, path string) string {
-	if s, ok := r.services[service]; ok && s.Source != nil {
+	s, ok := r.services[service]
+	if !ok {
+		return "application/json"
+	}
+	if s.Source != nil {
 		return s.Source.ContentType("/" + path)
+	}
+	if s.QuerySource != nil {
+		return s.QuerySource.ContentType("/" + path)
 	}
 	return "application/json"
 }
@@ -150,6 +169,16 @@ func (r *Relay) Get(ctx context.Context, service, path, rawQuery string) ([]byte
 				return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 			}
 			r.cache.put(t.key, body, r.now().Add(t.service.TTL(nil, r.now())))
+			return body, nil
+		}
+		if t.service.QuerySource != nil {
+			body, err := t.service.QuerySource.Get(ctx, "/"+t.path, t.query)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+			}
+			if ttl := t.service.TTL(nil, r.now()); ttl > 0 {
+				r.cache.put(t.key, body, r.now().Add(ttl))
+			}
 			return body, nil
 		}
 		body, ttl, err := r.call(ctx, t.service, "/"+t.path+"?"+withAuth(t.query, t.service.AuthQuery))

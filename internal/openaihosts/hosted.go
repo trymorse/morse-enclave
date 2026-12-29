@@ -45,6 +45,16 @@ func (n hostedNotReady) Unwrap() error               { return n.reply }
 func (hostedNotReady) HealthOutcome() health.Outcome { return health.UpstreamError }
 func (hostedNotReady) RetriesAs() health.Outcome     { return health.UpstreamBusy }
 
+// why: an attested GPU host generates a fresh X-Wing key in RAM at each start, so 400 unopenable_body (from a
+// rotated key or damaged body) must trigger re-verification and retry rather than being treated as a client 400.
+type HostedKeyChanged struct{ reply apierr.Error }
+
+func (k HostedKeyChanged) Error() string               { return k.reply.Error() }
+func (k HostedKeyChanged) Unwrap() error               { return k.reply }
+func (HostedKeyChanged) HealthOutcome() health.Outcome { return health.UpstreamError }
+func (HostedKeyChanged) RetriesAs() health.Outcome     { return health.UpstreamBusy }
+func (HostedKeyChanged) KeyChanged() bool              { return true }
+
 func hostedRefusal(r upstream.Reply) error {
 	if r.Status == http.StatusServiceUnavailable {
 		return hostedNotReady{apierr.SanitizedUpstreamError(r.Status, r.Body)}
@@ -64,6 +74,10 @@ func hostedRefusal(r upstream.Reply) error {
 	}
 	if r.Status == http.StatusBadRequest || r.Status == http.StatusUnprocessableEntity {
 		switch apierr.VendorCodeOf(r.Body) {
+		case "unopenable_body":
+			if r.Status == http.StatusBadRequest {
+				return HostedKeyChanged{reply: apierr.ErrUpstream}
+			}
 		case "invalid_tool_schema":
 			return apierr.Invalid(400, "invalid_request", "This model could not compile the supplied function schema.").Naming("tools")
 		case "tool_choice_not_supported":

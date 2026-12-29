@@ -32,9 +32,11 @@ import (
 )
 
 const (
-	MaxBytes = 24 << 10
-	MaxEdge  = 256
-	MaxCount = 8
+	MaxBytes     = 24 << 10
+	MaxEdge      = 256
+	HeroMaxBytes = 90 << 10
+	HeroMaxEdge  = 960
+	MaxCount     = 8
 
 	maxRead      = 2 << 20
 	maxPixels    = 16_000_000
@@ -44,6 +46,21 @@ const (
 	maxLink      = 2048
 	smallerWidth = "1024"
 )
+
+type Preset struct {
+	MaxEdge  int
+	MaxBytes int
+}
+
+var (
+	ThumbPreset = Preset{MaxEdge: MaxEdge, MaxBytes: MaxBytes}
+	HeroPreset  = Preset{MaxEdge: HeroMaxEdge, MaxBytes: HeroMaxBytes}
+)
+
+type Pair struct {
+	Thumb string
+	Hero  string
+}
 
 // why: Cloudflare's bot wall answers a request with no User-Agent with 403 cf-mitigated: challenge, and serves an honest one.
 const UserAgent = "Mozilla/5.0 (compatible; MorseImageFetch/1.0)"
@@ -151,33 +168,70 @@ func upgraded(link string) string {
 }
 
 func (f *Fetcher) Fetch(ctx context.Context, link string) (string, bool) {
-	data, step := f.fetch(ctx, link)
+	return f.FetchPreset(ctx, link, ThumbPreset)
+}
+
+func (f *Fetcher) FetchPreset(ctx context.Context, link string, preset Preset) (string, bool) {
+	data, step := f.fetchPreset(ctx, link, preset)
 	fetches.Add(step, 1)
 	return data, step == StepOK
 }
 
-func (f *Fetcher) fetch(ctx context.Context, link string) (string, string) {
+func (f *Fetcher) FetchPair(ctx context.Context, link string) (Pair, bool) {
+	body, step := f.download(ctx, link)
+	if step != StepOK {
+		fetches.Add(step, 1)
+		return Pair{}, false
+	}
+	src, step := decodeImage(body)
+	if step != StepOK {
+		fetches.Add(step, 1)
+		return Pair{}, false
+	}
+	hero, step := encodePreset(src, HeroPreset)
+	if step != StepOK {
+		fetches.Add(step, 1)
+		return Pair{}, false
+	}
+	thumb, step := encodePreset(src, ThumbPreset)
+	if step != StepOK {
+		fetches.Add(step, 1)
+		return Pair{}, false
+	}
+	fetches.Add(StepOK, 1)
+	return Pair{Thumb: thumb, Hero: hero}, true
+}
+
+func (f *Fetcher) fetchPreset(ctx context.Context, link string, preset Preset) (string, string) {
+	body, step := f.download(ctx, link)
+	if step != StepOK {
+		return "", step
+	}
+	return shrinkPreset(body, preset)
+}
+
+func (f *Fetcher) download(ctx context.Context, link string) ([]byte, string) {
 	if link == "" || len(link) > maxLink {
-		return "", StepLink
+		return nil, StepLink
 	}
 	// why: BigCommerce's feed links can still hold the {:size} placeholder its storefront fills, and its CDN answers 404 to it.
 	u, err := url.Parse(upgraded(strings.ReplaceAll(link, "{:size}", "original")))
 	if err != nil || !allowedLink(u) {
-		return "", StepLink
+		return nil, StepLink
 	}
-	data, step := f.get(ctx, u)
+	body, step := f.getBytes(ctx, u)
 	if step != StepPixels {
-		return data, step
+		return body, step
 	}
 	// why: a photo past the pixel cap is stored large, and the shop's image service sends a smaller copy when asked for one.
 	smaller, ok := smallerLink(u)
 	if !ok {
-		return "", StepPixels
+		return nil, StepPixels
 	}
-	return f.get(ctx, smaller)
+	return f.getBytes(ctx, smaller)
 }
 
-func (f *Fetcher) get(ctx context.Context, u *url.URL) (string, string) {
+func (f *Fetcher) getBytes(ctx context.Context, u *url.URL) ([]byte, string) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// why: upstream.Do never follows a redirect, so each hop is read here and held to the same link rule as the first;
@@ -186,13 +240,13 @@ func (f *Fetcher) get(ctx context.Context, u *url.URL) (string, string) {
 	for hops := 0; ; hops++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if err != nil {
-			return "", StepLink
+			return nil, StepLink
 		}
 		req.Header.Set("Accept", "image/webp, image/jpeg, image/png, image/gif")
 		req.Header.Set("User-Agent", UserAgent)
 		resp, err = upstream.Do(f.client, req)
 		if err != nil {
-			return "", failedStep(ctx, err)
+			return nil, failedStep(ctx, err)
 		}
 		next, moved := redirectTo(u, resp)
 		if !moved {
@@ -200,24 +254,27 @@ func (f *Fetcher) get(ctx context.Context, u *url.URL) (string, string) {
 		}
 		resp.Body.Close()
 		if hops == maxRedirects || !allowedLink(next) {
-			return "", StepRedirect
+			return nil, StepRedirect
 		}
 		u = next
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", statusStep(resp.StatusCode)
+		return nil, statusStep(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRead+1))
 	switch {
 	case err != nil:
-		return "", failedStep(ctx, err)
+		return nil, failedStep(ctx, err)
 	case len(body) > maxRead:
-		return "", StepTooBig
+		return nil, StepTooBig
 	case len(body) == 0:
-		return "", StepDecode
+		return nil, StepDecode
 	}
-	return shrink(body)
+	if step := checkHeader(body); step != StepOK {
+		return nil, step
+	}
+	return body, StepOK
 }
 
 // why: Shopify serves the size a file name names (photo_4000x.jpg, photo_1024x768.jpg) whatever width the query asks for.
@@ -261,41 +318,64 @@ func redirectTo(from *url.URL, resp *http.Response) (*url.URL, bool) {
 	return next, true
 }
 
-func shrink(data []byte) (string, string) {
+func checkHeader(data []byte) string {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || format == "jpeg" && media.TooManyScans(data) {
-		return "", StepDecode
+		return StepDecode
 	}
 	if cfg.Width > maxSide || cfg.Height > maxSide || cfg.Width*cfg.Height > maxPixels {
-		return "", StepPixels
+		return StepPixels
+	}
+	return StepOK
+}
+
+func decodeImage(data []byte) (image.Image, string) {
+	if step := checkHeader(data); step != StepOK {
+		return nil, step
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return "", StepDecode
+		return nil, StepDecode
 	}
-	flat := flatten(scaled(src))
+	return src, StepOK
+}
+
+func shrink(data []byte) (string, string) {
+	return shrinkPreset(data, ThumbPreset)
+}
+
+func shrinkPreset(data []byte, preset Preset) (string, string) {
+	src, step := decodeImage(data)
+	if step != StepOK {
+		return "", step
+	}
+	return encodePreset(src, preset)
+}
+
+func encodePreset(src image.Image, preset Preset) (string, string) {
+	flat := flatten(scaledTo(src, preset.MaxEdge))
 	for _, q := range qualities {
 		var out bytes.Buffer
 		if jpeg.Encode(&out, flat, &jpeg.Options{Quality: q}) != nil {
 			return "", StepShrink
 		}
-		if out.Len() <= MaxBytes {
+		if out.Len() <= preset.MaxBytes {
 			return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(out.Bytes()), StepOK
 		}
 	}
 	return "", StepShrink
 }
 
-func scaled(src image.Image) image.Image {
+func scaledTo(src image.Image, maxEdge int) image.Image {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
-	if w <= MaxEdge && h <= MaxEdge {
+	if w <= maxEdge && h <= maxEdge {
 		return src
 	}
 	if w >= h {
-		h, w = max(1, h*MaxEdge/w), MaxEdge
+		h, w = max(1, h*maxEdge/w), maxEdge
 	} else {
-		w, h = max(1, w*MaxEdge/h), MaxEdge
+		w, h = max(1, w*maxEdge/h), maxEdge
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, b, xdraw.Over, nil)
