@@ -260,8 +260,12 @@ func (p *Images) collect(ctx context.Context, app, id string, out *media.Images)
 		out.Cost = out.Cost.Add(r.cost)
 		return true, err
 	}
-	out.Cost = out.Cost.Add(r.cost.Delivered())
 	imgs, err := decodeImages(r.Body)
+	cost := r.cost
+	if len(imgs) > 0 {
+		cost = cost.Delivered()
+	}
+	out.Cost = out.Cost.Add(cost)
 	out.List = append(out.List, imgs...)
 	return true, err
 }

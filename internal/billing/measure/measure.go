@@ -230,7 +230,6 @@ type Measurement struct {
 
 func (m Measurement) Source() UsageSource { return m.Sides.source(m.unmeasured()) }
 
-// Measure bills a refusal, and a request no vendor received, only what the vendor reported: neither did work.
 func (e Evidence) Measure() Measurement {
 	reported := e.Upstream.Normalized()
 	if e.Outcome == Rejected || e.Unsent {
@@ -238,12 +237,17 @@ func (e Evidence) Measure() Measurement {
 		m.Unsent, m.Answer = e.Unsent, e.Answer
 		return m
 	}
-	prompt := rung(reported.PromptTokens, e.Counted.Prompt, e.promptEstimate())
 	completion := rung(reported.CompletionTokens, e.Counted.Completion, e.Reply.delivered(e.OutputLimit, e.ReplyBytesPerToken))
 	if e.AtLimit {
 		completion.Tokens = min(completion.Tokens, e.OutputLimit)
 	}
+	if e.Outcome == Failed && reported == (chat.Usage{}) && completion.Tokens == 0 {
+		m := measured(e.Outcome, chat.Usage{}, Sides{})
+		m.Finish, m.Unanswered, m.Answer = e.Finish, e.Unanswered, e.Answer
+		return m
+	}
 	hidden := e.hidden(reported, completion)
+	prompt := rung(reported.PromptTokens, e.Counted.Prompt, e.promptEstimate())
 	u := chat.Usage{PromptTokens: prompt.Tokens, CompletionTokens: completion.Tokens + hidden.Tokens}
 	if prompt.Method == MethodReported {
 		u.CachedPromptTokens, u.CacheWritePromptTokens = reported.CachedPromptTokens, reported.CacheWritePromptTokens
@@ -273,10 +277,8 @@ func measured(o Outcome, u chat.Usage, sides Sides) Measurement {
 	return Measurement{Outcome: o, Tokens: u, Sides: sides}
 }
 
-// A bill with no measured side is labelled by its outcome: a refusal, or a request never sent, billed
-// nothing, and anything else stands on the upstream's word.
 func (m Measurement) unmeasured() UsageSource {
-	if m.Outcome == Rejected || m.Unsent {
+	if m.Outcome == Rejected || m.Outcome == Failed || m.Unsent {
 		return UsageNone
 	}
 	return UsageReported

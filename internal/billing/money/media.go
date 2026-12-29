@@ -74,10 +74,13 @@ func (p MediaPrice) HoldClip(resolution string, seconds, pictures int) Micros {
 
 func (p MediaPrice) Settle(o measure.Outcome, r Reported, delivered int, hold Micros) Settlement {
 	switch {
-	case r.known == costUnpriced:
-		return AtHold(o, hold)
 	case r.known == costKnown:
 		return Settlement{Outcome: o, Cost: max(p.Markup.Of(r.micros), minimumFor(delivered)), Source: measure.UsageReported, EndpointCost: EndpointCost{Micros: r.micros, Source: CostReported}}
+	case r.known == costUnpriced:
+		if o == measure.Rejected && delivered <= 0 {
+			return Unbilled(o)
+		}
+		return AtHold(o, hold)
 	case delivered > 0:
 		return AtHold(o, hold)
 	}

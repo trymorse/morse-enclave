@@ -282,7 +282,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 		PrivacyVeil:       veil,
 		PromptCheck:       promptCheck,
 		Clips:             clips,
-		PhalaPinsRequired: worker.PhalaPinsRequiredIn(environment),
+		PhalaPinsRequired: true,
 		OneAttempt:        worker.OneAttemptIn(environment),
 		CutRecord:         cutRecordIn(environment, log),
 	})

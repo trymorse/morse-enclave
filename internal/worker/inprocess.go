@@ -149,10 +149,6 @@ type Config struct {
 	CutRecord         func(CutEvent)
 }
 
-// why: core and mobile still send sealed Phala chats unpinned (MORS-736), so prod admits them until those clients
-// ship; the standalone worker and the proxy's in-process one both set PhalaPinsRequired from their environment here.
-func PhalaPinsRequiredIn(environment string) bool { return environment != "prod" }
-
 // why: lets the commands' build checks read the rule each built worker holds, without sending it a chat.
 func (w *InProcess) PhalaPinsRequired() bool { return w.phalaPinsRequired }
 

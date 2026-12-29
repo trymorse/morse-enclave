@@ -39,8 +39,8 @@ const (
 	// why: MORS-9222. With ultra_base_overflow_home on, a Base 1214 API key or account that recently overflowed to its
 	// primary vendor stays on it for a fixed 5-minute TTL, so dashboards read pinned turns apart from busy hand-backs.
 	UltraExitOverflowHome = "overflow_home"
-	// why: MORS-9151. With ultra_vendor_spend_cap on, an over-cap Ultra account's call (Abliterated or Base) that the
-	// GPU host handed back was answered 429, the account's one vendor answer a minute being taken
+	// why: MORS-9151. With ultra_vendor_spend_cap on, an over-cap Ultra account's 1214 call that the GPU host handed back,
+	// or that no GPU host serves, was answered 429, the account's one vendor answer a minute being taken
 	// or its hourly budget for them spent.
 	UltraExitVendorCapRefused = "vendor_cap_refused"
 )
