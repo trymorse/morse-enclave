@@ -873,16 +873,6 @@
           "prompt_micros_per_mtok": 300000,
           "cached_prompt_micros_per_mtok": 6000,
           "completion_micros_per_mtok": 1200000
-        },
-        "tee": {
-          "prompt_micros_per_mtok": 700000,
-          "cached_prompt_micros_per_mtok": 12000,
-          "completion_micros_per_mtok": 1700000
-        },
-        "e2ee": {
-          "prompt_micros_per_mtok": 700000,
-          "cached_prompt_micros_per_mtok": 12000,
-          "completion_micros_per_mtok": 1700000
         }
       },
       "uncensored": false,
@@ -971,44 +961,6 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "DeepSeek-V4.1-Flash-1017"
-        },
-        {
-          "id": "tinfoil-tee",
-          "api_key_env": "TINFOIL_API_KEY",
-          "attester": "tinfoil",
-          "base_url": "https://inference.tinfoil.sh",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 393216,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider_name": "tinfoil",
-          "quantization": "unknown",
-          "retention": "zdr",
-          "tier": "tee",
-          "upstream_model": "deepseek-v4-1-flash"
-        },
-        {
-          "id": "tinfoil",
-          "quantization": "unknown",
-          "sealed_model": "deepseek-v4-1-flash",
-          "api_key_env": "TINFOIL_API_KEY",
-          "attester": "tinfoil",
-          "base_url": "https://inference.tinfoil.sh",
-          "context_tokens": 1048576,
-          "default_max_tokens": 393216,
-          "included": {
-            "from": "free",
-            "quota": "messages"
-          },
-          "max_output_tokens": 393216,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider_name": "tinfoil",
-          "tier": "e2ee",
-          "upstream_model": "deepseek-v4-1-flash"
         }
       ]
     },
@@ -1035,6 +987,16 @@
           "prompt_micros_per_mtok": 300000,
           "cached_prompt_micros_per_mtok": 6000,
           "completion_micros_per_mtok": 1200000
+        },
+        "tee": {
+          "prompt_micros_per_mtok": 700000,
+          "cached_prompt_micros_per_mtok": 12000,
+          "completion_micros_per_mtok": 1700000
+        },
+        "e2ee": {
+          "prompt_micros_per_mtok": 700000,
+          "cached_prompt_micros_per_mtok": 12000,
+          "completion_micros_per_mtok": 1700000
         }
       },
       "uncensored": false,
@@ -1123,6 +1085,44 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek/deepseek-v4.1-flash-1214"
+        },
+        {
+          "id": "tinfoil-tee",
+          "api_key_env": "TINFOIL_API_KEY",
+          "attester": "tinfoil",
+          "base_url": "https://inference.tinfoil.sh",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "pro"
+          },
+          "max_output_tokens": 393216,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider_name": "tinfoil",
+          "quantization": "unknown",
+          "retention": "zdr",
+          "tier": "tee",
+          "upstream_model": "deepseek-v4-1-flash"
+        },
+        {
+          "id": "tinfoil",
+          "quantization": "unknown",
+          "sealed_model": "deepseek-v4-1-flash",
+          "api_key_env": "TINFOIL_API_KEY",
+          "attester": "tinfoil",
+          "base_url": "https://inference.tinfoil.sh",
+          "context_tokens": 1048576,
+          "default_max_tokens": 393216,
+          "included": {
+            "from": "free",
+            "quota": "messages"
+          },
+          "max_output_tokens": 393216,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider_name": "tinfoil",
+          "tier": "e2ee",
+          "upstream_model": "deepseek-v4-1-flash"
         }
       ]
     },
@@ -10314,12 +10314,12 @@
     },
     {
       "name": "deepseek-v4-1-flash",
-      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
       "endpoint": "tinfoil"
     },
     {
-      "name": "deepseek-v4.1-flash-1017-tee",
-      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "name": "deepseek-v4.1-flash-1214-tee",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
       "endpoint": "tinfoil-tee"
     },
     {
@@ -11695,6 +11695,11 @@
       "since": "2026-12-25"
     },
     {
+      "name": "deepseek-v4.1-flash-1017-tee",
+      "to": "deepseek-v4.1-flash-1214-tee",
+      "since": "2026-12-28"
+    },
+    {
       "name": "nokeepai/inkling-2-mini-unbound-v3",
       "to": "thinkingmachines/inkling-2-mini-uncensored",
       "since": "2026-11-29"
@@ -11855,7 +11860,7 @@
     },
     "tee": {
       "starts": [
-        "deepseek-v4.1-flash-1017-tee",
+        "deepseek-v4.1-flash-1214-tee",
         "deepseek-v4.1-flash-1214-uncensored-tee",
         "glm-5.3-uncensored-tee",
         "glm-5.3-flash-tee",
@@ -11887,7 +11892,7 @@
           "model": "z-ai/glm-5.3"
         },
         {
-          "model": "deepseek/deepseek-v4.1-flash-1017"
+          "model": "deepseek/deepseek-v4.1-flash-1214"
         },
         {
           "model": "z-ai/glm-5.3-flash"
