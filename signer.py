@@ -6,8 +6,8 @@ entry in a Rekor v2 shard with k witness cosignatures, read by rekor.py, a Fulci
 Sigstore's trusted root at its NotBefore, the identity of sign.yml on main of trymorse/morse-pins in the first attempt
 of a push or schedule run, a signature over the statement's digest, and k cosignatures at or before the
 certificate's NotAfter. It also recomputes what a statement must say from the morse-pins commit it names: the images
-of an environment, the hashes of the vendor pins files in their v4, v5 or v6 set, or the hash and base of an environment's
-routes file.
+of an environment, the hashes of the vendor pins files in their v4, v5 or v6 set, the hash of the morse-hosts pins file, or
+the hash and base of an environment's routes file.
 """
 
 import base64
@@ -32,7 +32,8 @@ WORKFLOW = f"{REPOSITORY}/.github/workflows/sign.yml@refs/heads/main"
 TRIGGERS = ("push", "schedule")
 VENDOR_FILES = ("near_pins.json", "phala_model_pins.json", "phala_pins.json", "tinfoil_pins.json")
 DESKTOP_RELEASES = "desktop-releases.json"
-SIGNED_FILES = ("enclave_pins.json", DESKTOP_RELEASES, *VENDOR_FILES)
+MORSE_HOSTS_PINS = "morse_hosts_pins.json"
+SIGNED_FILES = ("enclave_pins.json", DESKTOP_RELEASES, MORSE_HOSTS_PINS, *VENDOR_FILES)
 # A morse-vendor-pins-v5 statement covers the v4 files at the root, except Phala's, whose v5 format adds the key
 # service root and lives under v5/. The publisher owns every path under v5/, as it owns the root files.
 V5_DIR = "v5/"
@@ -220,8 +221,8 @@ def verify_statement(statement, bundle, shards, authorities, policy, rekor):
 
 
 def jcs_sha256(raw):
-    """The sha256 of a vendor pins file's or pod list's RFC 8785 bytes, as sign.yml's jq -cS writes them for the subset
-    it admits."""
+    """The sha256 of the RFC 8785 bytes of a vendor pins file, a pod list or the morse-hosts pins file, as sign.yml's jq -cS
+    writes them for the subset it admits."""
     canonical = json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -255,6 +256,8 @@ def expected_statement(statement, show, count):
             raise ValueError(f"the pods statement's environment is {environment!r}")
         pods = f"{PODS_DIR}{environment}/pods.json"
         body = {"environment": environment, "files": {pods: jcs_sha256(show(pods))}}
+    elif kind == "morse-hosts-pins-v1":
+        body = {"files": {MORSE_HOSTS_PINS: jcs_sha256(show(MORSE_HOSTS_PINS))}}
     elif kind == "morse-desktop-releases-v1":
         body = {"releases": desktop_release_window(json.loads(show(DESKTOP_RELEASES)))}
     else:

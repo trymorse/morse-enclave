@@ -47,7 +47,8 @@ SIGNER_TREES = {"b06ce985178151ac41cc22a84b2b8a7d033b2f80", "9871adfbf1660c94192
                 "66d8811734cce2ecf1f86f1a36253b410469a2b8", "5fe81606034b5d1f7dbbca96c00bcfd01eb33818",
                 "94e1dbbea38e54b1230fa9b630a19e24aafaa6d6", "c40b5f9f3f2025b7c3852237736d01f13a8fb7be",
                 "6631d4fca64752a672491688f945a2de49dc2d26", "e062553130a905912c6818a0180a74a4037d14a2",
-                "533ded6f5d04ced9c01aeb25bc18aff3b95114a6", "9c52a6fc3e85fccaabbf899d53393b5af1710474"}
+                "533ded6f5d04ced9c01aeb25bc18aff3b95114a6", "9c52a6fc3e85fccaabbf899d53393b5af1710474",
+                "a737666df6800e1b2a44d7b91feacaec3d4a6c8c"}
 SIGNER_WORKFLOW = ".github/workflows/sign.yml"
 STATEMENTS_REF = "origin/statements/images"
 GITHUB_API = "https://api.github.com/"
@@ -215,7 +216,7 @@ def statement_refusals(pins_dir, path, raw, signed):
         if key == "sequence":
             failures.append(f"{path} has sequence {statement.get(key)}, not the commit count {expected.get(key)} of {commit}")
         elif key in ("images", "files"):
-            source = "enclave_pins.json" if key == "images" else {"morse-routes-v1": "the routes file", "morse-pods-v1": "the pod list"}.get(statement.get("type"), "the vendor pins files")
+            source = "enclave_pins.json" if key == "images" else {"morse-routes-v1": "the routes file", "morse-pods-v1": "the pod list", "morse-hosts-pins-v1": "the morse-hosts pins file"}.get(statement.get("type"), "the vendor pins files")
             failures.append(f"{path} lists other {key} than {source} at {commit} give it")
         else:
             failures.append(f"{path} has {key} {statement.get(key)!r}, not {expected.get(key)!r}")

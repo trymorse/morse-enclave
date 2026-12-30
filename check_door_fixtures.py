@@ -1,4 +1,4 @@
-"""Fixtures for test_check_door.py, test_check_door_hosts.py, test_rekor.py and test_signer.py: AWS Nitro documents under a test root, a fake Rekor v2 shard
+"""Fixtures for test_check_door.py, test_check_door_hosts.py, test_rekor.py, test_signer.py and test_signer_hosts.py: AWS Nitro documents under a test root, a fake Rekor v2 shard
 with its tiles and witnesses, a fake TUF repository, a CA with an OCSP responder and a CRL, local morse-pins, morse-records
 and morse-enclave repositories, and for check 7 a statements branch, GitHub's activity and runs listings, and a fake bundle
 verifier. It loads check-door.py, which loads rekor.py, door_records.py, door_checks.py, signer.py and signer_watch.py, and refuses the network to every test that imports it.
@@ -790,3 +790,34 @@ class Fixture(unittest.TestCase):
 
     def ignored(self, index, reason):
         return f"the entry at {ORIGIN}/{index} does not verify, so this run ignores it: {reason}"
+
+
+class SignerFixture(Fixture):
+    """A door whose morse-pins the tests of check 7 commit to and push."""
+
+    def setUp(self):
+        super().setUp()
+        self.door.build_pins()
+        self.commit("README", "the publisher's push")
+
+    def check7(self, out):
+        return self.section(out, "check 7")
+
+    def commit(self, path, text, branch=None):
+        pins = self.door.root / "pins"
+        if branch:
+            self.door.git("checkout", "-q", "-b", branch)
+        (pins / path).parent.mkdir(parents=True, exist_ok=True)
+        (pins / path).write_text(text)
+        self.door.git("add", "-A")
+        self.door.git("commit", "-q", "-m", path)
+        head = self.door.head()
+        if branch:
+            self.door.git("checkout", "-q", "main")
+        return head
+
+    def last_push(self, **change):
+        def edit(events):
+            events[-1] = {**events[-1], **change}
+            return events
+        self.door.activity_edit = edit

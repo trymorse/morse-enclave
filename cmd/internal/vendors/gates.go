@@ -47,6 +47,8 @@ func Pinned(set attestation.VendorSet) func(vendor, field, release string) bool 
 			return set.Near.Lists(field, release)
 		case attester.Tinfoil.Name:
 			return set.Tinfoil.Lists(field, release)
+		case attester.Morse.Name:
+			return attestation.ActiveMorsePins().Pins.Lists(field, release)
 		}
 		return false
 	}

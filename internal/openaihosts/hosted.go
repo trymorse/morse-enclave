@@ -55,6 +55,8 @@ func (HostedKeyChanged) HealthOutcome() health.Outcome { return health.UpstreamE
 func (HostedKeyChanged) RetriesAs() health.Outcome     { return health.UpstreamBusy }
 func (HostedKeyChanged) KeyChanged() bool              { return true }
 
+func HostedRefusal(r upstream.Reply) error { return hostedRefusal(r) }
+
 func hostedRefusal(r upstream.Reply) error {
 	if r.Status == http.StatusServiceUnavailable {
 		return hostedNotReady{apierr.SanitizedUpstreamError(r.Status, r.Body)}

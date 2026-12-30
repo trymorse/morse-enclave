@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "test_values": true,
+  "min_gpus": 2,
+  "images": [
+    {
+      "name": "confos-gpu-b300-test-2026-12-29",
+      "mrtd": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "rtmr1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rtmr2": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "boot_digests": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+  ],
+  "model_digests": [
+    "2222222222222222222222222222222222222222222222222222222222222222"
+  ]
+}

@@ -268,11 +268,15 @@ func (b *Brave) assemble(ctx context.Context, name string, hit locationHit, full
 	}
 	links, total := collectPhotoLinks(hit, limit)
 	photos := b.scrubPhotos(ctx, name, links, full)
+	photoCount := len(photos)
+	if !full && len(photos) > 0 {
+		photoCount = min(total, maxPhotos)
+	}
 	out := Enrichment{
 		Source:     "brave",
 		ZDR:        b.zdr,
 		Photos:     photos,
-		PhotoCount: max(total, len(photos)),
+		PhotoCount: photoCount,
 		Rating:     pickRating(hit),
 		PriceTier:  pickPrice(hit),
 		About:      pickAbout(hit),

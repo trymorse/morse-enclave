@@ -24,6 +24,7 @@ import (
 	"morse/backend/internal/chat"
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/e2ee/ehbp"
+	"morse/backend/internal/morsetee"
 	"morse/backend/internal/near"
 	"morse/backend/internal/phala"
 	"morse/backend/internal/tinfoil"
@@ -61,6 +62,9 @@ type Deps struct {
 	Observe      func(attested.Event)
 	Lists        func(tinfoil.ListEvent)
 	PhalaServers *PhalaServers
+	MorseHosts   []morsetee.HostConfig
+	MorseEnabled func() bool
+	MorseObserve func(morsetee.Event)
 }
 
 type PhalaServers struct {
@@ -88,6 +92,8 @@ func Of(v *attester.Vendor) Vendor {
 		return nearVendor{vendor{v}}
 	case attester.Tinfoil:
 		return tinfoilVendor{vendor{v}}
+	case attester.Morse:
+		return morseVendor{vendor{v}}
 	}
 	panic(fmt.Sprintf("tee: attester %s has no vendor", v))
 }

@@ -35,7 +35,10 @@ var Near = &Vendor{Name: "near", Gateway: "https://cloud-api.near.ai", KeyEnv: "
 // why: Tinfoil's router seals whole request and reply bodies (EHBP), so a sealed chat carries native tool calls.
 var Tinfoil = &Vendor{Name: "tinfoil", Gateway: "https://inference.tinfoil.sh", KeyEnv: "TINFOIL_API_KEY", retriesBusy: true, sealsBody: true, sealsAudio: true}
 
-var vendors = []*Vendor{Phala, Near, Tinfoil}
+// why: Morse's attested GPU hosts speak X-Wing EHBP behind one attester; the live host pool lives behind it.
+var Morse = &Vendor{Name: "morse", Gateway: "https://morse-tee.internal", KeyEnv: "MORSE_TEE_API_KEY", retriesBusy: true, sealsBody: true}
+
+var vendors = []*Vendor{Phala, Near, Tinfoil, Morse}
 
 var ErrUnknown = errors.New("unknown attester")
 

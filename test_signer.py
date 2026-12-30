@@ -27,34 +27,7 @@ REAL_COMMIT = "1297f803b23d81fa647eacc6af2f73b9d0fdea72"
 REAL_RUN = "https://github.com/trymorse/morse-pins/actions/runs/42775637517/attempts/1"
 
 
-class SignerTest(Fixture):
-    def setUp(self):
-        super().setUp()
-        self.door.build_pins()
-        self.commit("README", "the publisher's push")
-
-    def check7(self, out):
-        return self.section(out, "check 7")
-
-    def commit(self, path, text, branch=None):
-        pins = self.door.root / "pins"
-        if branch:
-            self.door.git("checkout", "-q", "-b", branch)
-        (pins / path).parent.mkdir(parents=True, exist_ok=True)
-        (pins / path).write_text(text)
-        self.door.git("add", "-A")
-        self.door.git("commit", "-q", "-m", path)
-        head = self.door.head()
-        if branch:
-            self.door.git("checkout", "-q", "main")
-        return head
-
-    def last_push(self, **change):
-        def edit(events):
-            events[-1] = {**events[-1], **change}
-            return events
-        self.door.activity_edit = edit
-
+class SignerTest(SignerFixture):
     def test_a_clean_history_passes_and_saves_where_it_stopped(self):
         self.door.sign("prod")
         self.door.sign("dev")
@@ -351,7 +324,7 @@ class SignerTest(Fixture):
             self.assertIn(f"FAIL: the push by morse-publisher[bot] at {PUSHED}, from {before} to {self.door.head()}, changes {file}: a file the signer signs, which only morse-pins-publisher[bot] pushes", out)
 
     def test_the_signer_signs_its_pins_files_and_every_path_under_routes_v5_v6_and_v7(self):
-        for path in ("enclave_pins.json", *signer.VENDOR_FILES, "routes/prod/routes.json", "routes/prod/base", "routes/dev/routes.json", "routes/staging/x", "routes/README",
+        for path in ("enclave_pins.json", "morse_hosts_pins.json", *signer.VENDOR_FILES, "routes/prod/routes.json", "routes/prod/base", "routes/dev/routes.json", "routes/staging/x", "routes/README",
                      "pods/prod/pods.json", "pods/README", "v5/phala_pins.json", "v5/near_pins.json", "v5/README", "v6/phala_server_images.json", "v6/README", "v7/phala_server_images.json", "v7/README"):
             self.assertTrue(signer.signs(path), path)
         for path in ("README.md", "composes/a.yml", "routes", "routes.json", "pods", "pods.json", "v4/routes/prod/routes.json", "v5", "v6", "v7", "v4/v5/phala_pins.json", "v4/v6/phala_server_images.json", "v4/v7/phala_server_images.json", ".github/workflows/sign.yml", "sigstore_trusted_root.json"):

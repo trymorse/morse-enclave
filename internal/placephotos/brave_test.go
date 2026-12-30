@@ -248,3 +248,49 @@ func TestAllowsOnlyEnrichPath(t *testing.T) {
 		}
 	}
 }
+
+// why: Dec 29 bug bash (chat/place-photo-count-more-than-gallery): photo_count must never promise
+// more photos than the gallery can open, capping thumb at maxPhotos and matching len(photos) on full.
+func TestPhotoCountCapsThumbToMaxAndMatchesScrubbedFull(t *testing.T) {
+	pngBytes := makeTestPNG()
+	var failP2, failAll atomic.Bool
+	imgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failAll.Load() || (failP2.Load() && strings.HasSuffix(r.URL.Path, "/p2.png")) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBytes)
+	}))
+	defer imgSrv.Close()
+
+	braveSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"type":"locations","results":[{"id":"poi-1","title":"La Playa Inn","coordinates":[34.4101,-119.6901],"rating":{"ratingValue":4.8,"reviewCount":120},"thumbnail":{"src":"https://images.example/p1.png"},"pictures":{"results":[{"src":"https://images.example/p1.png"},{"src":"https://images.example/p2.png"},{"src":"https://images.example/p3.png"},{"src":"https://images.example/p4.png"},{"src":"https://images.example/p5.png"}]}}]}`))
+	}))
+	defer braveSrv.Close()
+
+	b := NewBrave(Config{BaseURL: braveSrv.URL, APIKey: "k", HTTPClient: braveSrv.Client(), Images: newTestImageFetcher(t, imgSrv)})
+
+	thumb := mustEnrich(t, b, url.Values{"name": {"La Playa Inn"}, "lat": {"34.41"}, "lon": {"-119.69"}, "mode": {"anonymous"}})
+	if len(thumb.Photos) != 1 || thumb.PhotoCount != maxPhotos {
+		t.Fatalf("thumb (5 Brave URLs): photos=%d photo_count=%d, want 1 and %d", len(thumb.Photos), thumb.PhotoCount, maxPhotos)
+	}
+
+	full := mustEnrich(t, b, url.Values{"name": {"La Playa Inn"}, "lat": {"34.41"}, "lon": {"-119.69"}, "mode": {"anonymous"}, "detail": {"full"}})
+	if len(full.Photos) != maxPhotos || full.PhotoCount != maxPhotos {
+		t.Fatalf("full (5 Brave URLs): photos=%d photo_count=%d, want %d and %d", len(full.Photos), full.PhotoCount, maxPhotos, maxPhotos)
+	}
+
+	failP2.Store(true)
+	partial := mustEnrich(t, b, url.Values{"name": {"La Playa Inn"}, "lat": {"34.41"}, "lon": {"-119.69"}, "mode": {"anonymous"}, "detail": {"full"}})
+	if len(partial.Photos) != 2 || partial.PhotoCount != 2 {
+		t.Fatalf("full (1 scrub failed): photos=%d photo_count=%d, want 2 and 2", len(partial.Photos), partial.PhotoCount)
+	}
+
+	failAll.Store(true)
+	none := mustEnrich(t, b, url.Values{"name": {"La Playa Inn"}, "lat": {"34.41"}, "lon": {"-119.69"}, "mode": {"anonymous"}})
+	if len(none.Photos) != 0 || none.PhotoCount != 0 {
+		t.Fatalf("thumb (all scrubs failed): photos=%d photo_count=%d, want 0 and 0", len(none.Photos), none.PhotoCount)
+	}
+}
