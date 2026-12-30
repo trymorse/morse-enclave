@@ -22,6 +22,7 @@ import (
 	"morse/backend/internal/jobs"
 	"morse/backend/internal/media"
 	"morse/backend/internal/morsereceipt"
+	"morse/backend/internal/morsetee"
 	"morse/backend/internal/plans/limits"
 	"morse/backend/internal/promptcheck"
 	"morse/backend/internal/upstream"
@@ -57,6 +58,7 @@ type Worker interface {
 	Session(ctx context.Context, v Vendor, id string) (json.RawMessage, error)
 	Sessions(ctx context.Context, v Vendor) ([]chat.ListedSession, error)
 	Unpinned(ctx context.Context) (Unpinned, error)
+	TakeMorseHostEvents(ctx context.Context, req MorseHostEventsRequest) (morsetee.EventBatch, error)
 }
 
 type Unpinned struct {
@@ -318,24 +320,23 @@ type ChatGrant struct {
 	Budgeted     bool
 	// why: AccountAlias is the same on every call of one account, and says nothing else of it. It keeps the wire name it
 	// had when it stood for one turn, so a relay and a worker of different releases still agree.
-	AccountAlias  string `json:"TurnKey,omitempty"`
-	RetryAlone    bool   `json:",omitempty"`
-	Figures       measure.RouteFigures
-	Sample        bool
-	CacheKeys     map[catalog.EndpointID]string `json:",omitempty"`
-	CacheSalt     string                        `json:",omitempty"`
-	Pods          map[catalog.EndpointID]string `json:",omitempty"`
-	PodDefaults   bool                          `json:",omitempty"`
-	PodScheduling PodGrant                      `json:",omitzero"`
-	RetriesBusy   []catalog.EndpointID          `json:",omitempty"`
+	AccountAlias    string `json:"TurnKey,omitempty"`
+	RetryAlone      bool   `json:",omitempty"`
+	Figures         measure.RouteFigures
+	Sample          bool
+	CacheKeys       map[catalog.EndpointID]string `json:",omitempty"`
+	CacheSalt       string                        `json:",omitempty"`
+	Pods            map[catalog.EndpointID]string `json:",omitempty"`
+	PodDefaults     bool                          `json:",omitempty"`
+	PodScheduling   PodGrant                      `json:",omitzero"`
+	PreAdmit        []catalog.EndpointID          `json:",omitempty"`
+	CompressRequest []catalog.EndpointID          `json:",omitempty"`
+	RetriesBusy     []catalog.EndpointID          `json:",omitempty"`
 	// why: tells the GPU host this chat may be turned away for the slots it keeps for Abliterated, since the next
 	// endpoint takes it. It is no PodGrant field because a non-zero PodGrant stops a silent try from being raced.
-	YieldsSlot bool `json:",omitempty"`
-	// why: tells the GPU host the next ready vendor's paid pricing and 10-minute warmth for value-per-GPU-second
-	// hand-back. Kept outside PodGrant so it does not stop a silent try from being raced.
-	ValueHandBack *chat.ValueHandBack `json:",omitempty"`
-	KeyPrice      *money.Price        `json:",omitempty"`
-	VeilPrice     money.VeilRate      `json:",omitempty"`
+	YieldsSlot bool           `json:",omitempty"`
+	KeyPrice   *money.Price   `json:",omitempty"`
+	VeilPrice  money.VeilRate `json:",omitempty"`
 	// why: a validation run on a dev server pays for each vendor request, so the relay may ask that one accepted post
 	// reach a vendor at most once; a worker that does not allow it refuses the post rather than run it without the cap.
 	OneAttempt     bool `json:",omitempty"`

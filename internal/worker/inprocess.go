@@ -16,6 +16,7 @@ import (
 	"morse/backend/internal/jobs"
 	"morse/backend/internal/lookup"
 	"morse/backend/internal/media"
+	"morse/backend/internal/morsetee"
 	"morse/backend/internal/plugins"
 	"morse/backend/internal/research"
 	"morse/backend/internal/speech"
@@ -24,54 +25,55 @@ import (
 )
 
 type InProcess struct {
-	phalaPinsRequired bool
-	oneAttempt        bool
-	cutRecord         func(CutEvent)
-	chats             map[string]chatName
-	retired           map[string]string
-	nonChats          map[string]nonChat
-	images            map[string]media.ImageGenerator
-	videos            map[string]media.VideoGenerator
-	uploadsVideo      map[string]bool
-	searches          map[string]web.Searcher
-	sealedSearches    map[string]bool
-	fetches           map[string]web.Fetcher
-	researchers       map[string]research.Researcher
-	transcribers      map[string]transcriber
-	speakers          map[string]speech.Speaker
-	endpoints         map[string]catalog.EndpointID
-	lookup            *lookup.Relay
-	plugins           *plugins.Relay
-	reports           Reporter
-	unpinned          func() []attested.UnpinnedRelease
-	vendorPins        func() *VendorPinsLag
-	vendorPinsMode    string
-	routesData        func() *RoutesData
-	routesDigest      string
-	now               func() time.Time
-	keepaliveEvery    time.Duration
-	videoSubmit       time.Duration
-	proofBudget       time.Duration
-	retryAloneWait    time.Duration
-	counters          counters
-	earlier           earlierCalls
-	sealing           sealedState
-	nonces            sealedNonces
-	pinLists          pinLists
-	privacyVeil       *PrivacyVeil
-	promptCheck       *PromptCheck
-	clipPlaces        *clipPlaces
-	screened          map[string]Screened
-	instance          string
-	clips             *SealedClips
-	mu                sync.Mutex
-	last              uint64
-	opened            map[Handle]*entry
-	tiers             map[string]catalog.Tier
-	runs              map[Handle]*taskRun
-	taskLife          time.Duration
-	chatDecodes       atomic.Uint64
-	reopens           atomic.Uint64
+	phalaPinsRequired   bool
+	oneAttempt          bool
+	cutRecord           func(CutEvent)
+	chats               map[string]chatName
+	retired             map[string]string
+	nonChats            map[string]nonChat
+	images              map[string]media.ImageGenerator
+	videos              map[string]media.VideoGenerator
+	uploadsVideo        map[string]bool
+	searches            map[string]web.Searcher
+	sealedSearches      map[string]bool
+	fetches             map[string]web.Fetcher
+	researchers         map[string]research.Researcher
+	transcribers        map[string]transcriber
+	speakers            map[string]speech.Speaker
+	endpoints           map[string]catalog.EndpointID
+	lookup              *lookup.Relay
+	plugins             *plugins.Relay
+	reports             Reporter
+	unpinned            func() []attested.UnpinnedRelease
+	takeMorseHostEvents func(epoch string, ack uint64) morsetee.EventBatch
+	vendorPins          func() *VendorPinsLag
+	vendorPinsMode      string
+	routesData          func() *RoutesData
+	routesDigest        string
+	now                 func() time.Time
+	keepaliveEvery      time.Duration
+	videoSubmit         time.Duration
+	proofBudget         time.Duration
+	retryAloneWait      time.Duration
+	counters            counters
+	earlier             earlierCalls
+	sealing             sealedState
+	nonces              sealedNonces
+	pinLists            pinLists
+	privacyVeil         *PrivacyVeil
+	promptCheck         *PromptCheck
+	clipPlaces          *clipPlaces
+	screened            map[string]Screened
+	instance            string
+	clips               *SealedClips
+	mu                  sync.Mutex
+	last                uint64
+	opened              map[Handle]*entry
+	tiers               map[string]catalog.Tier
+	runs                map[Handle]*taskRun
+	taskLife            time.Duration
+	chatDecodes         atomic.Uint64
+	reopens             atomic.Uint64
 }
 
 type Reporter interface {
@@ -81,6 +83,7 @@ type Reporter interface {
 	VendorRefused(model, host string, status int, code string)
 	VendorUnanswered(model, endpoint string, outcome health.Outcome, sent bool)
 	UpstreamErrorChunk(model string, code chat.ErrorCode)
+	MidstreamBreak(model, host string, reason health.MidstreamReason)
 	VendorUsageMissing(model string)
 	VideoRefused(model, reason string)
 	LinkRefused(model string, at health.Link)
@@ -119,34 +122,36 @@ func (NopReporter) LookupBusy(string)                                     {}
 func (NopReporter) VendorRefused(string, string, int, string)             {}
 func (NopReporter) VendorUnanswered(string, string, health.Outcome, bool) {}
 func (NopReporter) UpstreamErrorChunk(string, chat.ErrorCode)             {}
+func (NopReporter) MidstreamBreak(string, string, health.MidstreamReason) {}
 func (NopReporter) VendorUsageMissing(string)                             {}
 func (NopReporter) VideoRefused(string, string)                           {}
 func (NopReporter) LinkRefused(string, health.Link)                       {}
 
 type Config struct {
-	Models            map[string]Model
-	Retired           map[string]string
-	Lookup            *lookup.Relay
-	Plugins           *plugins.Relay
-	Reports           Reporter
-	Now               func() time.Time
-	CountingSlots     int
-	Sealing           Sealing
-	Keepalive         time.Duration
-	VideoSubmit       time.Duration
-	ProofBudget       time.Duration
-	RetryAloneWait    time.Duration
-	Unpinned          func() []attested.UnpinnedRelease
-	VendorPins        func() *VendorPinsLag
-	VendorPinsMode    string
-	RoutesData        func() *RoutesData
-	RoutesDigest      string
-	PrivacyVeil       *PrivacyVeil
-	PromptCheck       *PromptCheck
-	Clips             *SealedClips
-	PhalaPinsRequired bool
-	OneAttempt        bool
-	CutRecord         func(CutEvent)
+	Models              map[string]Model
+	Retired             map[string]string
+	Lookup              *lookup.Relay
+	Plugins             *plugins.Relay
+	Reports             Reporter
+	Now                 func() time.Time
+	CountingSlots       int
+	Sealing             Sealing
+	Keepalive           time.Duration
+	VideoSubmit         time.Duration
+	ProofBudget         time.Duration
+	RetryAloneWait      time.Duration
+	Unpinned            func() []attested.UnpinnedRelease
+	TakeMorseHostEvents func(epoch string, ack uint64) morsetee.EventBatch
+	VendorPins          func() *VendorPinsLag
+	VendorPinsMode      string
+	RoutesData          func() *RoutesData
+	RoutesDigest        string
+	PrivacyVeil         *PrivacyVeil
+	PromptCheck         *PromptCheck
+	Clips               *SealedClips
+	PhalaPinsRequired   bool
+	OneAttempt          bool
+	CutRecord           func(CutEvent)
 }
 
 // why: lets the commands' build checks read the rule each built worker holds, without sending it a chat.
@@ -174,7 +179,7 @@ func NewInProcess(cfg Config) (*InProcess, error) {
 		searches: map[string]web.Searcher{}, sealedSearches: map[string]bool{}, fetches: map[string]web.Fetcher{}, researchers: map[string]research.Researcher{}, transcribers: map[string]transcriber{},
 		speakers:  map[string]speech.Speaker{},
 		endpoints: map[string]catalog.EndpointID{},
-		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, routesDigest: cfg.RoutesDigest, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, clipPlaces: newClipPlaces(), screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt, cutRecord: cfg.CutRecord,
+		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, takeMorseHostEvents: cfg.TakeMorseHostEvents, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, routesDigest: cfg.RoutesDigest, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, clipPlaces: newClipPlaces(), screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt, cutRecord: cfg.CutRecord,
 		now: cfg.Now, keepaliveEvery: cmp.Or(cfg.Keepalive, keepalive), videoSubmit: cmp.Or(cfg.VideoSubmit, videoSubmitTimeout), proofBudget: cmp.Or(cfg.ProofBudget, proofBudget), retryAloneWait: cmp.Or(cfg.RetryAloneWait, aloneRetryWait), opened: map[Handle]*entry{},
 		tiers: map[string]catalog.Tier{}, runs: map[Handle]*taskRun{}, taskLife: taskrun.RunLife,
 	}
@@ -265,6 +270,13 @@ func (w *InProcess) Unpinned(context.Context) (Unpinned, error) {
 		u.PromptChecks = &PromptChecks{Worker: w.instance, Totals: totals}
 	}
 	return u, nil
+}
+
+func (w *InProcess) TakeMorseHostEvents(_ context.Context, req MorseHostEventsRequest) (morsetee.EventBatch, error) {
+	if w.takeMorseHostEvents == nil {
+		return morsetee.EventBatch{}, nil
+	}
+	return w.takeMorseHostEvents(req.Epoch, req.Ack), nil
 }
 
 func (w *InProcess) Poll(ctx context.Context, route, vendorID string) (jobs.Poll, error) {

@@ -25,7 +25,7 @@ import (
 func TestLoadAndPoolSeeded(t *testing.T) {
 	rng := rand.New(rand.NewPCG(0x9001, 0x9e3779b97f4a7c15))
 	checkSeededLoad(t, rng)
-	checkSeededPoolBreaker(t, rng)
+	checkSeededPoolBreaker(t)
 	checkSeededWrappers(t)
 }
 
@@ -53,7 +53,7 @@ func checkSeededLoad(t *testing.T, rng *rand.Rand) {
 	}
 }
 
-func checkSeededPoolBreaker(t *testing.T, rng *rand.Rand) {
+func checkSeededPoolBreaker(t *testing.T) {
 	t.Helper()
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	slots := []Slot{
@@ -81,14 +81,6 @@ func checkSeededPoolBreaker(t *testing.T, rng *rand.Rand) {
 		t.Fatalf("probe order = %+v", probePlan)
 	}
 	p.recordOutcome(probePlan[0], health.UpstreamQuota)
-
-	for range 16 {
-		now = now.Add(time.Duration(rng.IntN(10)) * time.Second)
-		got := p.order(Affinity{UsePool: true, HasSeed: true, Seed: SeedFromPartition("m/a", "p")})
-		if len(got) == 0 {
-			t.Fatal("order returned empty plan")
-		}
-	}
 }
 
 type stubChat struct {

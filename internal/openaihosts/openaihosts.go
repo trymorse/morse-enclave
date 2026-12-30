@@ -120,7 +120,6 @@ func (h Host) NewEHBPChat(baseURL, key, model string, to []byte, fixes catalog.F
 	p.SendsPodOnly = h.Name == MorseHosted.Name
 	p.SendsLane = h.Name == MorseHosted.Name
 	p.SendsYields = h.Name == MorseHosted.Name
-	p.SendsValueHandBack = h.Name == MorseHosted.Name
 	return p
 }
 

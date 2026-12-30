@@ -1,5 +1,5 @@
 """Reads of GitHub's API, for check_door.py and signer_watch.py. This is the only place the watcher retries GitHub:
-door_watch.py reruns a check only when its reads of CT, Rekor, TUF and DNS raised, and every GitHub read here ends in a
+door_watch.py reruns a check only when non-CT evidence reads raised, and every GitHub read here ends in a
 check 7 or check 9 result instead of an exception."""
 
 import time

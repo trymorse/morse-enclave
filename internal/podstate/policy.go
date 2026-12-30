@@ -58,6 +58,7 @@ func (l LoopShadow) Valid() bool {
 type State struct {
 	Policy             *Receipt              `json:"policy"`
 	AcceptedBodyFields []string              `json:"accepted_body_fields"`
+	RequestEncodings   []string              `json:"request_encodings,omitempty"`
 	Models             map[string]Pressure   `json:"models"`
 	LoopShadow         map[string]LoopShadow `json:"loop_shadow,omitempty"`
 }
@@ -68,8 +69,17 @@ func (s State) TakesLane() bool { return slices.Contains(s.AcceptedBodyFields, "
 
 func (s State) TakesYieldsSlot() bool { return slices.Contains(s.AcceptedBodyFields, "yields_slot") }
 
-func (s State) TakesValueHandBack() bool {
-	return slices.Contains(s.AcceptedBodyFields, "value_handback")
+const (
+	FieldSealedPreAdmit = "sealed_pre_admit"
+	EncodingGzipAAD     = "gzip-aad"
+)
+
+func (s State) TakesPreAdmit() bool {
+	return slices.Contains(s.AcceptedBodyFields, FieldSealedPreAdmit)
+}
+
+func (s State) TakesGzipRequest() bool {
+	return slices.Contains(s.RequestEncodings, EncodingGzipAAD)
 }
 
 var ErrSlotRefused = errors.New("pod slot refused the call unsent")

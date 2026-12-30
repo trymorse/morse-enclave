@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/catalog"
@@ -18,7 +19,7 @@ type protocol struct {
 	err    error
 }
 
-var schemesNarrowestFirst = []*chat.Scheme{ehbp.Scheme, near.Scheme, e2ee.Scheme}
+var schemesNarrowestFirst = []*chat.Scheme{ehbp.XWingScheme, ehbp.Scheme, near.Scheme, e2ee.Scheme}
 
 func protocolOf(header func(string) string) protocol {
 	for _, s := range schemesNarrowestFirst {
@@ -70,4 +71,14 @@ func hintedHexOnly(err error) error {
 	}
 	e.Message += " A plain message made only of long hex reads as ciphertext. Add any other text to it to send it plain."
 	return e
+}
+
+func refuseV21(o Opening) error {
+	if !o.PhalaE2EEV21 && slices.Contains(o.Header.Values(e2ee.HeaderVersion), e2ee.Version21) {
+		return protocolRefusal(e2ee.ErrInvalidVersion)
+	}
+	if err := e2ee.CheckRequest(func(name string) []string { return o.Header.Values(name) }); err != nil {
+		return protocolRefusal(err)
+	}
+	return nil
 }

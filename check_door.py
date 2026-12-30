@@ -14,12 +14,15 @@ enforced. With --verdict it also writes that outcome as JSON, which door_watch.p
 import argparse
 import base64
 import binascii
+import email.utils
 import hashlib
 import http.client
 import json
+import math
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -126,6 +129,70 @@ CT_UNREAD = (OSError, http.client.HTTPException, json.JSONDecodeError)
 # A source's answer that reads but does not hold the certificates it should, such as a DER or PEM that does not parse
 # or an entry missing a field. Caught after CT_UNREAD, since json.JSONDecodeError is a ValueError.
 CT_MALFORMED = (ValueError, KeyError, TypeError, AttributeError)
+CT_ATTEMPTS = 3
+CT_RETRY_WAIT = 20
+CT_RETRY_BUDGET = 120
+
+
+def retry_after_seconds(error, now=None):
+    if not isinstance(error, urllib.error.HTTPError) or (error.code < 500 and error.code != 429):
+        return None
+    headers = error.headers
+    if not headers:
+        return None
+    raw = next((v for k, v in headers.items() if k.lower() == "retry-after"), None)
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.isascii() and text.isdigit():
+        return int(text)
+    try:
+        when = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    delta = (when - (now or utcnow())).total_seconds()
+    return 0 if delta <= 0 else math.ceil(delta)
+
+
+def ct_retry_wait(source, error):
+    if source != "certspotter":
+        return None
+    if isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429:
+        return None
+    retry_after = retry_after_seconds(error)
+    return CT_RETRY_WAIT if retry_after is None else retry_after
+
+
+def read_ct_sources(sources, names):
+    pairs = list(dict.fromkeys((source, name) for name in names for source in sources))
+    read, unread, malformed = {}, {}, {}
+    pending = {pair: (1, 0) for pair in pairs}
+    elapsed = 0
+    while pending:
+        due_at = min(ready_at for _, ready_at in pending.values())
+        if due_at > elapsed:
+            time.sleep(due_at - elapsed)
+            elapsed = due_at
+        due = [pair for pair in pairs if pair in pending and pending[pair][1] <= elapsed]
+        for pair in due:
+            attempt, _ = pending.pop(pair)
+            source, name = pair
+            try:
+                read[pair] = read_parsed(source, name)
+                unread.pop(pair, None)
+            except CT_UNREAD as e:
+                unread[pair] = e
+                wait = ct_retry_wait(source, e)
+                if attempt < CT_ATTEMPTS and wait is not None and elapsed + wait <= CT_RETRY_BUDGET:
+                    pending[pair] = (attempt + 1, elapsed + wait)
+            except CT_MALFORMED as e:
+                unread.pop(pair, None)
+                malformed[pair] = e
+    return read, unread, malformed
 
 
 def read_parsed(source, name):
@@ -389,34 +456,26 @@ def gather(args):
 
     sources = args.ct or ["certspotter"]
     names = args.name or [NAME]
+    read, unread, malformed = read_ct_sources(sources, names)
     seen, certificates, ct_counts, ct_unread, ct_malformed, ct_inventory = set(), [], {}, {}, {}, {}
     for name in names:
-        read, unread, malformed = {}, {}, {}
         for source in sources:
-            try:
-                read[source] = read_parsed(source, name)
-            except CT_UNREAD as e:
-                unread[source] = e
-            except CT_MALFORMED as e:
-                malformed[source] = e
-        for source, e in unread.items():
-            ct_unread.setdefault(source, {})[name] = e
-        if malformed:
-            ct_malformed[name] = malformed
-        for source in [s for s in sources if s in read]:
+            pair = (source, name)
+            if pair in unread:
+                ct_unread.setdefault(source, {})[name] = unread[pair]
+            if pair in malformed:
+                ct_malformed.setdefault(name, {})[source] = malformed[pair]
+            if pair not in read:
+                continue
             ct_inventory.setdefault(source, {})[name] = [{"entry": cert.source, "sha256": hashlib.sha256(der).hexdigest(), "covers": any(checks.covers(n, name) for n in cert.names),
-                                                          "not_after": cert.not_after.isoformat()} for der, cert in read[source]]
-            ct_counts.setdefault(source, {})[name] = len(covering(read[source], name))
-            for der, cert in covering(read[source], name):
+                                                          "not_after": cert.not_after.isoformat()} for der, cert in read[pair]]
+            ct_counts.setdefault(source, {})[name] = len(covering(read[pair], name))
+            for der, cert in covering(read[pair], name):
                 if hashlib.sha256(der).digest() in seen:
                     continue
                 seen.add(hashlib.sha256(der).digest())
                 if args.since is None or cert.not_after >= args.since:
                     certificates.append(cert)
-    if not ct_counts:
-        if ct_malformed:
-            raise next(e for errors in ct_malformed.values() for e in errors.values())
-        raise OSError("no CT source could be read: " + "; ".join(f"{source}: {checks.unread_why(errors)}" for source, errors in ct_unread.items()))
 
     pins_dir, records_dir = Path(args.pins), Path(args.records)
     history = read_pins_history(pins_dir)
@@ -577,14 +636,14 @@ def main(argv=None):
     parser.add_argument("--since", type=lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc), help="skip certificates that expired before this date")
     parser.add_argument("--environment", default="prod")
     parser.add_argument("--name", action="append", metavar="HOST", help=f"a hostname of the door to watch; give it once for each, {NAME} if omitted")
-    parser.add_argument("--verdict", help="a file to write this run's verdict to as JSON: its kind (passed, failed, unenforced or unread), exit code, whether a retry may read the evidence, the checks that failed and the checks not enforced, each check's messages, each CT source with why it could not be read or parsed for any name, or null when it was read for every name, and which names it read and which it could not (none when the evidence was unread), the watched hosts the failed checks' messages concern, or when no check failed, those the not enforced ones concern, each certificate check 1 judged with the names it covers and its judgment, every entry each CT source returned for each name, and each covering entry check 1 did not judge, with why")
+    parser.add_argument("--verdict", help="a file to write this run's verdict to as JSON: its kind (passed, failed, unenforced or unread), exit code, whether a retry may read the evidence, the Retry-After delay in seconds when a failing HTTP read gave one, the checks that failed and the checks not enforced, each check's messages, each CT source with why it could not be read or parsed for any name, or null when it was read for every name, and which names it read and which it could not (none when the evidence was unread), the watched hosts the failed checks' messages concern, or when no check failed, those the not enforced ones concern, each certificate check 1 judged with the names it covers and its judgment, every entry each CT source returned for each name, and each covering entry check 1 did not judge, with why")
     args = parser.parse_args(argv)
 
     try:
         ev = gather(args)
     except Exception as e:
         print(f"FAIL: could not read the evidence: {e!r}")
-        write_verdict(args.verdict, {"kind": "unread", "exit": 1, "retryable": True, "error": f"could not read the evidence: {e!r}", "failed": [], "unenforced": [], "checks": [], "ct": {}, "hosts": [], "ct_hosts": {}, "certificates": [], "ct_inventory": {}, "unjudged": []})
+        write_verdict(args.verdict, {"kind": "unread", "exit": 1, "retryable": True, "retry_after": retry_after_seconds(e), "error": f"could not read the evidence: {e!r}", "failed": [], "unenforced": [], "checks": [], "ct": {}, "hosts": [], "ct_hosts": {}, "certificates": [], "ct_inventory": {}, "unjudged": []})
         sys.exit(1)
     print(f"{len(ev.certificates)} certificates in CT cover {' or '.join(ev.names)}. morse-records has {len(ev.pointers)} {ev.environment} pointers, and {len(ev.verified)} of their entries verify.\n")
 
@@ -611,7 +670,7 @@ def main(argv=None):
     ct = {source: None for source in ev.ct_counts} | {source: checks.unread_why(errors) for source, errors in missed.items()}
     ct_hosts = {source: {"read": [n for n in ev.names if n in ev.ct_counts.get(source, {}) and n not in missed.get(source, {})], "unread": [n for n in ev.names if n in missed.get(source, {})]} for source in ct}
     hosts = hosts_at(results, failed, "FAIL", ev.names) if failed else hosts_at(results, unenforced, "NOT ENFORCED", ev.names)
-    write_verdict(args.verdict, {"kind": kind, "exit": code, "retryable": False, "error": None, "failed": failed, "unenforced": unenforced, "checks": results, "ct": ct, "hosts": hosts,
+    write_verdict(args.verdict, {"kind": kind, "exit": code, "retryable": False, "retry_after": None, "error": None, "failed": failed, "unenforced": unenforced, "checks": results, "ct": ct, "hosts": hosts,
                                  "ct_hosts": ct_hosts, "certificates": certificate_identities(ev), "ct_inventory": ev.ct_inventory, "unjudged": unjudged(ev, args.since)})
     write_state(Path(args.sequence_state), ev)
     sys.exit(code)

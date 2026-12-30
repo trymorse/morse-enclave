@@ -20,6 +20,7 @@ import (
 type Model struct {
 	ID        catalog.ModelID
 	Endpoint  catalog.EndpointID
+	Host      string
 	Tier      catalog.Tier
 	Retention catalog.Retention
 	Attester  string

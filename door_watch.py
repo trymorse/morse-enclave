@@ -3,8 +3,10 @@
 Usage: python3 door_watch.py --state <dir> [--alerts] [--restored <source> [--restored-at <time>]] --run-url <url> --alert-body alert.md [--setup-code N --setup-log setup.txt] -- <check-door.py command>
 
 It passes --verdict to the command, so the kind of each run comes from check-door.py's JSON verdict. It reruns only a
-run whose reads of CT, Rekor, TUF or DNS raised. GitHub is retried inside check-door.py (github_read.py, after 2s and 5s), and a
-GitHub read that still fails ends as a check 7 or check 9 result, so this does not rerun it. A run with no
+run whose reads of the live attestation, Rekor, TUF or DNS raised, honoring Retry-After from the verdict within its
+retry wait budget. CT (certspotter) is retried per unread name inside check-door.py, honoring Retry-After, and ends as
+a check 1 result so checks 2 to 9 still run. GitHub is retried inside check-door.py (github_read.py, after 2s and 5s),
+and a GitHub read that still fails ends as a check 7 or check 9 result, so this does not rerun either. A run with no
 verdict, or one whose exit code is not the verdict's, could not watch the door. It keeps the last kind and how many
 runs in a row had it in <dir>/streak. It also keeps, in <dir>/ct-streak, how many runs in a row each CT source could
 not be read and since when: a run that read the source restarts it, and a run that read no evidence leaves it as it
@@ -19,6 +21,7 @@ writes ct_resolved=true, so the workflow closes the alerts they recover from.
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -30,6 +33,7 @@ from pathlib import Path
 
 ATTEMPTS = 3
 RETRY_WAIT = 20
+RETRY_BUDGET = 120
 ALERT_AFTER = 3
 RUN_GAP_MINUTES = 7
 CT_ALERT_AFTER = 36
@@ -48,6 +52,7 @@ class Run:
     hosts: tuple = ()
     certificate_hosts: tuple = ()
     ct_hosts: tuple = ()
+    retry_after: int | float | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,12 @@ class Alert:
     body: str
 
 
+def parse_retry_after(value):
+    if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+        return value
+    return None
+
+
 def judge(code, output, verdict):
     if verdict is None or verdict.get("exit") != code:
         return Run(code, output, "unread")
@@ -65,7 +76,7 @@ def judge(code, output, verdict):
     check1 = {h for c in verdict.get("checks") or () if c.get("check") == 1 for m in c.get("messages") or () if m.get("level") == "FAIL" for h in m.get("hosts") or ()}
     ct_hosts = tuple((source, tuple(h.get("read") or ()), tuple(h.get("unread") or ())) for source, h in (verdict.get("ct_hosts") or {}).items())
     return Run(code, output, verdict["kind"], tuple(verdict["unenforced"]), verdict["retryable"], tuple(verdict["failed"]), tuple((verdict.get("ct") or {}).items()), hosts,
-               tuple(h for h in hosts if h in check1), ct_hosts)
+               tuple(h for h in hosts if h in check1), ct_hosts, parse_retry_after(verdict.get("retry_after")))
 
 
 def read_verdict(path):
@@ -78,6 +89,7 @@ def read_verdict(path):
 def watch(command):
     with tempfile.TemporaryDirectory() as tmp:
         verdict = Path(tmp) / "verdict.json"
+        waited = 0
         for attempt in range(1, ATTEMPTS + 1):
             verdict.unlink(missing_ok=True)
             done = subprocess.run([*command, "--verdict", str(verdict)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -85,8 +97,14 @@ def watch(command):
             if not run.retryable:
                 return run
             print(f"attempt {attempt}: {run.output.rstrip(chr(10))}", flush=True)
-            if attempt < ATTEMPTS:
-                time.sleep(RETRY_WAIT)
+            if attempt >= ATTEMPTS:
+                return run
+            wait = RETRY_WAIT if run.retry_after is None else run.retry_after
+            if waited + wait > RETRY_BUDGET:
+                return run
+            if wait > 0:
+                time.sleep(wait)
+                waited += wait
         return run
 
 

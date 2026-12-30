@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"morse/backend/internal/enum"
 )
@@ -27,6 +28,20 @@ func PriorRequestRefused(ctx context.Context) bool {
 }
 
 type ErrorChunk struct{ Code ErrorCode }
+
+var ErrUnreadableChunk = errors.New("chat: could not read an upstream chunk")
+
+type unreadableChunk struct{ err error }
+
+func (e *unreadableChunk) Error() string   { return e.err.Error() }
+func (e *unreadableChunk) Unwrap() []error { return []error{e.err, ErrUnreadableChunk} }
+
+func UnreadableChunk(err error) error {
+	if err == nil || errors.Is(err, ErrUnreadableChunk) {
+		return err
+	}
+	return &unreadableChunk{err: err}
+}
 
 // why: MORS-8510. A vendor can open a reply and report an error before any text, so bytes may be out though the vendor
 // said nothing. Such a call is billed only the tokens the vendor reported, like one whose vendor sent only an error.

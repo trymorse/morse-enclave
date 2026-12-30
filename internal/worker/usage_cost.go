@@ -66,7 +66,11 @@ func (s *sseWriter) releaseUsage(reported chat.Usage, err error) error {
 	if s.heldUsage == nil {
 		return err
 	}
-	c := costed(*s.heldUsage, s.price, reported, unanswered(s.finish, s.sent))
+	if err == nil {
+		err = s.flushPending()
+	}
+	finish, sent := s.finishAndSent()
+	c := costed(*s.heldUsage, s.price, reported, unanswered(finish, sent))
 	s.heldUsage = nil
 	return cmp.Or(err, s.emit(c))
 }

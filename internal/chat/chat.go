@@ -60,13 +60,12 @@ type Call struct {
 	CacheSalt string
 	// why: a pod slot's pod changes with the signed pod list, so the worker sends a slot call only to the pod the relay
 	// granted (podpins.Pod.ID); a slot the worker sees holding another pod, or draining, refuses before sending.
-	Pod            string
-	WaitOnPod      bool
-	Lane           string
-	YieldsSlot     bool
-	ValueHandBack  *ValueHandBack
-	CarryReasoning bool
-	AdmitsE2EEV21  bool
+	Pod                                  string
+	WaitOnPod, PreAdmit, CompressRequest bool
+	Lane                                 string
+	YieldsSlot                           bool
+	CarryReasoning                       bool
+	AdmitsE2EEV21                        bool
 }
 
 var (

@@ -9,11 +9,14 @@ Usage: uv run test_check_door_hosts.py
 """
 
 import hashlib
+import itertools
 import json
 import sys
 import unittest
+import unittest.mock
 import urllib.error
 from datetime import timedelta
+from email.utils import format_datetime
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -247,6 +250,152 @@ class TwoHostsTest(Fixture):
         self.assertIn("FAIL: could not read the evidence: Refused('the DoH answer for inference.trymorse.ai has Status 2')", out)
         self.assertEqual(len((self.door.root / "caa.jsonl").read_text().splitlines()), 2)
         self.assertEqual(verdict["kind"], "unread")
+
+    def http_error(self, name, code=503, retry_after=None):
+        headers = {} if retry_after is None else {"Retry-After": retry_after}
+        return urllib.error.HTTPError(check_door.CERTSPOTTER_URL.format(name), code, "Service Unavailable", headers, None)
+
+    def test_both_hosts_unread_leave_check_1_not_enforced_and_still_run_checks_2_to_9(self):
+        self.door.doh = lambda url: json.dumps({"Status": 0, "Answer": [{"type": 257, "data": e} for e in CAA]}).encode()
+        self.door.certspotter_answers("inference.trymorse.ai", self.http_error("inference.trymorse.ai", 503, "7"))
+        self.door.certspotter_answers(self.SECOND, self.http_error(self.SECOND, 503, "7"))
+        before_last_run = self.door.state()["last_run"]
+        code, out, verdict = self.run_both("--ct", "certspotter", sample=True)
+        self.assertEqual(code, 2, out)
+        self.assertEqual((verdict["kind"], verdict["unenforced"], verdict["retryable"], verdict["hosts"]),
+                         ("unenforced", [1], False, ["inference.trymorse.ai", self.SECOND]))
+        self.assertEqual(verdict["ct_hosts"], {"certspotter": {"read": [], "unread": ["inference.trymorse.ai", self.SECOND]}})
+        check1 = self.section(out, "check 1")
+        for host in ("inference.trymorse.ai", self.SECOND):
+            self.assertIn(f"NOT ENFORCED: check 1 not enforced for {host} on this run: no CT source could be read for it: certspotter:", check1)
+        for check in ("check 2", "check 3", "check 4", "check 5", "check 6", "check 7", "check 8", "check 9"):
+            self.assertEqual(self.section(out, check), "  OK")
+        self.assertEqual(len((self.door.root / "caa.jsonl").read_text().splitlines()), 4)
+        self.assertNotEqual(self.door.state()["last_run"], before_last_run)
+        self.assertEqual(self.door.slept, [7, 7])
+        self.door.visibility = 404
+        code, out, verdict = self.run_both("--ct", "certspotter")
+        self.assertEqual(code, 1, out)
+        self.assertEqual((verdict["kind"], verdict["failed"], verdict["unenforced"], verdict["hosts"]), ("failed", [9], [1], []))
+
+    def test_both_hosts_malformed_leave_check_1_not_enforced_without_retrying(self):
+        self.door.certspotter_sequence("inference.trymorse.ai", [{"id": "1"}])
+        self.door.certspotter_sequence(self.SECOND, [{"id": "2"}])
+        code, out, verdict = self.run_both("--ct", "certspotter")
+        self.assertEqual(code, 2, out)
+        self.assertEqual((verdict["kind"], verdict["unenforced"], verdict["hosts"]), ("unenforced", [1], ["inference.trymorse.ai", self.SECOND]))
+        for check in ("check 2", "check 3", "check 4", "check 5", "check 6", "check 7", "check 8", "check 9"):
+            self.assertEqual(self.section(out, check), "  OK")
+        self.assertEqual(self.door.slept, [])
+
+    def test_retrying_an_unread_host_does_not_reread_the_host_already_read_and_honors_retry_after(self):
+        self.door.certspotter_sequence("inference.trymorse.ai", [self.door.ct[0]])
+        self.door.certspotter_sequence(self.SECOND, self.http_error(self.SECOND, 503, "9"), [self.door.ct[0]])
+        code, out, verdict = self.run_both("--ct", "certspotter")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(verdict["ct"], {"certspotter": None})
+        self.assertEqual(self.door.slept, [9])
+        first_url = check_door.CERTSPOTTER_URL.format("inference.trymorse.ai")
+        second_url = check_door.CERTSPOTTER_URL.format(self.SECOND)
+        self.assertEqual(self.door.certspotter_reads.count(first_url), 1)
+        self.assertEqual(self.door.certspotter_reads.count(second_url), 2)
+
+    def test_retry_after_honors_http_date_zero_non_retryable_and_budget_limit(self):
+        now = NOW.replace(microsecond=0)
+        self.door.ran(now - timedelta(minutes=5))
+        when = format_datetime(now + timedelta(seconds=15), usegmt=True)
+        self.door.certspotter_sequence("inference.trymorse.ai", self.http_error("inference.trymorse.ai", 503, "0"), [self.door.ct[0]])
+        self.door.certspotter_sequence(self.SECOND, self.http_error(self.SECOND, 503, when), [self.door.ct[0]])
+        with unittest.mock.patch.object(check_door, "utcnow", lambda: now):
+            code, out, _ = self.run_both("--ct", "certspotter")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.door.slept, [15])
+
+        self.door.certspotter_sequence("inference.trymorse.ai", self.http_error("inference.trymorse.ai", 429, "3600"))
+        self.door.certspotter_sequence(self.SECOND, self.http_error(self.SECOND, 503, "8"), [self.door.ct[0]])
+        code, out, verdict = self.run_both("--ct", "certspotter")
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.door.slept, [8])
+        self.assertEqual(verdict["ct_hosts"], {"certspotter": {"read": [self.SECOND], "unread": ["inference.trymorse.ai"]}})
+
+        self.door.certspotter_sequence("inference.trymorse.ai", self.http_error("inference.trymorse.ai", 404))
+        self.door.certspotter_sequence(self.SECOND, [self.door.ct[0]])
+        code, out, _ = self.run_both("--ct", "certspotter")
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.door.slept, [])
+
+
+class BoundedCTRetryTest(unittest.TestCase):
+    def test_bounded_ct_retry_invariants(self):
+        names = ["inference.trymorse.ai", "api.morseinference.com"]
+        terminal = ("ok", "404", "malformed", "503_over")
+        retryable = ("503_none", "503_0", "503_15", "503_70")
+        scripts = [(a,) for a in terminal]
+        for a in retryable:
+            for b in terminal:
+                scripts.append((a, b))
+            for b in retryable:
+                for c in ("ok", "503_none", "malformed"):
+                    scripts.append((a, b, c))
+
+        def make_error(kind, name):
+            url = check_door.CERTSPOTTER_URL.format(name)
+            if kind == "404":
+                return urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            if kind == "malformed":
+                return KeyError("cert_der")
+            header = {"503_none": {}, "503_0": {"Retry-After": "0"}, "503_15": {"Retry-After": "15"},
+                      "503_70": {"Retry-After": "70"}, "503_over": {"Retry-After": "300"}}[kind]
+            return urllib.error.HTTPError(url, 503, "Service Unavailable", header, None)
+
+        def expected_wait(kind):
+            return {"503_none": 20, "503_0": 0, "503_15": 15, "503_70": 70, "503_over": 300}.get(kind)
+
+        cases = 0
+        for pair_scripts in itertools.product(scripts, repeat=2):
+            cases += 1
+            by_name = dict(zip(names, pair_scripts))
+            attempts = {n: 0 for n in names}
+            history = {n: [] for n in names}
+            slept = []
+            clock = [0]
+
+            def fake_sleep(seconds):
+                self.assertGreater(seconds, 0)
+                slept.append(seconds)
+                clock[0] += seconds
+
+            def fake_read(source, name):
+                idx = attempts[name]
+                self.assertLess(idx, len(by_name[name]))
+                attempts[name] += 1
+                kind = by_name[name][idx]
+                history[name].append((clock[0], kind))
+                if kind == "ok":
+                    return []
+                raise make_error(kind, name)
+
+            with unittest.mock.patch.object(check_door, "read_parsed", fake_read), \
+                    unittest.mock.patch.object(check_door.time, "sleep", fake_sleep):
+                read, unread, malformed = check_door.read_ct_sources(["certspotter"], names)
+
+            self.assertLessEqual(sum(slept), 120)
+            for name in names:
+                pair = ("certspotter", name)
+                events = history[name]
+                self.assertGreaterEqual(len(events), 1)
+                self.assertLessEqual(len(events), 3)
+                for (t1, kind1), (t2, _) in zip(events, events[1:]):
+                    self.assertNotIn(kind1, ("ok", "404", "malformed"))
+                    wait = expected_wait(kind1)
+                    self.assertLessEqual(t1 + wait, 120)
+                    self.assertGreaterEqual(t2 - t1, wait)
+                last_t, last_kind = events[-1]
+                if last_kind in retryable and len(events) < 3:
+                    self.assertGreater(last_t + expected_wait(last_kind), 120)
+                membership = (pair in read, pair in unread, pair in malformed)
+                self.assertEqual(membership, (last_kind == "ok", last_kind not in ("ok", "malformed"), last_kind == "malformed"))
+        self.assertEqual(cases, len(scripts) ** 2)
 
 
 if __name__ == "__main__":

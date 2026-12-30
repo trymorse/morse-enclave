@@ -49,34 +49,95 @@ func isKeyChanged(err error) bool {
 	return errors.As(err, &changed) && changed.KeyChanged()
 }
 
+type compressRequestKey struct{}
+
+func withCompressRequest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, compressRequestKey{}, true)
+}
+
+func wantsCompressRequest(ctx context.Context) bool {
+	v, _ := ctx.Value(compressRequestKey{}).(bool)
+	return v
+}
+
+func withoutHeader(header http.Header, name string) http.Header {
+	if header == nil || len(header.Values(name)) == 0 {
+		return header
+	}
+	out := header.Clone()
+	out.Del(name)
+	return out
+}
+
+func prepareEHBPBody(ctx context.Context, body []byte, header http.Header) ([]byte, http.Header) {
+	if !wantsCompressRequest(ctx) {
+		return body, withoutHeader(header, ehbp.HeaderContentEncoding)
+	}
+	compressed, ok, err := ehbp.CompressPadded(body)
+	if err != nil || !ok {
+		return body, withoutHeader(header, ehbp.HeaderContentEncoding)
+	}
+	out := header.Clone()
+	if out == nil {
+		out = http.Header{}
+	}
+	out.Set(ehbp.HeaderContentEncoding, ehbp.EncodingGzip)
+	return compressed, out
+}
+
 func (s EHBPSender) open(ctx context.Context, body []byte, header http.Header) (*http.Response, io.Reader, error) {
 	if err := upstream.CheckEgress(ctx, body); err != nil {
 		return nil, nil, err
 	}
-	resp, reader, err := s.openOnce(ctx, body, header.Clone(), s.To)
-	if err == nil || !isKeyChanged(err) || s.RefreshKey == nil {
+	header, toBytes, refreshed, err := s.maybePreAdmit(ctx, body, header)
+	if err != nil {
+		return nil, nil, err
+	}
+	payload, reqHeader := prepareEHBPBody(ctx, body, header)
+	resp, reader, err := s.openOnce(ctx, payload, reqHeader.Clone(), toBytes)
+	if err == nil || refreshed || !isKeyChanged(err) || s.RefreshKey == nil {
 		return resp, reader, err
 	}
-	fresh, refreshErr := s.RefreshKey(ctx, s.To)
+	fresh, refreshErr := s.RefreshKey(ctx, toBytes)
 	if refreshErr != nil {
 		return nil, nil, refreshErr
 	}
-	return s.openOnce(ctx, body, header.Clone(), fresh)
+	retryHeader := reqHeader.Clone()
+	retryHeader.Del(AdmitTicketHeader)
+	return s.openOnce(ctx, payload, retryHeader, fresh)
 }
 
-func (s EHBPSender) openOnce(ctx context.Context, body []byte, header http.Header, toBytes []byte) (*http.Response, io.Reader, error) {
-	to, err := hpke.MLKEM768X25519().NewPublicKey(toBytes)
-	if err != nil {
-		return nil, nil, err
+func (s EHBPSender) maybePreAdmit(ctx context.Context, body []byte, header http.Header) (http.Header, []byte, bool, error) {
+	if !wantsPreAdmit(ctx) {
+		return header, s.To, false, nil
 	}
-	sealed, wire, err := ehbpclient.SealRequestTo(to, body)
-	if err != nil {
-		return nil, nil, err
+	toBytes := s.To
+	refreshed := false
+	ticket, err := s.preAdmit(ctx, body, header, toBytes)
+	if err != nil && isKeyChanged(err) && s.RefreshKey != nil {
+		fresh, refreshErr := s.RefreshKey(ctx, toBytes)
+		if refreshErr != nil {
+			return nil, nil, true, refreshErr
+		}
+		toBytes, refreshed = fresh, true
+		ticket, err = s.preAdmit(ctx, body, header, toBytes)
 	}
-	header.Set(ehbp.HeaderEncapsulatedKey, sealed.EncapsulatedHex())
-	e := s.Endpoint
-	e.Confirm = ehbp.Params{}.Confirm
-	e.OpenRefusal = func(r upstream.Reply) []byte {
+	if err != nil {
+		if shouldFallbackFromPreAdmit(err) {
+			return header, toBytes, refreshed, nil
+		}
+		return nil, nil, refreshed, err
+	}
+	out := header.Clone()
+	if out == nil {
+		out = http.Header{}
+	}
+	out.Set(AdmitTicketHeader, ticket)
+	return out, toBytes, refreshed, nil
+}
+
+func openSealedRefusal(sealed ehbpclient.Request) func(upstream.Reply) []byte {
+	return func(r upstream.Reply) []byte {
 		opener, err := sealed.Reply(r.Header.Get(ehbp.HeaderResponseNonce))
 		if err != nil {
 			// why: the host answers before it opens the request, as a bad key's 401 or a full queue's 429, in the
@@ -89,6 +150,22 @@ func (s EHBPSender) openOnce(ctx context.Context, body []byte, header http.Heade
 		}
 		return plain
 	}
+}
+
+func (s EHBPSender) openOnce(ctx context.Context, body []byte, header http.Header, toBytes []byte) (*http.Response, io.Reader, error) {
+	to, err := hpke.MLKEM768X25519().NewPublicKey(toBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	aad := ehbp.EncodingAAD(header.Get(ehbp.HeaderContentEncoding))
+	sealed, wire, err := ehbpclient.SealRequestToWithAAD(to, body, aad)
+	if err != nil {
+		return nil, nil, err
+	}
+	header.Set(ehbp.HeaderEncapsulatedKey, sealed.EncapsulatedHex())
+	e := s.Endpoint
+	e.Confirm = ehbp.Params{}.Confirm
+	e.OpenRefusal = openSealedRefusal(sealed)
 	resp, err := e.Open(upstream.WithoutEgress(ctx), upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: wire})
 	if err != nil {
 		return nil, nil, err

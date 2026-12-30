@@ -61,7 +61,7 @@ const (
 var limitFieldNames = [...][]string{MaxCompletionTokens: {"max_completion_tokens"}, MaxTokens: {"max_tokens"}, BothLimitFields: {"max_completion_tokens", "max_tokens"}}
 
 var (
-	errNotAnObject = errors.New("openaicompat: upstream sent a reply that is not a JSON object")
+	errNotAnObject = chat.UnreadableChunk(errors.New("openaicompat: upstream sent a reply that is not a JSON object"))
 	// why: as an apierr.Error it ends the call refused, so it is billed as stream.failure says.
 	errOnlyAnError = fmt.Errorf("%w: openaicompat: upstream answered 200 with only an error", apierr.ErrUpstream)
 )
@@ -90,19 +90,18 @@ type Provider struct {
 	CacheKeyHeader  string
 	// why: SGLang puts cache_salt at the front of every prefix-cache key, so calls with different salts share no
 	// cached prompt tokens (MORS-5262).
-	SendsCacheSalt     bool
-	SendsPodOnly       bool
-	SendsLane          bool
-	SendsYields        bool
-	SendsValueHandBack bool
-	Admit              func(chat.Call) error
-	StreamsOnly        bool
-	NoSeed             bool
-	NoParallel         bool
-	RespellsTools      bool
-	Headers            func(chat.Call) http.Header
-	ChargeFields       []string
-	Bill               func(usage json.RawMessage) (json.RawMessage, error)
+	SendsCacheSalt bool
+	SendsPodOnly   bool
+	SendsLane      bool
+	SendsYields    bool
+	Admit          func(chat.Call) error
+	StreamsOnly    bool
+	NoSeed         bool
+	NoParallel     bool
+	RespellsTools  bool
+	Headers        func(chat.Call) http.Header
+	ChargeFields   []string
+	Bill           func(usage json.RawMessage) (json.RawMessage, error)
 }
 
 var _ chat.Provider = (*Provider)(nil)
@@ -119,6 +118,12 @@ func (p *Provider) Stream(ctx context.Context, c chat.Call, emit func(chat.Chunk
 		head: morseHead{id: chat.NewReplyID(), model: c.Model, object: "chat.completion.chunk", created: time.Now().Unix()}}
 	ctx, keep := admitting(ctx, c)
 	defer func() { failure = keep(failure) }()
+	if c.PreAdmit {
+		ctx = withPreAdmit(ctx)
+	}
+	if c.CompressRequest {
+		ctx = withCompressRequest(ctx)
+	}
 	if err := p.Sender.Stream(ctx, body, p.headers(c), s.event); err != nil {
 		if refused := s.plainError(err); refused != nil {
 			return s.usage, refused
@@ -372,6 +377,12 @@ func (p *Provider) Complete(ctx context.Context, c chat.Call) (_ chat.Chunk, _ c
 	}
 	ctx, keep := admitting(ctx, c)
 	defer func() { failure = keep(failure) }()
+	if c.PreAdmit {
+		ctx = withPreAdmit(ctx)
+	}
+	if c.CompressRequest {
+		ctx = withCompressRequest(ctx)
+	}
 	body, err := p.Sender.Complete(ctx, reqBody, p.headers(c))
 	if err != nil {
 		return chat.Chunk{}, usageOfCut(body, p.readUsage), p.markSchemaOverload(c, err)
@@ -694,13 +705,6 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	}
 	if p.SendsYields && c.YieldsSlot {
 		set["yields_slot"] = json.RawMessage("true")
-	}
-	if p.SendsValueHandBack && c.ValueHandBack != nil {
-		b, err := json.Marshal(c.ValueHandBack)
-		if err != nil {
-			return nil, fmt.Errorf("marshal value_handback: %w", err)
-		}
-		set["value_handback"] = b
 	}
 	if p.SendsCacheSalt && c.CacheSalt != "" {
 		set["cache_salt"], _ = json.Marshal(c.CacheSalt)

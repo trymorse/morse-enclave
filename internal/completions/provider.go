@@ -21,7 +21,7 @@ const maxEvent = 16 << 20
 
 var ErrStreamFailed = errors.New("completions: the upstream stream failed")
 
-var errMalformedToolCall = errors.New("completions: the upstream started a tool call without an id or name, or twice")
+var errMalformedToolCall = chat.UnreadableChunk(errors.New("completions: the upstream started a tool call without an id or name, or twice"))
 
 type Translator interface {
 	Request(conv Conversation) (path, accept string, body any)
@@ -36,7 +36,7 @@ func On[E any](handle func(E) (done bool, err error)) func([]byte) (bool, error)
 	return func(data []byte) (bool, error) {
 		var e E
 		if json.Unmarshal(data, &e) != nil {
-			return false, ErrStreamFailed
+			return false, chat.UnreadableChunk(ErrStreamFailed)
 		}
 		return handle(e)
 	}
@@ -49,7 +49,7 @@ func (es Events) ByType(data []byte) (bool, error) {
 		Type string `json:"type"`
 	}
 	if json.Unmarshal(data, &peek) != nil {
-		return false, ErrStreamFailed
+		return false, chat.UnreadableChunk(ErrStreamFailed)
 	}
 	handle, handled := es[peek.Type]
 	if !handled {

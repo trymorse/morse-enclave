@@ -57,14 +57,25 @@ func SealRequest(recipient, plaintext []byte) (Request, []byte, error) {
 }
 
 func SealRequestTo(pk hpke.PublicKey, plaintext []byte) (Request, []byte, error) {
+	return SealRequestToWithAAD(pk, plaintext, nil)
+}
+
+func SealRequestToWithAAD(pk hpke.PublicKey, plaintext, aad []byte) (Request, []byte, error) {
 	kdf, aead := Suite()
 	enc, sender, err := hpke.NewSender(pk, kdf, aead, []byte(RequestInfo))
 	if err != nil {
 		return Request{}, nil, err
 	}
 	var body bytes.Buffer
+	if len(plaintext) == 0 && len(aad) > 0 {
+		sealed, err := sender.Seal(aad, nil)
+		if err != nil {
+			return Request{}, nil, err
+		}
+		body.Write(Frame(sealed))
+	}
 	for chunk := range slices.Chunk(plaintext, RequestChunk) {
-		sealed, err := sender.Seal(nil, chunk)
+		sealed, err := sender.Seal(aad, chunk)
 		if err != nil {
 			return Request{}, nil, err
 		}

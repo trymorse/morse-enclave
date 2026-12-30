@@ -20,9 +20,10 @@ func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool)
 	c.CacheKey, c.CacheSalt, c.Pod = o.cacheKey(r, g), g.CacheSalt, g.Pods[r.endpoint]
 	support, schedules := g.PodScheduling.supportFor(r.endpoint)
 	c.WaitOnPod = schedules && support.AcceptsWaitField && (last || g.PodScheduling.KeepOnPod)
+	c.PreAdmit = slices.Contains(g.PreAdmit, r.endpoint)
+	c.CompressRequest = slices.Contains(g.CompressRequest, r.endpoint)
 	c.Lane = g.PodScheduling.Lane
 	c.YieldsSlot = g.YieldsSlot
-	c.ValueHandBack = g.ValueHandBack
 	c = o.withPodDefaults(r, g, c)
 	if r.lastResort() {
 		c.Settings = slices.DeleteFunc(slices.Clone(c.Settings), func(name string) bool { return slices.Contains(r.sentWithout, name) })

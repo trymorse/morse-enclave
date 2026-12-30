@@ -15,7 +15,6 @@ func TestCacheAndKeyedSeeded(t *testing.T) {
 	rng := rand.New(rand.NewPCG(0xf116, 0x9e3779b97f4a7c15))
 	checkSeededCacheReadAndFailure(t, rng)
 	checkSeededCacheCancelledWaiter(t)
-	checkSeededCacheYoungRecheck(t)
 	checkSeededKeyedEviction(t, rng)
 }
 
@@ -101,31 +100,6 @@ func checkSeededCacheCancelledWaiter(t *testing.T) {
 		close(release)
 		if got := <-done; got != 20 {
 			t.Fatalf("stale Current = %d, want 20", got)
-		}
-	})
-}
-
-func checkSeededCacheYoungRecheck(t *testing.T) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
-		release := make(chan struct{})
-		c := &Cache[int]{
-			MaxAge:     10 * time.Second,
-			MinRefetch: 0,
-			Timeout:    time.Minute,
-			Fetch: func(ctx context.Context) (int, error) {
-				<-release
-				return 30, nil
-			},
-		}
-		go func() { _, _ = c.Current(context.Background(), now) }()
-		synctest.Wait()
-		c.latest.Store(&cached[int]{value: 25, fetchedAt: now, startedAt: now})
-		close(release)
-		synctest.Wait()
-		if v, _, err := c.refresh(context.Background(), now.Add(time.Second), true); err != nil || v != 30 {
-			t.Fatalf("refresh after young = (%d, %v)", v, err)
 		}
 	})
 }

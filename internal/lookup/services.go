@@ -33,9 +33,23 @@ type Source interface {
 	Get(ctx context.Context, path string) ([]byte, error)
 }
 
+//sumtype:decl
+type QueryKey interface{ isQueryKey() }
+
+type QueryCache struct{ Key string }
+
+type QueryBypass struct{}
+
+type QueryInvalid struct{}
+
+func (QueryCache) isQueryKey()   {}
+func (QueryBypass) isQueryKey()  {}
+func (QueryInvalid) isQueryKey() {}
+
 type QuerySource interface {
 	Allows(path string) bool
 	ContentType(path string) string
+	CanonicalKey(path string, query url.Values) QueryKey
 	Get(ctx context.Context, path string, query url.Values) ([]byte, error)
 }
 

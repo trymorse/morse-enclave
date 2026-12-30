@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+	"morse/backend/internal/lookup"
 	"morse/backend/internal/productimage"
 	"morse/backend/internal/upstream"
 )
@@ -97,62 +98,150 @@ func NewBrave(cfg Config) *Brave {
 func (b *Brave) Allows(path string) bool   { return path == EnrichPath }
 func (b *Brave) ContentType(string) string { return "application/json" }
 
-func (b *Brave) Get(ctx context.Context, _ string, query url.Values) ([]byte, error) {
-	mode := strings.ToLower(strings.TrimSpace(query.Get("mode")))
-	consent := strings.ToLower(strings.TrimSpace(query.Get("consent")))
-	if mode == "" {
-		return marshal(Enrichment{Source: "open", ZDR: b.zdr, Photos: []Photo{}})
+//sumtype:decl
+type queryPlan interface{ isQueryPlan() }
+
+type invalidPlan struct{}
+
+type localPlan struct{ reply Enrichment }
+
+type upstreamPlan struct {
+	req enrichReq
+	key string
+}
+
+func (invalidPlan) isQueryPlan()  {}
+func (localPlan) isQueryPlan()    {}
+func (upstreamPlan) isQueryPlan() {}
+
+func (b *Brave) CanonicalKey(path string, query url.Values) lookup.QueryKey {
+	switch p := b.classify(path, query).(type) {
+	case invalidPlan:
+		return lookup.QueryInvalid{}
+	case localPlan:
+		return lookup.QueryBypass{}
+	case upstreamPlan:
+		return lookup.QueryCache{Key: p.key}
 	}
-	if mode == "e2ee" && consent != "tap" {
+	panic("placephotos: unreachable queryPlan")
+}
+
+func (b *Brave) Get(ctx context.Context, path string, query url.Values) ([]byte, error) {
+	switch p := b.classify(path, query).(type) {
+	case invalidPlan:
 		return marshal(Enrichment{Source: "open", ZDR: b.zdr, Photos: []Photo{}})
+	case localPlan:
+		return marshal(p.reply)
+	case upstreamPlan:
+		out, err := b.enrich(ctx, p.req)
+		if err != nil {
+			return nil, err
+		}
+		return marshal(out)
+	}
+	panic("placephotos: unreachable queryPlan")
+}
+
+func (b *Brave) classify(path string, query url.Values) queryPlan {
+	if path != EnrichPath {
+		return invalidPlan{}
+	}
+	mode := strings.ToLower(strings.TrimSpace(query.Get("mode")))
+	switch mode {
+	case "anonymous", "private", "e2ee":
+	default:
+		return invalidPlan{}
+	}
+	place, ok := parsePlaceQuery(query)
+	if !ok {
+		return invalidPlan{}
+	}
+	consent := strings.ToLower(strings.TrimSpace(query.Get("consent")))
+	if mode == "e2ee" && consent != "tap" {
+		return localPlan{reply: Enrichment{Source: "open", ZDR: b.zdr, Photos: []Photo{}}}
 	}
 	if mode == "private" && !b.zdr && consent != "tap" {
-		return marshal(Enrichment{Source: "open", ZDR: false, RequiresZDR: true, Photos: []Photo{}})
-	}
-	if mode != "anonymous" && mode != "private" && mode != "e2ee" {
-		return marshal(Enrichment{Source: "open", ZDR: b.zdr, Photos: []Photo{}})
+		return localPlan{reply: Enrichment{Source: "open", ZDR: false, RequiresZDR: true, Photos: []Photo{}}}
 	}
 	if b.apiKey == "" {
-		return marshal(Enrichment{Source: "open", ZDR: b.zdr, Photos: []Photo{}})
-	}
-	name, lat, lon, ok := parsePlaceQuery(query)
-	if !ok {
-		return marshal(Enrichment{Source: "open", ZDR: b.zdr, Photos: []Photo{}})
+		return localPlan{reply: Enrichment{Source: "open", ZDR: b.zdr, Photos: []Photo{}}}
 	}
 	full := strings.EqualFold(strings.TrimSpace(query.Get("detail")), "full")
-	out, err := b.enrich(ctx, enrichReq{
-		name: name,
-		lat:  lat,
-		lon:  lon,
-		full: full,
-	})
-	if err != nil {
-		return nil, err
+	req := enrichReq{
+		name:    place.name,
+		lat:     place.lat,
+		lon:     place.lon,
+		latText: place.latText,
+		lonText: place.lonText,
+		full:    full,
 	}
-	return marshal(out)
+	return upstreamPlan{req: req, key: canonicalQuery(req)}
+}
+
+type parsedPlace struct {
+	name    string
+	lat     float64
+	lon     float64
+	latText string
+	lonText string
 }
 
 type enrichReq struct {
-	name string
-	lat  float64
-	lon  float64
-	full bool
+	name    string
+	lat     float64
+	lon     float64
+	latText string
+	lonText string
+	full    bool
 }
 
-func parsePlaceQuery(query url.Values) (string, float64, float64, bool) {
+func canonicalQuery(req enrichReq) string {
+	detail := "thumb"
+	if req.full {
+		detail = "full"
+	}
+	return url.Values{
+		"detail": {detail},
+		"lat":    {req.latText},
+		"lon":    {req.lonText},
+		"name":   {req.name},
+	}.Encode()
+}
+
+func formatCoord(v float64) string {
+	s := fmt.Sprintf("%.5f", v)
+	if s == "-0.00000" {
+		return "0.00000"
+	}
+	return s
+}
+
+func parseCoord(raw string, limit float64) (float64, string, bool) {
+	if strings.ContainsAny(raw, "_xXpP") {
+		return 0, "", false
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > limit {
+		return 0, "", false
+	}
+	text := formatCoord(v)
+	if rounded, err := strconv.ParseFloat(text, 64); err == nil {
+		v = rounded
+	}
+	return v, text, true
+}
+
+func parsePlaceQuery(query url.Values) (parsedPlace, bool) {
 	name := strings.TrimSpace(query.Get("name"))
 	if name == "" || len(name) > maxNameLen {
-		return "", 0, 0, false
+		return parsedPlace{}, false
 	}
-	lat, err1 := strconv.ParseFloat(query.Get("lat"), 64)
-	lon, err2 := strconv.ParseFloat(query.Get("lon"), 64)
-	if err1 != nil || err2 != nil || math.IsNaN(lat) || math.IsNaN(lon) {
-		return "", 0, 0, false
+	lat, latText, ok1 := parseCoord(query.Get("lat"), 90)
+	lon, lonText, ok2 := parseCoord(query.Get("lon"), 180)
+	if !ok1 || !ok2 {
+		return parsedPlace{}, false
 	}
-	if math.Abs(lat) > 90 || math.Abs(lon) > 180 {
-		return "", 0, 0, false
-	}
-	return name, lat, lon, true
+	return parsedPlace{name: name, lat: lat, lon: lon, latText: latText, lonText: lonText}, true
 }
 
 type searchResponse struct {
@@ -185,8 +274,8 @@ type bravePics struct {
 func (b *Brave) enrich(ctx context.Context, req enrichReq) (Enrichment, error) {
 	searchParams := url.Values{
 		"q":         {req.name},
-		"latitude":  {fmt.Sprintf("%.5f", req.lat)},
-		"longitude": {fmt.Sprintf("%.5f", req.lon)},
+		"latitude":  {req.latText},
+		"longitude": {req.lonText},
 		"radius":    {"1000"},
 	}
 	var found searchResponse

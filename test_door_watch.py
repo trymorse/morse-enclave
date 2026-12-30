@@ -10,6 +10,7 @@ Usage: uv run test_door_watch.py
 
 import contextlib
 import io
+import itertools
 import json
 import os
 import sys
@@ -38,10 +39,15 @@ BOTH_READ = {"crt.sh": None, "certspotter": None}
 CRTSH_DOWN = {"crt.sh": BAD_GATEWAY, "certspotter": None}
 
 
-def verdict(kind, unenforced=(), failed=(), ct=None, hosts=(), checks=()):
+def verdict(kind, unenforced=(), failed=(), ct=None, hosts=(), checks=(), retry_after=None, ct_hosts=None):
     code = {"passed": 0, "failed": 1, "unenforced": 2, "unread": 1}[kind]
     ct = {} if kind == "unread" else BOTH_READ if ct is None else ct
-    return {"kind": kind, "exit": code, "retryable": kind == "unread", "failed": list(failed), "unenforced": list(unenforced), "checks": list(checks), "ct": ct, "hosts": list(hosts)}
+    out = {"kind": kind, "exit": code, "retryable": kind == "unread", "failed": list(failed), "unenforced": list(unenforced), "checks": list(checks), "ct": ct, "hosts": list(hosts)}
+    if retry_after is not None:
+        out["retry_after"] = retry_after
+    if ct_hosts is not None:
+        out["ct_hosts"] = ct_hosts
+    return out
 
 
 def passed(ct=None):
@@ -55,12 +61,12 @@ def failed(*checks):
     return {"code": 1, "output": FAILED, "verdict": verdict("failed", failed=checks, hosts=first, checks=messages)}
 
 
-def unread():
-    return {"code": 1, "output": UNREAD, "verdict": verdict("unread")}
+def unread(retry_after=None):
+    return {"code": 1, "output": UNREAD, "verdict": verdict("unread", retry_after=retry_after)}
 
 
-def unenforced(*checks, output=GAP):
-    return {"code": 2, "output": output, "verdict": verdict("unenforced", checks)}
+def unenforced(*checks, output=GAP, ct=None, hosts=(), ct_hosts=None):
+    return {"code": 2, "output": output, "verdict": verdict("unenforced", checks, ct=ct, hosts=hosts, ct_hosts=ct_hosts)}
 
 
 def crashed():
@@ -342,6 +348,46 @@ class WatchTest(unittest.TestCase):
         w = self.watcher.run(unenforced(6))
         self.assertEqual(w.summary, f"check-door.py exited 2: unenforced, 1 run(s) in a row.\n\n```\n{GAP}```\n")
 
+    def test_both_hosts_unread_alarms_on_third_run_and_counts_ct_streak(self):
+        first, second = "inference.trymorse.ai", "api.morseinference.com"
+        both = unenforced(1, output="check 1 not enforced\n", ct={"certspotter": f"{first}: 503; {second}: 503"},
+                          hosts=(first, second), ct_hosts={"certspotter": {"read": [], "unread": [first, second]}})
+        runs = self.runs(*[both] * 3)
+        self.assertEqual([(w.code, w.alert, w.slept) for w in runs], [(0, "", []), (0, "", []), (0, "unenforced", [])])
+        self.assertEqual((runs[2].label, runs[2].key, runs[2].title),
+                         ("door-watch", f"unenforced check 1 for {first} and {second}",
+                          f"The inference door's watcher has not enforced check 1 for {first} and {second}"))
+        self.assertEqual(json.loads(self.watcher.read("door-state/ct-streak"))["certspotter"]["count"], 3)
+        self.assertNotIn("partial", json.loads(self.watcher.read("door-state/ct-streak"))["certspotter"])
+        later = self.runs(*[both] * (door_watch.CT_ALERT_AFTER - 3))
+        self.assertEqual(later[-1].ct_alert, "certspotter")
+        self.assertIn(f"no other source read {first} or {second}", later[-1].ct_body)
+
+    def test_mixed_one_and_both_hosts_unread_still_alarms_on_third_run(self):
+        first, second = "inference.trymorse.ai", "api.morseinference.com"
+        one = unenforced(1, output="check 1 not enforced\n", ct={"certspotter": "503"},
+                         hosts=(second,), ct_hosts={"certspotter": {"read": [first], "unread": [second]}})
+        both = unenforced(1, output="check 1 not enforced\n", ct={"certspotter": "503"},
+                          hosts=(first, second), ct_hosts={"certspotter": {"read": [], "unread": [first, second]}})
+        runs = self.runs(one, both, one)
+        self.assertEqual([w.alert for w in runs], ["", "", "unenforced"])
+        self.assertEqual(json.loads(self.watcher.read("door-state/ct-streak"))["certspotter"]["count"], 3)
+        self.assertTrue(json.loads(self.watcher.read("door-state/ct-streak"))["certspotter"]["partial"])
+
+    def test_retry_after_in_unread_verdict_governs_wait_and_respects_budget(self):
+        w = self.watcher.run(unread(9), passed())
+        self.assertEqual((w.code, w.slept), (0, [9]))
+        w = self.watcher.run(unread(0), passed())
+        self.assertEqual((w.code, w.slept), (0, []))
+        w = self.watcher.run(unread(300))
+        self.assertEqual((w.code, w.slept), (1, []))
+        w = self.watcher.run(unread(80), unread(50))
+        self.assertEqual((w.code, w.slept), (1, [80]))
+        for invalid in ("soon", -5, True):
+            self.watcher = Watcher(tempfile.mkdtemp(dir=self.tmp.name))
+            w = self.watcher.run(unread(invalid), passed())
+            self.assertEqual((w.code, w.slept), (0, [door_watch.RETRY_WAIT]), invalid)
+
 
 class VerdictTest(Fixture):
     def verdict(self, *extra, **kwargs):
@@ -445,6 +491,75 @@ class VerdictTest(Fixture):
         found, run = self.verdict()
         self.assertEqual((run.kind, run.retryable, found["error"]), ("failed", False, None))
         self.assertEqual((found["failed"], found["unenforced"]), ([9], [7]))
+
+    def test_http_503_with_retry_after_on_attestation_writes_retry_after_to_verdict(self):
+        self.door.attestation_answer = urllib.error.HTTPError(check_door.ATTESTATION_URL, 503, "Service Unavailable", {"Retry-After": "14"}, None)
+        found, run = self.verdict("--attestation", check_door.ATTESTATION_URL)
+        self.assertEqual((run.kind, run.retryable, found["retry_after"], run.retry_after), ("unread", True, 14, 14))
+
+    def test_both_hosts_unread_from_check_door_alarms_door_watch_on_third_run(self):
+        second = "api.morseinference.com"
+        self.door.ct[0] = certificate(self.door.tls, self.door.ca, "inference.trymorse.ai", ["inference.trymorse.ai", second], issuer_cn="test ca")
+        self.door.caa.append({"name": second, "caa": CAA})
+        for host in ("inference.trymorse.ai", second):
+            self.door.certspotter_answers(host, urllib.error.HTTPError(check_door.CERTSPOTTER_URL.format(host), 503, "Service Unavailable", {"Retry-After": "6"}, None))
+        found, run = self.verdict("--name", "inference.trymorse.ai", "--name", second, "--ct", "certspotter")
+        self.assertEqual((run.kind, run.retryable, run.unenforced, run.hosts), ("unenforced", False, (1,), ("inference.trymorse.ai", second)))
+        watcher = Watcher(tempfile.mkdtemp(dir=self.tmp.name))
+        entry = {"code": found["exit"], "output": run.output, "verdict": found}
+        runs = [watcher.run(entry) for _ in range(3)]
+        self.assertEqual([(w.code, w.alert, w.slept) for w in runs], [(0, "", []), (0, "", []), (0, "unenforced", [])])
+        self.assertEqual((runs[2].label, runs[2].key), ("door-watch", f"unenforced check 1 for inference.trymorse.ai and {second}"))
+
+    def test_bounded_unread_ct_streak_and_alarm_invariants(self):
+        first, second = "inference.trymorse.ai", "api.morseinference.com"
+        names = (first, second)
+        self.door.ct[0] = certificate(self.door.tls, self.door.ca, first, [first, second], issuer_cn="test ca")
+        self.door.caa.append({"name": second, "caa": CAA})
+        states = ((True, True), (True, False), (False, True), (False, False))
+        built = {}
+        for state in states:
+            for host, ok in zip(names, state):
+                answer = [self.door.ct[0]] if ok else urllib.error.HTTPError(check_door.CERTSPOTTER_URL.format(host), 503, "Service Unavailable", {}, None)
+                self.door.certspotter_answers(host, answer)
+            found, run = self.verdict("--name", first, "--name", second, "--ct", "certspotter")
+            unread_hosts = tuple(n for n, ok in zip(names, state) if not ok)
+            self.assertEqual([c["check"] for c in found["checks"]], list(range(1, 10)))
+            self.assertFalse(run.retryable)
+            self.assertEqual(run.kind, "passed" if not unread_hosts else "unenforced")
+            self.assertEqual(run.unenforced, () if not unread_hosts else (1,))
+            self.assertEqual(run.hosts, unread_hosts)
+            built[state] = run
+
+        self.door.visibility = 404
+        for host in names:
+            self.door.certspotter_answers(host, urllib.error.HTTPError(check_door.CERTSPOTTER_URL.format(host), 503, "Service Unavailable", {}, None))
+        _, failed_run = self.verdict("--name", first, "--name", second, "--ct", "certspotter")
+        self.assertEqual((failed_run.kind, failed_run.failed, failed_run.unenforced), ("failed", (9,), (1,)))
+        self.assertEqual(door_watch.alert_for(failed_run.kind, 1, "restored"), "failed")
+
+        now = datetime(2026, 12, 30, 15, 40, tzinfo=timezone.utc)
+        sequences = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            streak_path, ct_path = Path(tmp) / "streak", Path(tmp) / "ct-streak"
+            for seq in itertools.product(states, repeat=5):
+                sequences += 1
+                streak_path.unlink(missing_ok=True)
+                ct_path.unlink(missing_ok=True)
+                consecutive_unread = 0
+                for state in seq:
+                    run = built[state]
+                    count = door_watch.streak(streak_path, run.kind)
+                    ct_streaks = door_watch.ct_streaks(ct_path, run.ct, now, run.ct_hosts)
+                    alert = door_watch.alert_for(run.kind, count, "restored")
+                    has_unread = not all(state)
+                    consecutive_unread = consecutive_unread + 1 if has_unread else 0
+                    self.assertEqual(alert, "unenforced" if consecutive_unread >= 3 else None)
+                    if has_unread:
+                        self.assertEqual(ct_streaks["certspotter"]["count"], consecutive_unread)
+                    else:
+                        self.assertEqual(ct_streaks, {})
+        self.assertEqual(sequences, 4 ** 5)
 
 
 if __name__ == "__main__":

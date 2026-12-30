@@ -89,55 +89,88 @@ type Lookup struct {
 	Cached bool
 }
 
-type target struct {
+//sumtype:decl
+type resolved interface{ isResolved() }
+
+type cachedTarget struct {
 	service service
 	key     string
 	query   url.Values
 	path    string
 }
 
-func (r *Relay) resolve(name, path, rawQuery string) (target, error) {
-	s, ok := r.services[name]
-	if !ok {
-		return target{}, ErrNotFound
-	}
-	allowed := false
+type bypassTarget struct {
+	limit  limits.SharedLimit
+	source QuerySource
+	query  url.Values
+	path   string
+}
+
+func (cachedTarget) isResolved() {}
+func (bypassTarget) isResolved() {}
+
+func (s service) allows(path string) bool {
 	switch {
 	case s.Source != nil:
-		allowed = s.Source.Allows("/" + path)
+		return s.Source.Allows(path)
 	case s.QuerySource != nil:
-		allowed = s.QuerySource.Allows("/" + path)
+		return s.QuerySource.Allows(path)
 	default:
-		allowed = slices.Contains(s.Paths, "/"+path)
+		return slices.Contains(s.Paths, path)
 	}
-	if !allowed {
-		return target{}, ErrNotFound
+}
+
+func resolveQuerySource(name, path string, s service, query url.Values) (resolved, error) {
+	switch k := s.QuerySource.CanonicalKey("/"+path, query).(type) {
+	case QueryCache:
+		return cachedTarget{service: s, key: name + "/" + path + "?" + k.Key, query: query, path: path}, nil
+	case QueryBypass:
+		return bypassTarget{limit: s.Limit, source: s.QuerySource, query: query, path: path}, nil
+	case QueryInvalid:
+		return nil, ErrBadQuery
+	}
+	panic("lookup: unreachable QueryKey")
+}
+
+func (r *Relay) resolve(name, path, rawQuery string) (resolved, error) {
+	s, ok := r.services[name]
+	if !ok || !s.allows("/"+path) {
+		return nil, ErrNotFound
 	}
 	if len(rawQuery) > maxQueryBytes {
-		return target{}, ErrBadQuery
+		return nil, ErrBadQuery
 	}
 	query, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		return target{}, ErrBadQuery
+		return nil, ErrBadQuery
 	}
 	for k := range s.AuthQuery {
 		query.Del(k)
 	}
-	key := name + "/" + path + "?" + query.Encode()
-	// why: a Source answers by path alone, so a query string on it must neither miss nor crowd the shared cache.
 	if s.Source != nil {
-		key = name + "/" + path
+		// why: a Source answers by path alone, so a query string on it must neither miss nor crowd the shared cache.
+		return cachedTarget{service: s, key: name + "/" + path, query: query, path: path}, nil
 	}
-	return target{service: s, key: key, query: query, path: path}, nil
+	if s.QuerySource != nil {
+		return resolveQuerySource(name, path, s, query)
+	}
+	return cachedTarget{service: s, key: name + "/" + path + "?" + query.Encode(), query: query, path: path}, nil
 }
 
 func (r *Relay) Look(service, path, rawQuery string) (Lookup, error) {
-	t, err := r.resolve(service, path, rawQuery)
+	got, err := r.resolve(service, path, rawQuery)
 	if err != nil {
 		return Lookup{}, err
 	}
-	_, hit := r.cache.get(t.key, r.now())
-	return Lookup{Limit: t.service.Limit, Cached: hit}, nil
+	switch t := got.(type) {
+	case cachedTarget:
+		_, hit := r.cache.get(t.key, r.now())
+		return Lookup{Limit: t.service.Limit, Cached: hit}, nil
+	case bypassTarget:
+		// why: a local query-source answer makes no upstream call, so Look marks it cached to skip shared vendor quota.
+		return Lookup{Limit: t.limit, Cached: true}, nil
+	}
+	panic("lookup: unreachable resolved")
 }
 
 func (r *Relay) ContentType(service, path string) string {
@@ -155,38 +188,64 @@ func (r *Relay) ContentType(service, path string) string {
 }
 
 func (r *Relay) Get(ctx context.Context, service, path, rawQuery string) ([]byte, error) {
-	t, err := r.resolve(service, path, rawQuery)
+	got, err := r.resolve(service, path, rawQuery)
 	if err != nil {
 		return nil, err
 	}
+	switch t := got.(type) {
+	case bypassTarget:
+		body, err := t.source.Get(ctx, "/"+t.path, t.query)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+		return body, nil
+	case cachedTarget:
+		return r.getCached(ctx, t)
+	}
+	panic("lookup: unreachable resolved")
+}
+
+func (r *Relay) getCached(ctx context.Context, t cachedTarget) ([]byte, error) {
 	if body, hit := r.cache.get(t.key, r.now()); hit {
 		return body, nil
 	}
 	return r.flight.Do(ctx, t.key, callTimeout, func(ctx context.Context) ([]byte, error) {
-		if t.service.Source != nil {
-			body, err := t.service.Source.Get(ctx, "/"+t.path)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
-			}
-			r.cache.put(t.key, body, r.now().Add(t.service.TTL(nil, r.now())))
-			return body, nil
-		}
-		if t.service.QuerySource != nil {
-			body, err := t.service.QuerySource.Get(ctx, "/"+t.path, t.query)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
-			}
-			if ttl := t.service.TTL(nil, r.now()); ttl > 0 {
-				r.cache.put(t.key, body, r.now().Add(ttl))
-			}
-			return body, nil
-		}
-		body, ttl, err := r.call(ctx, t.service, "/"+t.path+"?"+withAuth(t.query, t.service.AuthQuery))
-		if err == nil && ttl > 0 {
-			r.cache.put(t.key, body, r.now().Add(ttl))
-		}
-		return body, err
+		return r.fetchCached(ctx, t)
 	})
+}
+
+func (r *Relay) fetchCached(ctx context.Context, t cachedTarget) ([]byte, error) {
+	if t.service.Source != nil {
+		return r.fetchSource(ctx, t)
+	}
+	if t.service.QuerySource != nil {
+		return r.fetchQuerySource(ctx, t)
+	}
+	body, ttl, err := r.call(ctx, t.service, "/"+t.path+"?"+withAuth(t.query, t.service.AuthQuery))
+	if err == nil && ttl > 0 {
+		r.cache.put(t.key, body, r.now().Add(ttl))
+	}
+	return body, err
+}
+
+func (r *Relay) fetchSource(ctx context.Context, t cachedTarget) ([]byte, error) {
+	body, err := t.service.Source.Get(ctx, "/"+t.path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	r.cache.put(t.key, body, r.now().Add(t.service.TTL(nil, r.now())))
+	return body, nil
+}
+
+func (r *Relay) fetchQuerySource(ctx context.Context, t cachedTarget) ([]byte, error) {
+	body, err := t.service.QuerySource.Get(ctx, "/"+t.path, t.query)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	if ttl := t.service.TTL(nil, r.now()); ttl > 0 {
+		r.cache.put(t.key, body, r.now().Add(ttl))
+	}
+	return body, nil
 }
 
 func withAuth(query, auth url.Values) string {

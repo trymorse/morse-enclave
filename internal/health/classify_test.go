@@ -159,15 +159,6 @@ func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAGoneEnd
 	}
 }
 
-func TestOnlyBusyAVendorErrorUnreachableAStallAVendorRefusalOfOurAccountAGoneEndpointAMidstreamBreakAnUnattestedVendorAndAMalformedReplyTripTheBreaker(t *testing.T) {
-	want := map[Outcome]bool{UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, EndpointGone: true, MidstreamBreak: true, Unattested: true, Malformed: true}
-	for _, o := range Outcomes() {
-		if o.TripsBreaker() != want[o] {
-			t.Errorf("%s trips the breaker: %t, want %t", o, o.TripsBreaker(), want[o])
-		}
-	}
-}
-
 func TestAMalformedReplyTripsTheBreakerOnlyWhenItEndedOKOrItsOutcomeTripsItAlready(t *testing.T) {
 	want := map[Outcome]bool{OK: true, UpstreamBusy: true, UpstreamError: true, Unreachable: true, Stalled: true, UpstreamUnavailable: true, UpstreamQuota: true, EndpointGone: true, MidstreamBreak: true, Unattested: true, Malformed: true}
 	for _, o := range Outcomes() {

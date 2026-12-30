@@ -80,6 +80,10 @@ func hostedRefusal(r upstream.Reply) error {
 			if r.Status == http.StatusBadRequest {
 				return HostedKeyChanged{reply: apierr.ErrUpstream}
 			}
+		case "unsupported_request_encoding":
+			if r.Status == http.StatusBadRequest {
+				return apierr.ErrUpstream
+			}
 		case "invalid_tool_schema":
 			return apierr.Invalid(400, "invalid_request", "This model could not compile the supplied function schema.").Naming("tools")
 		case "tool_choice_not_supported":

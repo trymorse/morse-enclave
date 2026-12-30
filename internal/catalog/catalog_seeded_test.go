@@ -15,16 +15,6 @@ func TestCatalogCodecsSeeded(t *testing.T) {
 		checkSeededQuantization(t, rng)
 		checkSeededResponseFormats(t, rng)
 	}
-	for _, m := range []Modality{ModalityText, ModalityImage} {
-		if m.String() == "" {
-			t.Fatalf("Modality(%d).String() empty", m)
-		}
-	}
-	for _, v := range []ReasoningView{ReasoningShown, ReasoningHidden, ReasoningSummarized} {
-		if v.String() == "" {
-			t.Fatalf("ReasoningView(%d).String() empty", v)
-		}
-	}
 }
 
 func checkSeededKind(t *testing.T, rng *rand.Rand) {

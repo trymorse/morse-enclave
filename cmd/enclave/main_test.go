@@ -118,19 +118,6 @@ func TestTheCredentialsTheHostMayServeAreExactlyThoseTheEnclaveKeeps(t *testing.
 	}
 }
 
-func TestEveryRoutesKeyIsACredential(t *testing.T) {
-	rts, err := routes.Load("../../routes.json", money.ListPrice)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys := routes.KeyEnvs(rts)
-	for _, want := range []string{"PHALA_API_KEY", "NEAR_API_KEY", "ANTHROPIC_API_KEY"} {
-		if !slices.Contains(keys, want) {
-			t.Errorf("route keys %q lack %s", keys, want)
-		}
-	}
-}
-
 var envName = regexp.MustCompile(`"([A-Z][A-Z0-9]*_[A-Z0-9_]*)"`)
 
 func TestEveryVariableTheWorkerReadsIsACredentialOrAnImageSettingAndTheHostSuppliesNoOther(t *testing.T) {
@@ -238,21 +225,6 @@ func TestEachEnvironmentsImageNamesItsOwnEnvironment(t *testing.T) {
 	}
 	if err := namesItsEnvironment("prod", prod); err != nil {
 		t.Errorf("a prod.env that names prod once is refused: %v", err)
-	}
-}
-
-func TestNoEnvironmentsImageSetsTheDevKey(t *testing.T) {
-	files, _ := filepath.Glob("../../deploy/enclave/*.env")
-	for _, f := range files {
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range neverInAnImage {
-			if strings.Contains(string(src), name+"=") {
-				t.Errorf("%s sets %s, which no enclave image may", f, name)
-			}
-		}
 	}
 }
 

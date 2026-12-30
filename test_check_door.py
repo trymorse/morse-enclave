@@ -99,14 +99,18 @@ class CertificatesTest(Fixture):
         self.assertEqual(code, 1, out)
         self.assertIn(f"FAIL: {ct} 2 names inference.trymorse.ai {self.unrecorded(rogue)}, and CT made it public at", out)
 
-    def test_no_ct_source_that_can_be_read_leaves_the_evidence_unread(self):
+    def test_no_ct_source_that_can_be_read_leaves_check_1_not_enforced_and_runs_the_other_checks(self):
         error = self.unreachable()
         missing = self.door.root / "missing.json"
         code, out = self.door.run("--ct", "certspotter", "--ct", str(missing), sample=True)
-        self.assertEqual(code, 1, out)
-        self.assertIn(f"FAIL: could not read the evidence: OSError(\"no CT source could be read: certspotter: {error}; {missing}: FileNotFoundError(2, 'No such file or directory')\")", out)
-        self.assertNotIn("  FAIL: ", out)
-        self.assertEqual(len((self.door.root / "caa.jsonl").read_text().splitlines()), 1)
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.section(out, "check 1"),
+                         f"  NOT ENFORCED: check 1 not enforced for inference.trymorse.ai on this run: no CT source could be read for it: certspotter: {error}; {missing}: FileNotFoundError(2, 'No such file or directory')")
+        for check in ("check 2", "check 3", "check 4", "check 5", "check 6", "check 7", "check 8", "check 9"):
+            self.assertEqual(self.section(out, check), "  OK")
+        self.assertEqual(len((self.door.root / "caa.jsonl").read_text().splitlines()), 2)
+        self.assertEqual(self.door.slept, [20, 20])
+        self.assertEqual(len(self.door.certspotter_reads), 3)
 
     def test_a_certificate_that_does_not_parse_leaves_check_1_not_enforced_while_the_other_source_answers(self):
         good = self.ct_file("good.json", [self.door.ct[0].public_bytes(DER)])

@@ -4,19 +4,22 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"morse/backend/internal/attestation"
 	"morse/backend/internal/attested"
 	"morse/backend/internal/attester"
+	"morse/backend/internal/morsetee"
 	"morse/backend/internal/tee"
 	"morse/backend/internal/tinfoil"
 )
 
 type Gates struct {
-	deps     tee.Deps
-	gates    map[tee.Scope]gateEntry
-	unpinned *attested.UnpinnedReleases
+	deps        tee.Deps
+	gates       map[tee.Scope]gateEntry
+	unpinned    *attested.UnpinnedReleases
+	morseEvents *morsetee.EventLog
 }
 
 type gateEntry struct {
@@ -26,7 +29,12 @@ type gateEntry struct {
 }
 
 func NewGates(base *http.Transport, unpinned *http.Client, policy attestation.Policy, observe func(attested.Event)) *Gates {
-	return &Gates{deps: tee.Deps{Base: base, Unpinned: unpinned, Policy: policy, Observe: observe}, gates: map[tee.Scope]gateEntry{}, unpinned: attested.NewUnpinnedReleases(time.Now)}
+	return &Gates{
+		deps:        tee.Deps{Base: base, Unpinned: unpinned, Policy: policy, Observe: observe, MorseEnabled: func() bool { return true }},
+		gates:       map[tee.Scope]gateEntry{},
+		unpinned:    attested.NewUnpinnedReleases(time.Now),
+		morseEvents: morsetee.NewEventLog(morsetee.MaxBufferedEvents),
+	}
 }
 
 func (gs *Gates) WithLists(observe func(tinfoil.ListEvent)) *Gates {
@@ -66,11 +74,27 @@ func (gs *Gates) Unpinned() []attested.UnpinnedRelease {
 	return seen
 }
 
+func (gs *Gates) TakeMorseHostEvents(epoch string, ack uint64) morsetee.EventBatch {
+	if gs == nil {
+		return morsetee.EventBatch{}
+	}
+	return gs.morseEvents.Take(epoch, ack)
+}
+
 func (gs *Gates) observedBy(by *attester.Vendor) tee.Deps {
 	deps := gs.deps
 	deps.Observe = func(ev attested.Event) {
 		gs.unpinned.Observe(by.Name, ev)
-		gs.deps.Observe(ev)
+		if gs.deps.Observe != nil {
+			gs.deps.Observe(ev)
+		}
+	}
+	prevMorse := gs.deps.MorseObserve
+	deps.MorseObserve = func(ev morsetee.Event) {
+		gs.morseEvents.Record(ev)
+		if prevMorse != nil {
+			prevMorse(ev)
+		}
 	}
 	return deps
 }
@@ -97,6 +121,10 @@ func (gs *Gates) Run(ctx context.Context) {
 	for _, g := range gs.gates {
 		go g.gate.Run(ctx)
 	}
+}
+
+func (gs *Gates) MorseHosts() bool {
+	return slices.ContainsFunc(gs.Scopes(), func(s tee.Scope) bool { return s.Vendor == attester.Morse })
 }
 
 func (gs *Gates) Scopes() []tee.Scope {

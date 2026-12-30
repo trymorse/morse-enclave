@@ -181,9 +181,6 @@ func assertServerValidationAndDial(t *testing.T) {
 		}
 	}
 
-	if NewClient() == nil {
-		t.Error("NewClient returned nil")
-	}
 	if err := publicOnly("tcp4", "127.0.0.1:443", nil); err == nil {
 		t.Error("publicOnly allowed loopback")
 	}

@@ -2,6 +2,7 @@ package morsetee
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,18 +13,20 @@ import (
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/attestation"
+	"morse/backend/internal/capped"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/e2ee/ehbp"
+	"morse/backend/internal/morseusage"
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/openaihosts"
 	"morse/backend/internal/upstream"
 )
 
 const (
-	HeaderCacheSalt = "X-Morse-Cache-Salt"
-	HeaderBootKey   = "X-Morse-Boot-Key"
-	attestFormat    = "morse/v1"
+	HeaderCacheSalt     = "X-Morse-Cache-Salt"
+	attestFormat        = "morse/v2"
+	maxHostReceiptBytes = 64 << 10
 )
 
 var (
@@ -46,7 +49,7 @@ func NewRoute(pool *Pool, upstreamModel string, client *http.Client) *Route {
 	return &Route{pool: pool, model: upstreamModel, client: client}
 }
 
-func (*Route) Speaks() *chat.Scheme { return ehbp.Scheme }
+func (*Route) Speaks() *chat.Scheme { return ehbp.XWingScheme }
 
 func (r *Route) Check(req *chat.Request) error {
 	if req.Model != r.model {
@@ -69,14 +72,24 @@ func (r *Route) Attest(ctx context.Context, nonceHex string) (chat.Attestation, 
 	if err != nil {
 		return chat.Attestation{}, apierr.ErrUnattested
 	}
-	if _, err := r.pool.verify(ctx, snap.Config, raw, nonce); err != nil {
+	report, err := r.pool.verify(ctx, snap.Config, raw, nonce)
+	if err != nil {
 		return chat.Attestation{}, apierr.ErrUnattested
 	}
-	return chat.Attestation{Report: json.RawMessage(raw)}, nil
+	host := report.EHBPPublicKey.Digest()
+	verdicts, err := json.Marshal(map[string]attestation.GPUVerdict{hex.EncodeToString(host[:]): report.GPUVerdict})
+	if err != nil {
+		return chat.Attestation{}, err
+	}
+	return chat.Attestation{Report: json.RawMessage(raw), BindModel: r.model, GPUVerdicts: verdicts}, nil
 }
 
 func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin func(chat.Relayed) io.Writer) (chat.Replied, error) {
-	snap, err := r.pickSealedHost(sealed)
+	params, ok := sealed.(ehbp.XWingParams)
+	if !ok {
+		return chat.Replied{}, apierr.ErrUnattested
+	}
+	snap, err := r.pool.PickByKey(params.HostKey)
 	if err != nil {
 		return chat.Replied{}, apierr.ErrUnattested
 	}
@@ -109,9 +122,15 @@ func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 	if err := sealed.Confirm(resp.Header.Get); err != nil {
 		return chat.Replied{}, err
 	}
+	nonceHex := resp.Header.Get(ehbp.HeaderResponseNonce)
+	headers := []chat.Header{{Name: ehbp.HeaderResponseNonce, Value: nonceHex}}
+	if nonceBytes, ok := ehbp.LowerHex(nonceHex, sha256.Size); ok {
+		r.pool.RememberReply([sha256.Size]byte(nonceBytes), snap.Config.ID)
+		headers = append(headers, chat.Header{Name: chat.HeaderReceiptID, Value: nonceHex})
+	}
 	w := begin(chat.Relayed{
 		ContentType: resp.Header.Get("Content-Type"),
-		Headers:     []chat.Header{{Name: ehbp.HeaderResponseNonce, Value: resp.Header.Get(ehbp.HeaderResponseNonce)}},
+		Headers:     headers,
 	})
 	tokens := 0
 	frames, err := ehbp.Frames(resp.Body, ehbp.MaxFrame, func(frame []byte) error {
@@ -119,30 +138,56 @@ func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 		_, writeErr := w.Write(frame)
 		return writeErr
 	})
-	return chat.Replied{Events: frames, Tokens: min(tokens, max(c.OutputLimit, 1))}, err
+	replied := chat.Replied{Events: frames, Tokens: min(tokens, max(c.OutputLimit, 1))}
+	if !errors.Is(err, chat.ErrSealBroken) {
+		replied.Usage = r.settle(ctx, r.exchangeOf(snap, params, c.OutputLimit, nonceHex), resp)
+	}
+	return replied, err
 }
 
-func (r *Route) pickSealedHost(sealed chat.E2EE) (HostSnapshot, error) {
-	if sealed != nil {
-		var bootKeyHex string
-		sealed.Forward(func(name, value string) {
-			if strings.EqualFold(name, HeaderBootKey) {
-				bootKeyHex = value
-			}
-		})
-		if bootKeyHex != "" {
-			key, err := parseBootKeyHex(bootKeyHex)
-			if err != nil {
-				return HostSnapshot{}, err
-			}
-			return r.pool.PickByKey(key)
+func (r *Route) Receipt(ctx context.Context, id string) (json.RawMessage, error) {
+	reply, ok := ehbp.LowerHex(id, sha256.Size)
+	if !ok {
+		return nil, &chat.InvalidReceiptID{Form: "64 lowercase hexadecimal characters"}
+	}
+	hosts := r.pool.ReceiptHosts([sha256.Size]byte(reply))
+	if len(hosts) == 0 {
+		return nil, apierr.ErrUnattested
+	}
+	var lastErr error
+	for _, cfg := range hosts {
+		raw, found, err := r.fetchReceipt(ctx, cfg, id)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if found {
+			return raw, nil
 		}
 	}
-	return r.pool.Pick()
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, chat.ErrReceiptNotFound
 }
 
-func (*Route) Receipt(_ context.Context, _ string) (json.RawMessage, error) {
-	return nil, chat.ErrReceiptNotFound
+func (r *Route) fetchReceipt(ctx context.Context, cfg HostConfig, id string) (json.RawMessage, bool, error) {
+	resp, err := r.endpointFor(cfg).Open(ctx, upstream.Request{
+		Method: http.MethodGet,
+		Path:   morseusage.ReceiptPath + id,
+	})
+	if err != nil {
+		if refused, ok := errors.AsType[upstream.Refused](err); ok && refused.Status == http.StatusNotFound {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	defer resp.Body.Close()
+	body, err := capped.ReadAll(resp.Body, maxHostReceiptBytes)
+	if err != nil || !json.Valid(body) {
+		return nil, false, errors.New("morsetee: host returned an unreadable receipt")
+	}
+	return json.RawMessage(body), true, nil
 }
 
 func (*Route) SealPrompt(_ chat.E2EE, _ string) (string, error) {
@@ -191,6 +236,7 @@ func (p *Plain) Attest(ctx context.Context, nonce string) (chat.Attestation, err
 }
 
 func (p *Plain) Stream(ctx context.Context, c chat.Call, emit func(chat.Chunk) error) (chat.Usage, error) {
+	c.CompressRequest = false
 	provider, err := p.providerFor(c.CacheSalt)
 	if err != nil {
 		return chat.Usage{}, err
@@ -199,6 +245,7 @@ func (p *Plain) Stream(ctx context.Context, c chat.Call, emit func(chat.Chunk) e
 }
 
 func (p *Plain) Complete(ctx context.Context, c chat.Call) (chat.Chunk, chat.Usage, error) {
+	c.CompressRequest = false
 	provider, err := p.providerFor(c.CacheSalt)
 	if err != nil {
 		return chat.Chunk{}, chat.Usage{}, err
@@ -269,17 +316,6 @@ func parseNonceHex(raw string) (attestation.Nonce, error) {
 	var out attestation.Nonce
 	if _, err := hex.Decode(out[:], []byte(raw)); err != nil {
 		return attestation.Nonce{}, errInvalidNonce
-	}
-	return out, nil
-}
-
-func parseBootKeyHex(raw string) (attestation.MorseXWingKey, error) {
-	var out attestation.MorseXWingKey
-	if len(raw) != len(out)*2 {
-		return out, attestation.ErrMorseKey
-	}
-	if _, err := hex.Decode(out[:], []byte(raw)); err != nil {
-		return out, attestation.ErrMorseKey
 	}
 	return out, nil
 }

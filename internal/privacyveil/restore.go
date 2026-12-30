@@ -40,6 +40,8 @@ func (r *Restorer) Flush() string { return r.scan(r.held, true) }
 // Held lists the placeholders left in, each once, in the order they came.
 func (r *Restorer) Held() []string { return r.kept }
 
+func (r *Restorer) Holding() bool { return r.held != "" }
+
 func (r *Restorer) scan(pending string, final bool) string {
 	r.held = ""
 	if r.v.Empty() {

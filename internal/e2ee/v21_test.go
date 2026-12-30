@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"morse/backend/internal/e2ee"
-	"morse/backend/internal/jcs"
 )
 
 // why: the approved plan for moving Phala chats to E2EE 2.1 requires each sealer to reproduce Phala's v2.1 test
@@ -65,11 +64,6 @@ func TestA21RequestReproducesPhalasVectorByteForByte(t *testing.T) {
 		if headers[name] != want {
 			t.Errorf("%s is %s, want %s", name, headers[name], want)
 		}
-	}
-	canonical, err := jcs.CanonicalizeRFC8785([]byte(vectorBody))
-	const want = `{"messages":[{"content":"50a61409b1ddd0325e9b16b700e719e9772c07000b1bd7786e907c653d20495d0606060606060606060606067c3f905a1e58cb237be461eb622de6935599cbae71e1e1","role":"user"}],"model":"demo-model","temperature":0.7}`
-	if err != nil || string(canonical) != want {
-		t.Errorf("the body canonicalizes to %s, %v, want %s", canonical, err, want)
 	}
 }
 

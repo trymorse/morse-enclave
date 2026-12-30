@@ -44,6 +44,7 @@ func (UnverifiedState) StateName() string { return "unverified" }
 
 type HealthyState struct {
 	BootKey     attestation.MorseXWingKey
+	UsageKey    attestation.MorseUsageKey
 	ImageName   string
 	BootDigest  [sha256.Size]byte
 	ModelDigest [sha256.Size]byte

@@ -115,9 +115,6 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 		away := races(i + 1)
 		own := g
 		own.YieldsSlot = g.YieldsSlot && vendorAhead(granted, i)
-		if !vendorAhead(granted, i) {
-			own.ValueHandBack = nil
-		}
 		l := &leg{at: i, a: o.attempt(granted[i], own, i == len(granted)-1, !away), opened: time.Now(), role: role}
 		l.rw = claiming(rw, l.opened, func() bool { return claim.CompareAndSwap(nil, l) || claim.Load() == l })
 		legs = append(legs, l)

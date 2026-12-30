@@ -232,6 +232,23 @@ func (rv *replyVeil) proseRestorer(choice int, field string) *privacyveil.Restor
 	return r
 }
 
+func (rv *replyVeil) holding() bool {
+	if rv == nil {
+		return false
+	}
+	for _, r := range rv.prose {
+		if r.Holding() {
+			return true
+		}
+	}
+	for _, call := range rv.calls {
+		if call.restorer != nil && call.restorer.Holding() {
+			return true
+		}
+	}
+	return false
+}
+
 // remember keeps a chunk's envelope, which the chunks the Veil writes itself copy.
 func (rv *replyVeil) remember(object map[string]json.RawMessage) {
 	if rv.envelope != nil {

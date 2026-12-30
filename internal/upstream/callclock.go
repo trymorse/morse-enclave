@@ -37,6 +37,10 @@ func WithCallClock(ctx context.Context, c *CallClock) context.Context {
 	return context.WithValue(ctx, callClockKey{}, c)
 }
 
+func WithoutCallClock(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callClockKey{}, (*CallClock)(nil))
+}
+
 func (c *CallClock) Trace(ctx context.Context) context.Context {
 	c.mu.Lock()
 	defer c.mu.Unlock()

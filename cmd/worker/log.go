@@ -41,6 +41,7 @@ const (
 	vendorRefused
 	vendorUnanswered
 	upstreamErrorChunk
+	midstreamBreak
 	unknownReplyField
 	vendorUsageMissing
 	videoRefused
@@ -99,6 +100,7 @@ var messages = [...]struct {
 	vendorRefused:             {"vendor refused", slog.LevelWarn},
 	vendorUnanswered:          {"vendor unanswered", slog.LevelWarn},
 	upstreamErrorChunk:        {"upstream error chunk", slog.LevelWarn},
+	midstreamBreak:            {"midstream break", slog.LevelWarn},
 	unknownReplyField:         {"e2ee reply carried a field the gate does not know", slog.LevelWarn},
 	vendorUsageMissing:        {"sealed reply ended with no vendor usage, billed on its frames", slog.LevelWarn},
 	videoRefused:              {"video refused", slog.LevelWarn},
@@ -425,6 +427,10 @@ func (l *logger) keyPoolEvent(ev keypool.Event) {
 
 func (l *logger) UpstreamErrorChunk(model string, code chat.ErrorCode) {
 	l.log(upstreamErrorChunk, fields{Route: model, Code: &code})
+}
+
+func (l *logger) MidstreamBreak(model, host string, reason health.MidstreamReason) {
+	l.log(midstreamBreak, fields{Route: model, Host: host, Reason: reason.String()})
 }
 
 func (l *logger) UnknownReplyField(model, _ string) { l.log(unknownReplyField, fields{Route: model}) }

@@ -478,6 +478,8 @@ class Door:
         self.doh = None
         self.tuf = None
         self.certspotter = None
+        self.attestation_answer = None
+        self.slept, self.certspotter_reads = [], []
         self.revoking = CA()
         self.tags = {"v0": trust_go(WITNESSES, 3), "v1": trust_go(WITNESSES, 3)}
         self.built, self.committed, self.pinned = None, None, None
@@ -677,6 +679,10 @@ class Door:
         return json.dumps({"visibility": self.visibility, "private": self.visibility != "public"}).encode(), {}
 
     def fetch(self, url):
+        if url == check_door.ATTESTATION_URL and self.attestation_answer is not None:
+            if isinstance(self.attestation_answer, Exception):
+                raise self.attestation_answer
+            return self.attestation_answer
         for log in self.logs:
             if url.startswith(f"https://{log.origin}/api/v2/"):
                 return log.serve(url.removeprefix(f"https://{log.origin}/api/v2/"), url)
@@ -687,9 +693,11 @@ class Door:
                 raise not_found(url)
             return self.tuf[url]
         if self.certspotter is not None and url in self.certspotter:
-            if isinstance(self.certspotter[url], Exception):
-                raise self.certspotter[url]
-            return self.certspotter[url]
+            self.certspotter_reads.append(url)
+            answer = self.certspotter[url]() if callable(self.certspotter[url]) else self.certspotter[url]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
         served = self.revoking.serve(url)
         if served is not None:
             return served
@@ -720,7 +728,27 @@ class Door:
         if page:
             self.certspotter[f"{url}&after={page[-1]['id']}"] = b"[]"
 
+    def certspotter_sequence(self, name, *answers):
+        """certspotter answers for name with each item of answers in turn, failing if asked more times than given."""
+        url = check_door.CERTSPOTTER_URL.format(name)
+        self.certspotter = self.certspotter or {}
+        queue = list(answers)
+
+        def next_answer():
+            if not queue:
+                raise AssertionError(f"unexpected extra certspotter read for {name}")
+            item = queue.pop(0)
+            if isinstance(item, Exception):
+                return item
+            page = [c if isinstance(c, dict) else {"id": str(n), "cert_der": b64(c.public_bytes(DER))} for n, c in enumerate(item)]
+            if page:
+                self.certspotter[f"{url}&after={page[-1]['id']}"] = b"[]"
+            return json.dumps(page).encode()
+
+        self.certspotter[url] = next_answer
+
     def run(self, *extra, sample=False, trusted_root=True, default_ct=False):
+        self.slept, self.certspotter_reads = [], []
         self.build_pins()
         self.commit_statements()
         self.commit_records()
@@ -739,7 +767,8 @@ class Door:
         out = io.StringIO()
         root = unittest.mock.patch.object(check_door, "read_trusted_root", lambda cache: self.trusted_root()) if trusted_root else contextlib.nullcontext()
         github = [unittest.mock.patch.object(check_door.signer_watch, "fetch_github", self.fetch_github), unittest.mock.patch.object(check_door.signer_watch, "ACTIVITY_LAG", 0)]
-        with contextlib.redirect_stdout(out), unittest.mock.patch.object(check_door, "fetch", self.fetch), unittest.mock.patch.object(check_door, "read_github", self.read_github), root, github[0], github[1]:
+        with contextlib.redirect_stdout(out), unittest.mock.patch.object(check_door, "fetch", self.fetch), unittest.mock.patch.object(check_door, "read_github", self.read_github), \
+                unittest.mock.patch.object(check_door.time, "sleep", self.slept.append), root, github[0], github[1]:
             try:
                 check_door.main(argv)
             except SystemExit as e:

@@ -53,6 +53,7 @@ type chatRoute struct {
 	Tokens               TokenSource
 	model                catalog.ModelID
 	endpoint             catalog.EndpointID
+	host                 string
 	attester             string
 	speaks               *chat.Scheme
 	tier                 catalog.Tier
@@ -66,7 +67,7 @@ type chatRoute struct {
 }
 
 func (c Chat) route(model catalog.ModelID, vendor Model) chatRoute {
-	return chatRoute{ChatTerms: c.ChatTerms, Upstream: c.Upstream, Reasoning: c.Reasoning, ReasoningUncapped: c.ReasoningUncapped, SilentWhileReasoning: c.SilentWhileReasoning, OutputLimit: c.OutputLimit, UltraPod: c.UltraPod, Tokens: c.Tokens, model: model, endpoint: vendor.Endpoint, attester: vendor.Attester, speaks: c.Upstream.Speaks(), tier: vendor.Tier, retention: vendor.Retention, order: vendor.Order}
+	return chatRoute{ChatTerms: c.ChatTerms, Upstream: c.Upstream, Reasoning: c.Reasoning, ReasoningUncapped: c.ReasoningUncapped, SilentWhileReasoning: c.SilentWhileReasoning, OutputLimit: c.OutputLimit, UltraPod: c.UltraPod, Tokens: c.Tokens, model: model, endpoint: vendor.Endpoint, host: vendor.Host, attester: vendor.Attester, speaks: c.Upstream.Speaks(), tier: vendor.Tier, retention: vendor.Retention, order: vendor.Order}
 }
 
 func vendorFor(vendors []chatRoute, p protocol) chatRoute {
@@ -668,6 +669,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	if m.Health.Outcome == health.Unreachable || m.Health.Outcome == health.Stalled {
 		reportVendorUnanswered(w.reports, string(a.route.model), string(a.route.endpoint), m.Health.Outcome, !errors.Is(got.callErr, upstream.ErrNotSent), usedKey())
 	}
+	reportMidstreamBreak(w.reports, a, m.Health.Outcome, got.callErr)
 	return got, e, m
 }
 
@@ -917,11 +919,17 @@ func (t *thinkingClock) thought() thought {
 func stream(ctx context.Context, w *replyWriter, rc *http.ResponseController, prov chat.BusyRetry, c chat.Call, transcript *chat.Transcript, clock *thinkingClock, keepalive time.Duration, rv *replyVeil, cut *limitCut, encoder dialect.Encoder, price *keyBill) served {
 	_, native := encoder.(dialect.ChatCompletions)
 	sw := &sseWriter{eventStream: eventStream{w: w, rc: rc}, encoder: encoder, transcript: transcript, clock: clock, veil: rv, excludesReasoning: c.ExcludesReasoning(), price: price, holdUsage: native}
+	stopBatch := sw.startCoalescer(ctx)
+	defer stopBatch()
 	stop := sw.keepAlive(ctx, keepalive)
 	defer stop()
 	reported, attempts, err := prov.Stream(ctx, c, cut.wrap(dropAfterFinish(sw.emitHoldingUsage)))
+	stopBatch()
 	err = sw.releaseUsage(reported, err)
 	stop()
+	if err == nil {
+		err = sw.flushPending()
+	}
 	err = stopped(err)
 	if err == nil && sw.empty() {
 		err = errEmptyReply
@@ -986,14 +994,4 @@ func (w *InProcess) decode(raw []byte, p protocol, d dialect.Dialect) (dialect.D
 		return dialect.Decoded{}, contentRefusal(err)
 	}
 	return decoded, nil
-}
-
-func refuseV21(o Opening) error {
-	if !o.PhalaE2EEV21 && slices.Contains(o.Header.Values(e2ee.HeaderVersion), e2ee.Version21) {
-		return protocolRefusal(e2ee.ErrInvalidVersion)
-	}
-	if err := e2ee.CheckRequest(func(name string) []string { return o.Header.Values(name) }); err != nil {
-		return protocolRefusal(err)
-	}
-	return nil
 }

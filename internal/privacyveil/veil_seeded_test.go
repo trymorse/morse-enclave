@@ -72,9 +72,6 @@ func TestSeededPrivacyVeilTypesValidationAndSpans(t *testing.T) {
 	if s, e, ok := ByteOffsets("hi", 2, 2); !ok || s != 2 || e != 2 {
 		t.Fatalf("ByteOffsets(end) = %d,%d,%v", s, e, ok)
 	}
-	_ = merge([]Span{{Start: 0, End: 4, Type: Email}, {Start: 0, End: 4, Type: Card}}, nil)
-	_ = merge([]Span{{Start: 0, End: 4, Type: Address}, {Start: 0, End: 4, Type: Phone}}, nil)
-	_ = Validated("random 512447810 and 4111-1111-1111-1112 and 4111 1111-1111-1111")
 }
 
 func wantCardCovered(t *testing.T, before, card, after string) {

@@ -19,12 +19,13 @@ import (
 var embeddedMorseHostsPins []byte
 
 type MorsePinsDocument struct {
-	SchemaVersion int            `json:"schema_version"`
-	TestValues    bool           `json:"test_values,omitempty"`
-	MinGPUs       int            `json:"min_gpus"`
-	Images        []MorseBootPin `json:"images"`
-	BootDigests   []string       `json:"boot_digests"`
-	ModelDigests  []string       `json:"model_digests"`
+	SchemaVersion int              `json:"schema_version"`
+	TestValues    bool             `json:"test_values,omitempty"`
+	MinGPUs       int              `json:"min_gpus"`
+	Images        []MorseBootPin   `json:"images"`
+	LaunchFiles   []MorseLaunchPin `json:"launch_files"`
+	BootDigests   []string         `json:"boot_digests"`
+	ModelDigests  []string         `json:"model_digests"`
 }
 
 type MorseHostsSet struct {
@@ -64,7 +65,7 @@ func ParseMorsePinsJSON(raw []byte) (MorsePins, error) {
 	if err := dec.Decode(&extra); err != io.EOF {
 		return MorsePins{}, errors.New("morse pins: trailing data after JSON object")
 	}
-	if doc.SchemaVersion != 1 {
+	if doc.SchemaVersion != 2 {
 		return MorsePins{}, fmt.Errorf("morse pins: unsupported schema_version %d", doc.SchemaVersion)
 	}
 	if doc.MinGPUs < 1 {
@@ -78,6 +79,9 @@ func ParseMorsePinsJSON(raw []byte) (MorsePins, error) {
 			return MorsePins{}, fmt.Errorf("morse pins: image %q has incomplete boot registers", img.Name)
 		}
 	}
+	if err := checkLaunchPins(doc.LaunchFiles); err != nil {
+		return MorsePins{}, err
+	}
 	bootDigests, err := parseSHA256List("boot_digests", doc.BootDigests)
 	if err != nil {
 		return MorsePins{}, err
@@ -87,11 +91,27 @@ func ParseMorsePinsJSON(raw []byte) (MorsePins, error) {
 		return MorsePins{}, err
 	}
 	return MorsePins{
+		HostKind:     PinnedConfOSHosts{LaunchFiles: slices.Clone(doc.LaunchFiles)},
 		Images:       slices.Clone(doc.Images),
 		BootDigests:  bootDigests,
 		ModelDigests: modelDigests,
 		MinGPUs:      doc.MinGPUs,
 	}, nil
+}
+
+func checkLaunchPins(pins []MorseLaunchPin) error {
+	if len(pins) == 0 {
+		return errors.New("morse pins: launch_files must not be empty")
+	}
+	for _, pin := range pins {
+		if pin.Name == "" {
+			return errors.New("morse pins: a launch file has no name")
+		}
+		if err := CheckConfOSLaunchFile([]byte(pin.Content)); err != nil {
+			return fmt.Errorf("morse pins: launch file %q: %w", pin.Name, err)
+		}
+	}
+	return nil
 }
 
 func parseSHA256List(field string, items []string) ([][sha256.Size]byte, error) {

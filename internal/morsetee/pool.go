@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,8 @@ const (
 	defaultReportTTL    = 15 * time.Minute
 	defaultPollEvery    = 2 * time.Minute
 	maxAttestReplyBytes = 1 << 20
+	replyKeptFor        = 10 * time.Minute
+	replyKeptMost       = 1 << 16
 )
 
 type FetchReport func(ctx context.Context, host HostConfig, nonce attestation.Nonce) ([]byte, error)
@@ -49,21 +52,28 @@ type hostEntry struct {
 	lastKey *attestation.MorseXWingKey
 }
 
+type keptReplyHost struct {
+	reply [sha256.Size]byte
+	at    time.Time
+}
+
 type Pool struct {
-	mu        sync.Mutex
-	order     []string
-	hosts     map[string]*hostEntry
-	byKey     map[attestation.MorseXWingKey]string
-	cursor    uint64
-	enabled   func() bool
-	now       func() time.Time
-	fetch     FetchReport
-	verify    VerifyReport
-	observe   func(Event)
-	reportTTL time.Duration
-	pollEvery time.Duration
-	wake      chan struct{}
-	closed    atomic.Bool
+	mu            sync.Mutex
+	order         []string
+	hosts         map[string]*hostEntry
+	byKey         map[[sha256.Size]byte]string
+	replies       map[[sha256.Size]byte]string
+	oldestReplies []keptReplyHost
+	cursor        uint64
+	enabled       func() bool
+	now           func() time.Time
+	fetch         FetchReport
+	verify        VerifyReport
+	observe       func(Event)
+	reportTTL     time.Duration
+	pollEvery     time.Duration
+	wake          chan struct{}
+	closed        atomic.Bool
 }
 
 func NewPool(cfg PoolConfig) (*Pool, error) {
@@ -97,7 +107,8 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 	p := &Pool{
 		order:     make([]string, 0, len(cfg.Hosts)),
 		hosts:     make(map[string]*hostEntry, len(cfg.Hosts)),
-		byKey:     make(map[attestation.MorseXWingKey]string, len(cfg.Hosts)),
+		byKey:     make(map[[sha256.Size]byte]string, len(cfg.Hosts)),
+		replies:   make(map[[sha256.Size]byte]string),
 		enabled:   enabledFn,
 		now:       nowFn,
 		fetch:     fetchFn,
@@ -264,13 +275,14 @@ func (p *Pool) recordHealthy(hostID string, raw []byte, report attestation.Morse
 	entry := p.hosts[hostID]
 	var prevKeyHex string
 	if entry.lastKey != nil && *entry.lastKey != report.EHBPPublicKey {
-		delete(p.byKey, *entry.lastKey)
+		delete(p.byKey, entry.lastKey.Digest())
 		prevKeyHex = entry.lastKey.String()
 	}
 	keyCopy := report.EHBPPublicKey
 	entry.lastKey = &keyCopy
 	entry.state = HealthyState{
 		BootKey:     report.EHBPPublicKey,
+		UsageKey:    report.UsageKey,
 		ImageName:   report.ImageName,
 		BootDigest:  report.BootDigest,
 		ModelDigest: report.ModelDigest,
@@ -279,7 +291,7 @@ func (p *Pool) recordHealthy(hostID string, raw []byte, report attestation.Morse
 		NotAfter:    notAfter,
 		GPUs:        slices.Clone(report.GPUs),
 	}
-	p.byKey[report.EHBPPublicKey] = hostID
+	p.byKey[report.EHBPPublicKey.Digest()] = hostID
 	healthy := p.healthyCountLocked(now)
 	p.mu.Unlock()
 
@@ -310,7 +322,7 @@ func (p *Pool) recordFailure(hostID string, cause error) {
 	p.mu.Lock()
 	entry := p.hosts[hostID]
 	if h, ok := entry.state.(HealthyState); ok {
-		delete(p.byKey, h.BootKey)
+		delete(p.byKey, h.BootKey.Digest())
 	}
 	entry.state = FailedState{Err: cause, FailedAt: now}
 	healthy := p.healthyCountLocked(now)
@@ -343,7 +355,7 @@ func (p *Pool) expireStaleLocked(now time.Time) []Event {
 		if !ok || now.Before(h.NotAfter) {
 			continue
 		}
-		delete(p.byKey, h.BootKey)
+		delete(p.byKey, h.BootKey.Digest())
 		entry.state = StaleState{LastKey: h.BootKey, ExpiredAt: h.NotAfter}
 		events = append(events, Event{
 			Kind:        EventStaleReport,
@@ -355,6 +367,7 @@ func (p *Pool) expireStaleLocked(now time.Time) []Event {
 	if len(events) > 0 && p.healthyCountLocked(now) == 0 {
 		events = append(events, Event{
 			Kind:         EventNoHealthyHost,
+			HostID:       events[len(events)-1].HostID,
 			HealthyCount: 0,
 			At:           now,
 		})
@@ -405,7 +418,7 @@ func (p *Pool) Pick() (HostSnapshot, error) {
 	return chosen, nil
 }
 
-func (p *Pool) PickByKey(key attestation.MorseXWingKey) (HostSnapshot, error) {
+func (p *Pool) PickByKey(key [sha256.Size]byte) (HostSnapshot, error) {
 	if !p.enabled() {
 		return HostSnapshot{}, ErrDisabled
 	}
@@ -417,7 +430,7 @@ func (p *Pool) PickByKey(key attestation.MorseXWingKey) (HostSnapshot, error) {
 	var found bool
 	if ok {
 		entry := p.hosts[id]
-		if h, isHealthy := entry.state.(HealthyState); isHealthy && entry.cfg.Tier != HostTierPrivate && now.Before(h.NotAfter) && h.BootKey == key {
+		if h, isHealthy := entry.state.(HealthyState); isHealthy && entry.cfg.Tier != HostTierPrivate && now.Before(h.NotAfter) && h.BootKey.Digest() == key {
 			snap = HostSnapshot{Config: entry.cfg, State: h}
 			found = true
 		}
@@ -479,6 +492,51 @@ func (p *Pool) HealthyHosts() []HostSnapshot {
 		entry := p.hosts[id]
 		if h, ok := entry.state.(HealthyState); ok && now.Before(h.NotAfter) {
 			out = append(out, HostSnapshot{Config: entry.cfg, State: h})
+		}
+	}
+	p.mu.Unlock()
+	p.emit(staleEvents...)
+	return out
+}
+
+func (p *Pool) RememberReply(reply [sha256.Size]byte, hostID string) {
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	drop := 0
+	for _, k := range p.oldestReplies {
+		if now.Sub(k.at) < replyKeptFor && len(p.oldestReplies)-drop < replyKeptMost {
+			break
+		}
+		delete(p.replies, k.reply)
+		drop++
+	}
+	p.oldestReplies = append(p.oldestReplies[drop:], keptReplyHost{reply: reply, at: now})
+	p.replies[reply] = hostID
+}
+
+func (p *Pool) ReceiptHosts(reply [sha256.Size]byte) []HostConfig {
+	if !p.enabled() {
+		return nil
+	}
+	now := p.now()
+	p.mu.Lock()
+	staleEvents := p.expireStaleLocked(now)
+	out := make([]HostConfig, 0, len(p.order))
+	seen := make(map[string]bool, len(p.order))
+	if id, ok := p.replies[reply]; ok {
+		if entry, exists := p.hosts[id]; exists && entry.cfg.Tier != HostTierPrivate {
+			out = append(out, entry.cfg)
+			seen[id] = true
+		}
+	}
+	for _, id := range p.order {
+		if seen[id] {
+			continue
+		}
+		entry := p.hosts[id]
+		if h, ok := entry.state.(HealthyState); ok && entry.cfg.Tier != HostTierPrivate && now.Before(h.NotAfter) {
+			out = append(out, entry.cfg)
 		}
 	}
 	p.mu.Unlock()

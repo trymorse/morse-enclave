@@ -98,6 +98,7 @@ func NewServer(inner *InProcess, routesDigest string) *Server {
 	s.mux.HandleFunc("GET /routes", s.serveRoutes)
 	s.mux.HandleFunc("GET /attestation", s.attestation)
 	s.mux.HandleFunc("GET /unpinned", s.serveUnpinned)
+	s.mux.HandleFunc("POST "+MorseHostEventsPath, s.serveMorseHostEvents)
 	s.mux.HandleFunc("POST /attest", s.evidence(func(ctx context.Context, req evidenceRequest) (any, error) {
 		att, err := s.inner.Attest(ctx, req.Vendor, req.Nonce, req.format())
 		return attestationWire{Report: att.Report, BindModel: att.BindModel, GPUVerdicts: att.GPUVerdicts, VendorPins: att.VendorPins}, err
@@ -476,6 +477,19 @@ func (s *Server) serveUnpinned(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apierr.WriteJSON(w, http.StatusOK, unpinned)
+}
+
+func (s *Server) serveMorseHostEvents(w http.ResponseWriter, r *http.Request) {
+	var req MorseHostEventsRequest
+	if !decodeWire(w, r, &req) {
+		return
+	}
+	batch, err := s.inner.TakeMorseHostEvents(r.Context(), req)
+	if err != nil {
+		apierr.WriteError(w, apierr.ErrUnavailable)
+		return
+	}
+	apierr.WriteJSON(w, http.StatusOK, batch)
 }
 
 func (s *Server) attestation(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@ package attestation
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -22,7 +23,7 @@ import (
 )
 
 const (
-	MorseAttestVersion       = "morse/modelhost-attest/v1"
+	MorseAttestVersion       = "morse/modelhost-attest/v2"
 	morseGPUNonceSuffix      = "NVIDIA-GPU-EAT-v1"
 	morseExpectedGPUArch     = "BLACKWELL"
 	confosWorkloadPrefix     = "# confos-oci-workload/v1 "
@@ -55,6 +56,18 @@ type ConfOSHost struct {
 
 func (ConfOSHost) morseHostKind()       {}
 func (ConfOSHost) HostKindName() string { return "confos" }
+
+type MorseLaunchPin struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+type PinnedConfOSHosts struct {
+	LaunchFiles []MorseLaunchPin
+}
+
+func (PinnedConfOSHosts) morseHostKind()       {}
+func (PinnedConfOSHosts) HostKindName() string { return "confos" }
 
 type MeasuredRTMR3Host struct {
 	ExpectedRTMR3 Register
@@ -92,15 +105,34 @@ type MorseXWingKey [morseXWingPublicKeyBytes]byte
 
 func (k MorseXWingKey) String() string { return hex.EncodeToString(k[:]) }
 
+func (k MorseXWingKey) Digest() [sha256.Size]byte { return sha256.Sum256(k[:]) }
+
+type MorseUsageKey [ed25519.PublicKeySize]byte
+
+func MorseUsageKeyOf(signer ed25519.PrivateKey) MorseUsageKey {
+	return MorseUsageKey(signer[ed25519.PrivateKeySize-ed25519.PublicKeySize:])
+}
+
+func (k MorseUsageKey) Public() ed25519.PublicKey { return ed25519.PublicKey(k[:]) }
+
+type MorseBinding struct {
+	PubKey      []byte
+	UsageKey    MorseUsageKey
+	BootDigest  [sha256.Size]byte
+	ModelDigest [sha256.Size]byte
+}
+
 type MorseReport struct {
 	HostKind      string
 	ImageName     string
 	EHBPPublicKey MorseXWingKey
+	UsageKey      MorseUsageKey
 	BootDigest    [sha256.Size]byte
 	ModelDigest   [sha256.Size]byte
 	Measured      Measured
 	TCB           TCB
 	GPUs          []string
+	GPUVerdict    GPUVerdict
 	Endpoint      Endpoint[MorseXWingKey]
 }
 
@@ -121,6 +153,7 @@ type morseWireReport struct {
 	Version       string             `json:"version"`
 	Nonce         string             `json:"nonce"`
 	EHBPPublicKey string             `json:"ehbp_public_key"`
+	UsageKey      string             `json:"usage_public_key"`
 	BootDigest    string             `json:"boot_digest"`
 	ModelDigest   string             `json:"model_digest"`
 	ReportData    string             `json:"report_data"`
@@ -166,13 +199,14 @@ type nrasEvidenceItem struct {
 	Certificate string `json:"certificate"`
 }
 
-func MorseReportData(pubKey []byte, bootDigest, modelDigest, nonce [sha256.Size]byte) [quoteReportDataLen]byte {
+func MorseReportData(b MorseBinding, nonce [sha256.Size]byte) [quoteReportDataLen]byte {
 	h := sha256.New()
 	h.Write([]byte(MorseAttestVersion))
 	h.Write([]byte{0})
-	h.Write(pubKey)
-	h.Write(bootDigest[:])
-	h.Write(modelDigest[:])
+	h.Write(b.PubKey)
+	h.Write(b.UsageKey[:])
+	h.Write(b.BootDigest[:])
+	h.Write(b.ModelDigest[:])
 	var out [quoteReportDataLen]byte
 	copy(out[:sha256.Size], h.Sum(nil))
 	copy(out[sha256.Size:], nonce[:])
@@ -290,14 +324,14 @@ func (p Policy) VerifyMorse(ctx context.Context, raw []byte, nonce Nonce, pins M
 	if err := validateMorsePins(pins); err != nil {
 		return MorseReport{}, err
 	}
-	wire, pubKey, bootDigest, modelDigest, err := parseMorseWire(raw, nonce)
+	wire, bound, err := parseMorseWire(raw, nonce)
 	if err != nil {
 		return MorseReport{}, err
 	}
-	if err := checkMorseDigestPins(bootDigest, modelDigest, pins); err != nil {
+	if err := checkMorseDigestPins(bound.BootDigest, bound.ModelDigest, pins); err != nil {
 		return MorseReport{}, err
 	}
-	wantRD := MorseReportData(pubKey[:], bootDigest, modelDigest, [sha256.Size]byte(nonce))
+	wantRD := MorseReportData(bound, [sha256.Size]byte(nonce))
 	if wire.ReportData != "" && wire.ReportData != hex.EncodeToString(wantRD[:]) {
 		return MorseReport{}, fmt.Errorf("%w: report_data %q does not match bound commitment", ErrQuoteReportData, wire.ReportData)
 	}
@@ -318,22 +352,25 @@ func (p Policy) VerifyMorse(ctx context.Context, raw []byte, nonce Nonce, pins M
 	if err := checkMorseHostKind(pins.HostKind, m.RTMR3); err != nil {
 		return MorseReport{}, err
 	}
-	gpus, notAfter, err := p.verifyMorseGPUs(ctx, wire.Attestation.NvidiaGPU, wantRD[:], pins.MinGPUs, now)
+	gpus, verdict, err := p.verifyMorseGPUs(ctx, wire.Attestation.NvidiaGPU, wantRD[:], pins.MinGPUs, now)
 	if err != nil {
 		return MorseReport{}, err
 	}
+	pubKey := MorseXWingKey(bound.PubKey)
 	return MorseReport{
 		HostKind:      pins.HostKind.HostKindName(),
 		ImageName:     imageName,
 		EHBPPublicKey: pubKey,
-		BootDigest:    bootDigest,
-		ModelDigest:   modelDigest,
+		UsageKey:      bound.UsageKey,
+		BootDigest:    bound.BootDigest,
+		ModelDigest:   bound.ModelDigest,
 		Measured:      m,
 		TCB:           tcb,
 		GPUs:          gpus,
+		GPUVerdict:    verdict,
 		Endpoint: Endpoint[MorseXWingKey]{
 			ID:       pubKey.String(),
-			NotAfter: notAfter,
+			NotAfter: verdict.Expires,
 			Keys:     []MorseXWingKey{pubKey},
 		},
 	}, nil
@@ -363,41 +400,45 @@ func validateMorsePins(pins MorsePins) error {
 	return nil
 }
 
-func parseMorseWire(raw []byte, nonce Nonce) (morseWireReport, MorseXWingKey, [sha256.Size]byte, [sha256.Size]byte, error) {
+func parseMorseWire(raw []byte, nonce Nonce) (morseWireReport, MorseBinding, error) {
 	var wire morseWireReport
-	var pubKey MorseXWingKey
-	var bootDigest, modelDigest [sha256.Size]byte
 	if err := json.Unmarshal(raw, &wire); err != nil {
-		return wire, pubKey, bootDigest, modelDigest, fmt.Errorf("%w: %w", ErrMorseReport, err)
+		return wire, MorseBinding{}, fmt.Errorf("%w: %w", ErrMorseReport, err)
 	}
 	if wire.Version != MorseAttestVersion {
-		return wire, pubKey, bootDigest, modelDigest, fmt.Errorf("%w: version %q", ErrUnreadable, wire.Version)
+		return wire, MorseBinding{}, fmt.Errorf("%w: version %q", ErrUnreadable, wire.Version)
 	}
 	if wire.Nonce != nonce.String() {
-		return wire, pubKey, bootDigest, modelDigest, fmt.Errorf("%w: nonce %q does not match %s", ErrQuoteReportData, wire.Nonce, nonce)
+		return wire, MorseBinding{}, fmt.Errorf("%w: nonce %q does not match %s", ErrQuoteReportData, wire.Nonce, nonce)
 	}
 	if wire.Attestation.Platform != "tdx" {
-		return wire, pubKey, bootDigest, modelDigest, fmt.Errorf("%w: platform %q is not tdx", ErrMorseReport, wire.Attestation.Platform)
+		return wire, MorseBinding{}, fmt.Errorf("%w: platform %q is not tdx", ErrMorseReport, wire.Attestation.Platform)
 	}
-	pubBytes, ok := ehbp.LowerHex(wire.EHBPPublicKey, morseXWingPublicKeyBytes)
+	bound, err := wire.binding()
+	return wire, bound, err
+}
+
+func (w morseWireReport) binding() (MorseBinding, error) {
+	pubKey, ok := ehbp.LowerHex(w.EHBPPublicKey, morseXWingPublicKeyBytes)
 	if !ok {
-		return wire, pubKey, bootDigest, modelDigest, fmt.Errorf("%w: ehbp_public_key is not %d lowercase hex bytes", ErrMorseKey, morseXWingPublicKeyBytes)
+		return MorseBinding{}, fmt.Errorf("%w: ehbp_public_key is not %d lowercase hex bytes", ErrMorseKey, morseXWingPublicKeyBytes)
 	}
-	if _, err := hpke.MLKEM768X25519().NewPublicKey(pubBytes); err != nil {
-		return wire, pubKey, bootDigest, modelDigest, fmt.Errorf("%w: %w", ErrMorseKey, err)
+	if _, err := hpke.MLKEM768X25519().NewPublicKey(pubKey); err != nil {
+		return MorseBinding{}, fmt.Errorf("%w: %w", ErrMorseKey, err)
 	}
-	copy(pubKey[:], pubBytes)
-	bootBytes, ok := ehbp.LowerHex(wire.BootDigest, sha256.Size)
+	usage, ok := ehbp.LowerHex(w.UsageKey, ed25519.PublicKeySize)
 	if !ok {
-		return wire, pubKey, bootDigest, modelDigest, fmt.Errorf("%w: invalid boot_digest", ErrMorseReport)
+		return MorseBinding{}, fmt.Errorf("%w: invalid usage_public_key", ErrMorseReport)
 	}
-	copy(bootDigest[:], bootBytes)
-	modelBytes, ok := ehbp.LowerHex(wire.ModelDigest, sha256.Size)
+	boot, ok := ehbp.LowerHex(w.BootDigest, sha256.Size)
 	if !ok {
-		return wire, pubKey, bootDigest, modelDigest, fmt.Errorf("%w: invalid model_digest", ErrMorseReport)
+		return MorseBinding{}, fmt.Errorf("%w: invalid boot_digest", ErrMorseReport)
 	}
-	copy(modelDigest[:], modelBytes)
-	return wire, pubKey, bootDigest, modelDigest, nil
+	model, ok := ehbp.LowerHex(w.ModelDigest, sha256.Size)
+	if !ok {
+		return MorseBinding{}, fmt.Errorf("%w: invalid model_digest", ErrMorseReport)
+	}
+	return MorseBinding{PubKey: pubKey, UsageKey: MorseUsageKey(usage), BootDigest: [sha256.Size]byte(boot), ModelDigest: [sha256.Size]byte(model)}, nil
 }
 
 func checkMorseDigestPins(bootDigest, modelDigest [sha256.Size]byte, pins MorsePins) error {
@@ -421,6 +462,8 @@ func matchMorseBootPin(m Measured, images []MorseBootPin) (string, error) {
 
 func checkMorseHostKind(kind MorseHostKind, observedRTMR3 Register) error {
 	switch k := kind.(type) {
+	case PinnedConfOSHosts:
+		return checkPinnedLaunch(k.LaunchFiles, observedRTMR3)
 	case ConfOSHost:
 		if err := CheckConfOSLaunchFile(k.LaunchFile); err != nil {
 			return err
@@ -443,10 +486,20 @@ func checkMorseHostKind(kind MorseHostKind, observedRTMR3 Register) error {
 	}
 }
 
-func (p Policy) verifyMorseGPUs(ctx context.Context, group *morseWireNvidiaGroup, reportData []byte, minGPUs int, now time.Time) ([]string, time.Time, error) {
+func checkPinnedLaunch(pins []MorseLaunchPin, observedRTMR3 Register) error {
+	for _, pin := range pins {
+		content := []byte(pin.Content)
+		if ConfOSLaunchRTMR3(content) == observedRTMR3 {
+			return CheckConfOSLaunchFile(content)
+		}
+	}
+	return fmt.Errorf("%w: quote rtmr3 %s is no pinned launch file's", ErrMorseLaunchRTMR3, observedRTMR3)
+}
+
+func (p Policy) verifyMorseGPUs(ctx context.Context, group *morseWireNvidiaGroup, reportData []byte, minGPUs int, now time.Time) ([]string, GPUVerdict, error) {
 	items, err := collectBlackwellEvidence(group, minGPUs)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, GPUVerdict{}, err
 	}
 	gpuNonce := MorseGPUNonce(reportData)
 	payload, err := json.Marshal(nrasGPUPayload{
@@ -455,17 +508,17 @@ func (p Policy) verifyMorseGPUs(ctx context.Context, group *morseWireNvidiaGroup
 		EvidenceList: items,
 	})
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, GPUVerdict{}, err
 	}
 	verdict, err := p.verifyGPU(ctx, payload, gpuNonce, now)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, GPUVerdict{}, err
 	}
 	gpus, err := checkBlackwellVerdict(verdict, len(items))
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, GPUVerdict{}, err
 	}
-	return gpus, verdict.Expires, nil
+	return gpus, GPUVerdict{Response: verdict.Response, X5C: verdict.X5C, Expires: verdict.Expires}, nil
 }
 
 func collectBlackwellEvidence(group *morseWireNvidiaGroup, minGPUs int) ([]nrasEvidenceItem, error) {

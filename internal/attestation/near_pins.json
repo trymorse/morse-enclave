@@ -157,6 +157,10 @@
       {
         "name": "dstack-0.5.15-efe336dd",
         "compose_hash": "efe336dd37af641ca30fadf454560db472f7a9befa3c069d04bcd57f406f74e3"
+      },
+      {
+        "name": "dstack-0.5.15-e3c3fa00",
+        "compose_hash": "e3c3fa00bff8be50c7342431af1c5c8fe0ce8ad0a2458839a15a0feecb3eb7ae"
       }
     ],
     "images": [

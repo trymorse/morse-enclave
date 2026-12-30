@@ -63,6 +63,7 @@ type built struct {
 	inner       *worker.InProcess
 	gates       *vendors.Gates
 	pins        *vendorpins.Loader
+	morsePins   *vendorpins.MorseHostsLoader
 	pods        *podpins.Loader
 	routes      int
 	routesData  routesdata.Checker
@@ -206,6 +207,10 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 			}
 		},
 	})
+	morsePins := vendorpins.NewMorseHosts(vendorpins.Config{
+		Mode: mode, Client: client, Root: trust.Root, Identity: trust.Identity, Witnesses: trust.Witnesses, MaxAge: door.PinsMaxAge, Floor: floor,
+		Now: trustedTime, Observe: log.vendorPins, OnSwap: gates.Wake,
+	})
 	pods := podpins.New(podpins.Config{
 		Mode: podMode, Environment: environment, Client: client, MaxAge: door.PinsMaxAge, Floor: floor, Slots: routes.PodSlots(rts),
 		Signer: pinsig.Signer{Root: trust.Root, Identity: trust.Identity, Witnesses: trust.Witnesses},
@@ -277,13 +282,14 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	instance := rand.Text()
 	seen := &routesSeen{worker: instance, mode: routesMode, boot: digest}
 	inner, err := worker.NewInProcess(worker.Config{
-		Models:   models,
-		Retired:  file.Retired,
-		Lookup:   lookup.New(services, client, time.Now),
-		Plugins:  pluginRelay,
-		Reports:  log,
-		Sealing:  worker.Sealing{Keys: sealingKeys, Attest: gate.Attest, CacheSecret: gate.CacheSecret, ReceiptSigner: receiptSigner},
-		Unpinned: gates.Unpinned,
+		Models:              models,
+		Retired:             file.Retired,
+		Lookup:              lookup.New(services, client, time.Now),
+		Plugins:             pluginRelay,
+		Reports:             log,
+		Sealing:             worker.Sealing{Keys: sealingKeys, Attest: gate.Attest, CacheSecret: gate.CacheSecret, ReceiptSigner: receiptSigner},
+		Unpinned:            gates.Unpinned,
+		TakeMorseHostEvents: gates.TakeMorseHostEvents,
 		VendorPins: func() *worker.VendorPinsLag {
 			lag, ok := pins.Lag()
 			if !ok {
@@ -337,7 +343,7 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 			log.routesData(e)
 		}
 	})
-	return built{server: srv, vsockServer: vsockSrv, vsockPort: vsockPort, inner: inner, gates: gates, pins: pins, pods: pods, routes: len(models), routesData: routesChecker, door: front, filter: filter, veil: veil, checker: checker}, nil
+	return built{server: srv, vsockServer: vsockSrv, vsockPort: vsockPort, inner: inner, gates: gates, pins: pins, morsePins: morsePins, pods: pods, routes: len(models), routesData: routesChecker, door: front, filter: filter, veil: veil, checker: checker}, nil
 }
 
 const taskKeyWait = 3 * time.Minute
@@ -431,6 +437,9 @@ func main() {
 	defer stopGates()
 	w.gates.Run(gatesCtx)
 	go w.pins.Run(gatesCtx)
+	if w.gates.MorseHosts() {
+		go w.morsePins.Run(gatesCtx)
+	}
 	go w.pods.Run(gatesCtx)
 	go w.routesData.Recheck(gatesCtx, routesdata.Recheck{Every: routesdata.RecheckEvery, Timeout: routesdata.RecheckTimeout, Panicked: func(any) { log.log(routesDataRecheckPanicked, fields{}) }})
 	if w.filter != nil {

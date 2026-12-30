@@ -62,8 +62,6 @@ func (s VendorSource) String() string {
 	return fmt.Sprintf("sequence %d, statement sha256 %s", s.Sequence, s.StatementSHA256)
 }
 
-// why: a signed v7 release replaces every vendor pin at once, including Phala's boot-register-pinned model server
-// images; v6 and v5 releases keep the boot-register image list already in force.
 type VendorSet struct {
 	Phala             IdentityPins
 	PhalaKMSRoot      string
@@ -99,39 +97,20 @@ type VendorFiles struct {
 }
 
 func ParseVendorSet(files VendorFiles, source VendorSource) (VendorSet, error) {
-	set, err := parseVendorPins(files.Phala, files.Near, files.Tinfoil, source)
-	if err != nil {
-		return VendorSet{}, err
-	}
-	if set.PhalaServerImages, err = ParsePhalaServerImages(files.ServerImages); err != nil {
-		return VendorSet{}, fmt.Errorf("phala_server_images.json: %w", err)
-	}
-	return set, nil
-}
-
-// why: v5 statements digest no image list and v6 statements carry only hash-only entries without hardware boot
-// registers, so both keep the boot-register-pinned list of kept and leave files.ServerImages unread.
-func ParseVendorSetKeepingImages(files VendorFiles, source VendorSource, kept VendorSet) (VendorSet, error) {
-	set, err := parseVendorPins(files.Phala, files.Near, files.Tinfoil, source)
-	if err != nil {
-		return VendorSet{}, err
-	}
-	set.PhalaServerImages = slices.Clone(kept.PhalaServerImages)
-	return set, nil
-}
-
-func parseVendorPins(phala, near, tinfoil []byte, source VendorSource) (VendorSet, error) {
 	set := VendorSet{Source: source}
-	v5, err := ParsePhalaPinsV5(phala)
+	v5, err := ParsePhalaPinsV5(files.Phala)
 	if err != nil {
 		return VendorSet{}, fmt.Errorf("phala_pins.json: %w", err)
 	}
 	set.Phala, set.PhalaKMSRoot = v5.IdentityPins, v5.KMSRoot
-	if set.Near, err = ParseNearPins(near); err != nil {
+	if set.Near, err = ParseNearPins(files.Near); err != nil {
 		return VendorSet{}, fmt.Errorf("near_pins.json: %w", err)
 	}
-	if set.Tinfoil, err = ParseTinfoilPins(tinfoil); err != nil {
+	if set.Tinfoil, err = ParseTinfoilPins(files.Tinfoil); err != nil {
 		return VendorSet{}, fmt.Errorf("tinfoil_pins.json: %w", err)
+	}
+	if set.PhalaServerImages, err = ParsePhalaServerImages(files.ServerImages); err != nil {
+		return VendorSet{}, fmt.Errorf("phala_server_images.json: %w", err)
 	}
 	return set, nil
 }

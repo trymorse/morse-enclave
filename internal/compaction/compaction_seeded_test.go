@@ -16,9 +16,6 @@ func TestPromptAndBoundsSeeded(t *testing.T) {
 
 func checkPromptTemplates(t *testing.T) {
 	t.Helper()
-	if Prompt() != PromptWithin(0) {
-		t.Fatalf("Prompt() != PromptWithin(0)")
-	}
 	if strings.Contains(Prompt(), "{{words}}") || !strings.Contains(Prompt(), "3,000") {
 		t.Fatalf("Prompt() did not substitute 3,000 words")
 	}

@@ -301,7 +301,7 @@ func model(rt routes.Route, keys Keys, d Deps) (worker.Model, error) {
 	if err != nil {
 		return worker.Model{}, err
 	}
-	m := worker.Model{ID: rt.ID, Endpoint: rt.Endpoint, Tier: rt.Tier, Retention: rt.Retention, Attester: Attester(rt), Order: rt.Order, Place: rt.Place, Serves: serves}
+	m := worker.Model{ID: rt.ID, Endpoint: rt.Endpoint, Host: rt.Host, Tier: rt.Tier, Retention: rt.Retention, Attester: Attester(rt), Order: rt.Order, Place: rt.Place, Serves: serves}
 	for _, b := range rt.Beside {
 		beside, err := model(b, keys, d)
 		if err != nil {

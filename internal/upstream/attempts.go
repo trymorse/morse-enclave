@@ -15,6 +15,12 @@ var ErrRaceLost = errors.New("upstream: another call of the chat already holds i
 
 type attemptsKey struct{}
 
+type skipAttemptKey struct{}
+
+func WithoutAttempt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skipAttemptKey{}, true)
+}
+
 func WithOneAttempt(ctx context.Context) context.Context { return WithAttempts(ctx, new(atomic.Bool)) }
 
 // why: a scope that continues another, such as a walk resumed after its pod's hand-back, shares that scope's spent
@@ -51,6 +57,12 @@ func attempt(req *http.Request) error {
 		return notSent(ErrRaceLost)
 	}
 	spent, _ := req.Context().Value(attemptsKey{}).(*atomic.Bool)
+	if skip, _ := req.Context().Value(skipAttemptKey{}).(bool); skip {
+		if spent != nil && spent.Load() {
+			return notSent(ErrSecondAttempt)
+		}
+		return nil
+	}
 	if spent != nil && spent.Swap(true) {
 		return notSent(ErrSecondAttempt)
 	}
