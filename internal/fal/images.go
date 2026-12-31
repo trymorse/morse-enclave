@@ -259,44 +259,43 @@ func (p *Images) collect(ctx context.Context, app, id string, out *media.Images)
 		out.Cost = out.Cost.Add(r.cost)
 		return true, err
 	}
-	imgs, err := decodeImages(r.Body)
-	cost := r.cost
+	imgs, sent, err := decodeImages(r.Body)
+	made := media.Images{List: imgs, Cost: r.cost}
 	if len(imgs) > 0 {
-		cost = cost.Delivered()
+		made.Cost, made.Undrawn = r.cost.Delivered(), r.cost.Share(sent-len(imgs), sent)
 	}
-	out.Cost = out.Cost.Add(cost)
-	out.List = append(out.List, imgs...)
+	out.Add(made)
 	return true, err
 }
 
-func decodeImages(body []byte) ([]media.Image, error) {
+func decodeImages(body []byte) (imgs []media.Image, sent int, err error) {
 	var reply imageOutput
 	if json.Unmarshal(body, &reply) != nil {
-		return nil, upstream.ErrMalformed
+		return nil, 0, upstream.ErrMalformed
 	}
 	if len(reply.Images) == 0 && reply.Image != nil {
 		reply.Images = []imageFile{*reply.Image}
 	}
 	if len(reply.Images) == 0 {
-		return nil, upstream.ErrMalformed
+		return nil, 0, upstream.ErrMalformed
 	}
-	var imgs []media.Image
+	sent = len(reply.Images)
 	for i, item := range reply.Images {
 		if i < len(reply.HasNSFWConcepts) && reply.HasNSFWConcepts[i] {
 			continue
 		}
 		inline, err := dataurl.Parse(item.URL)
 		if err != nil {
-			return imgs, upstream.ErrMalformed
+			return imgs, sent, upstream.ErrMalformed
 		}
 		img, err := media.NewImage(inline.Base64)
 		if err != nil {
-			return imgs, err
+			return imgs, sent, err
 		}
 		imgs = append(imgs, img)
 	}
 	if len(imgs) == 0 {
-		return nil, apierr.ErrContentFilter
+		return nil, sent, apierr.ErrContentFilter
 	}
-	return imgs, nil
+	return imgs, sent, nil
 }

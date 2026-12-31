@@ -84,7 +84,7 @@ type Reporter interface {
 	LookupBusy(service string)
 	VendorRefused(VendorRefusal)
 	VendorUnanswered(model, endpoint string, outcome health.Outcome, sent bool)
-	UpstreamErrorChunk(model string, code chat.ErrorCode)
+	UpstreamErrorChunk(model, host string, code chat.ErrorCode, shape *chat.RefusedShape)
 	MidstreamBreak(model, host string, reason health.MidstreamReason)
 	VendorUsageMissing(model string)
 	VideoRefused(model, reason string)
@@ -116,16 +116,16 @@ func reportVendorUnanswered(r Reporter, model, endpoint string, outcome health.O
 
 type NopReporter struct{}
 
-func (NopReporter) UnknownReplyField(string, string)                      {}
-func (NopReporter) Failed(string, error)                                  {}
-func (NopReporter) LookupBusy(string)                                     {}
-func (NopReporter) VendorRefused(VendorRefusal)                           {}
-func (NopReporter) VendorUnanswered(string, string, health.Outcome, bool) {}
-func (NopReporter) UpstreamErrorChunk(string, chat.ErrorCode)             {}
-func (NopReporter) MidstreamBreak(string, string, health.MidstreamReason) {}
-func (NopReporter) VendorUsageMissing(string)                             {}
-func (NopReporter) VideoRefused(string, string)                           {}
-func (NopReporter) LinkRefused(string, health.Link)                       {}
+func (NopReporter) UnknownReplyField(string, string)                                      {}
+func (NopReporter) Failed(string, error)                                                  {}
+func (NopReporter) LookupBusy(string)                                                     {}
+func (NopReporter) VendorRefused(VendorRefusal)                                           {}
+func (NopReporter) VendorUnanswered(string, string, health.Outcome, bool)                 {}
+func (NopReporter) UpstreamErrorChunk(string, string, chat.ErrorCode, *chat.RefusedShape) {}
+func (NopReporter) MidstreamBreak(string, string, health.MidstreamReason)                 {}
+func (NopReporter) VendorUsageMissing(string)                                             {}
+func (NopReporter) VideoRefused(string, string)                                           {}
+func (NopReporter) LinkRefused(string, health.Link)                                       {}
 
 type Config struct {
 	Models              map[string]Model

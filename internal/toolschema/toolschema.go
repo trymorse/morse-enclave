@@ -141,6 +141,64 @@ var (
 	schemaMapKeys  = []string{"$defs", "definitions", "dependencies", "dependentSchemas", "patternProperties", "properties"}
 )
 
+const maxWalkDepth = 64
+
+func WalkToolsSchemas(raw []byte, visit func(keyword string)) int {
+	parsed, err := parse(raw)
+	if err != nil {
+		return 0
+	}
+	list, ok := parsed.([]any)
+	if !ok {
+		return 0
+	}
+	for _, item := range list {
+		if params := member(member(item, "function"), "parameters"); params != nil {
+			walkSchemaKeywords(params, 0, visit)
+		}
+	}
+	return len(list)
+}
+
+func WalkResponseFormatSchema(raw []byte, visit func(keyword string)) {
+	parsed, err := parse(raw)
+	if err != nil {
+		return
+	}
+	if schema := member(member(parsed, "json_schema"), "schema"); schema != nil {
+		walkSchemaKeywords(schema, 0, visit)
+	}
+}
+
+func walkSchemaKeywords(v any, depth int, visit func(keyword string)) {
+	if depth >= maxWalkDepth {
+		return
+	}
+	node, ok := v.(*object)
+	if !ok {
+		return
+	}
+	for _, name := range node.names {
+		visit(name)
+	}
+	for _, key := range schemaKeys {
+		walkSchemaKeywords(node.values[key], depth+1, visit)
+	}
+	for _, key := range schemaListKeys {
+		list, _ := node.values[key].([]any)
+		for _, child := range list {
+			walkSchemaKeywords(child, depth+1, visit)
+		}
+	}
+	for _, key := range schemaMapKeys {
+		if named, ok := node.values[key].(*object); ok {
+			for _, child := range named.values {
+				walkSchemaKeywords(child, depth+1, visit)
+			}
+		}
+	}
+}
+
 func (s *speller) schema(v any) {
 	node, ok := v.(*object)
 	if !ok {

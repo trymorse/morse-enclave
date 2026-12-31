@@ -446,8 +446,9 @@ func (out *Images) Add(try Images) {
 	out.List = append(out.List, try.List...)
 	out.Cost = out.Cost.Add(try.Cost)
 	if len(try.List) == 0 {
-		out.Undrawn = out.Undrawn.Add(try.Cost)
+		try.Undrawn = try.Cost
 	}
+	out.Undrawn = out.Undrawn.Add(try.Undrawn)
 }
 
 const (

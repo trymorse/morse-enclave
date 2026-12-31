@@ -159,6 +159,7 @@ type fields struct {
 	Outcome    *health.Outcome
 	Status     int
 	Code       *chat.ErrorCode
+	Shape      *chat.RefusedShape
 	VendorCode string
 	Sentence   apierr.RefusalSentence
 	Duration   time.Duration
@@ -230,6 +231,13 @@ func (l *logger) log(m message, f fields) {
 	}
 	if f.Code != nil {
 		attrs = append(attrs, slog.String("code", f.Code.String()))
+	}
+	if s := f.Shape; s != nil {
+		s.VisitAttrs(
+			func(k, v string) { attrs = append(attrs, slog.String(k, v)) },
+			func(k string, v int) { attrs = append(attrs, slog.Int(k, v)) },
+			func(k string, v bool) { attrs = append(attrs, slog.Bool(k, v)) },
+		)
 	}
 	if f.VendorCode != "" {
 		attrs = append(attrs, slog.String("vendor_code", f.VendorCode))
@@ -428,8 +436,8 @@ func (l *logger) keyPoolEvent(ev keypool.Event) {
 	}
 }
 
-func (l *logger) UpstreamErrorChunk(model string, code chat.ErrorCode) {
-	l.log(upstreamErrorChunk, fields{Route: model, Code: &code})
+func (l *logger) UpstreamErrorChunk(model, host string, code chat.ErrorCode, shape *chat.RefusedShape) {
+	l.log(upstreamErrorChunk, fields{Route: model, Host: host, Code: &code, Shape: shape})
 }
 
 func (l *logger) MidstreamBreak(model, host string, reason health.MidstreamReason) {

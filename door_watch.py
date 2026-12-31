@@ -11,12 +11,12 @@ verdict, or one whose exit code is not the verdict's, could not watch the door. 
 runs in a row had it in <dir>/streak. It also keeps, in <dir>/ct-streak, how many runs in a row each CT source could
 not be read and since when: a run that read the source restarts it, and a run that read no evidence leaves it as it
 was. A run that read evidence drops the count of a source it did not ask. With --alerts it writes the alert's label,
-title and key, which names what is wrong, to GITHUB_OUTPUT and its body to
---alert-body, and exits 1 when the run failed a check or could not read its evidence. On each run that finds a CT
-source's count at CT_ALERT_AFTER or more it also writes ct_alert, the sources, and ct_title to GITHUB_OUTPUT and that
-alert's body to --ct-alert-body. It names an alert on every run it still holds, and whoever sends it rings once for each
-key and source. A run that passed with its state restored writes resolved=true, and a run that read every CT source
-writes ct_resolved=true, so the workflow closes the alerts they recover from.
+title and keys to GITHUB_OUTPUT and its body to --alert-body. The keys are a JSON list naming each thing that is wrong,
+one for each check and name of the door left unenforced, and it exits 1 when the run failed a check or could not read
+its evidence. On each run that finds a CT source's count at CT_ALERT_AFTER or more it also writes ct_alert, the sources,
+and ct_title to GITHUB_OUTPUT and that alert's body to --ct-alert-body. It names an alert on every run it still holds,
+and whoever sends it rings once for each key and source. A run that passed with its state restored writes resolved=true,
+and a run that read every CT source writes ct_resolved=true, so the workflow closes the alerts they recover from.
 """
 
 import argparse
@@ -45,7 +45,7 @@ class Run:
     code: int
     output: str
     kind: str
-    unenforced: tuple = ()
+    missed: tuple = ()
     retryable: bool = False
     failed: tuple = ()
     ct: tuple = ()
@@ -54,12 +54,16 @@ class Run:
     ct_hosts: tuple = ()
     retry_after: int | float | None = None
 
+    @property
+    def unenforced(self):
+        return tuple(sorted({check for check, _ in self.missed}))
+
 
 @dataclass(frozen=True)
 class Alert:
     label: str
     title: str
-    key: str
+    keys: tuple
     body: str
 
 
@@ -74,8 +78,9 @@ def judge(code, output, verdict):
         return Run(code, output, "unread")
     hosts = tuple(verdict.get("hosts") or ())
     check1 = {h for c in verdict.get("checks") or () if c.get("check") == 1 for m in c.get("messages") or () if m.get("level") == "FAIL" for h in m.get("hosts") or ()}
+    missed = tuple(dict.fromkeys((c["check"], h) for c in verdict.get("checks") or () for m in c.get("messages") or () if m.get("level") == "NOT ENFORCED" for h in m.get("hosts") or ("",)))
     ct_hosts = tuple((source, tuple(h.get("read") or ()), tuple(h.get("unread") or ())) for source, h in (verdict.get("ct_hosts") or {}).items())
-    return Run(code, output, verdict["kind"], tuple(verdict["unenforced"]), verdict["retryable"], tuple(verdict["failed"]), tuple((verdict.get("ct") or {}).items()), hosts,
+    return Run(code, output, verdict["kind"], missed, verdict["retryable"], tuple(verdict["failed"]), tuple((verdict.get("ct") or {}).items()), hosts,
                tuple(h for h in hosts if h in check1), ct_hosts, parse_retry_after(verdict.get("retry_after")))
 
 
@@ -177,7 +182,7 @@ def compose_ct(down, run, run_url):
                          f"A certificate that only {source} returns goes unseen until it reads again. Check 1's NOT ENFORCED lines in the run below say which names it could not judge. "
                          f"Its last error: {kept['why']}")
     title = f"The inference door's watcher could not read {', '.join(labels)} on {CT_ALERT_AFTER} or more runs in a row"
-    return Alert("door-watch-ct", title, ",".join(down), "\n\n".join(lines) + f"\n\nThe last of those runs is {run_url}\n\n```\n{run.output}```\n")
+    return Alert("door-watch-ct", title, tuple(down), "\n\n".join(lines) + f"\n\nThe last of those runs is {run_url}\n\n```\n{run.output}```\n")
 
 
 def alert_for(kind, count, restored):
@@ -213,7 +218,7 @@ def compose(alert, run, restored, run_url, restored_at="", now=None):
             title = f"The inference door's watcher failed a check{of_hosts}"
             failed = sorted(set(run.failed))
             what = f"failed {', '.join(f'check {n}' for n in failed) or 'a check'}"
-            key = what + of_hosts
+            keys = (what + of_hosts,)
             if 1 in failed:
                 what += f". A certificate for {' and '.join(run.certificate_hosts) or 'a name of the door'} whose key no verified record attests can be a rogue certificate: read check 1 first"
             if 6 in failed:
@@ -222,12 +227,12 @@ def compose(alert, run, restored, run_url, restored_at="", now=None):
                 what += f". It also {LOST}"
         case "unread":
             title = "The inference door's watcher could not read its evidence"
-            key = "evidence unread"
+            keys = ("evidence unread",)
             what = "could not read its evidence on three runs in a row, so it checked nothing for about 15 minutes"
         case "unenforced":
-            checks = ", ".join(f"check {n}" for n in sorted(set(run.unenforced)))
+            checks = ", ".join(f"check {n}" for n in run.unenforced)
             title = f"The inference door's watcher has not enforced {checks}{of_hosts}"
-            key = f"unenforced {checks}{of_hosts}"
+            keys = tuple(f"unenforced check {check}" + (f" for {host}" if host else "") for check, host in run.missed)
             what = f"left {checks} unenforced on three runs in a row, as its NOT ENFORCED lines say"
             if 6 in run.unenforced:
                 what += f". Check 6 unenforced means the last state this watcher kept is more than {RUN_GAP_MINUTES} minutes older than this run, and a boot listed only between the two without a record cannot show{origin}"
@@ -236,8 +241,8 @@ def compose(alert, run, restored, run_url, restored_at="", now=None):
                 else:
                     what += ". Check that EventBridge's ClockEvery5Minutes starts the clock workflow, which dispatches this one"
         case "lost":
-            title, what, key = "The inference door's watcher lost its kept state", LOST, "state lost"
-    return Alert(label, title, key, f"check-door.py exited {run.code} and {what}, in {run_url}\n\n```\n{run.output}```\n")
+            title, what, keys = "The inference door's watcher lost its kept state", LOST, ("state lost",)
+    return Alert(label, title, keys, f"check-door.py exited {run.code} and {what}, in {run_url}\n\n```\n{run.output}```\n")
 
 
 def append(path, text):
@@ -288,7 +293,7 @@ def main(argv=None):
     if alert:
         sent = compose(alert, run, args.restored, args.run_url, args.restored_at)
         Path(args.alert_body).write_text(sent.body)
-        append(os.environ.get("GITHUB_OUTPUT"), f"alert={alert}\nlabel={sent.label}\ntitle={sent.title}\nkey={sent.key}\n")
+        append(os.environ.get("GITHUB_OUTPUT"), f"alert={alert}\nlabel={sent.label}\ntitle={sent.title}\nkeys={json.dumps(sent.keys)}\n")
     return 1 if run.kind in ("failed", "unread") else 0
 
 

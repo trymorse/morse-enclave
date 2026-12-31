@@ -150,6 +150,12 @@ func (r Reported) Less(part Reported) Reported {
 	return r
 }
 
+func (r Reported) Share(part, whole int) Reported {
+	each, left := r.micros/Micros(whole), r.micros%Micros(whole)
+	r.micros = each*Micros(part) + left*Micros(part)/Micros(whole)
+	return r
+}
+
 var costKnowledgeNames = enum.Names[costKnowledge]{costNone: "none", costKnown: "known", costUnpriced: "unpriced"}
 
 func (k costKnowledge) MarshalText() ([]byte, error) { return costKnowledgeNames.MarshalText(k) }

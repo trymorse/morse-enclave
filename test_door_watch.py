@@ -66,7 +66,8 @@ def unread(retry_after=None):
 
 
 def unenforced(*checks, output=GAP, ct=None, hosts=(), ct_hosts=None):
-    return {"code": 2, "output": output, "verdict": verdict("unenforced", checks, ct=ct, hosts=hosts, ct_hosts=ct_hosts)}
+    messages = [{"check": n, "messages": [{"level": "NOT ENFORCED", "text": f"check {n} not enforced on this run", "hosts": [host] if host else []} for host in hosts or (None,)]} for n in checks]
+    return {"code": 2, "output": output, "verdict": verdict("unenforced", checks, ct=ct, hosts=hosts, checks=messages, ct_hosts=ct_hosts)}
 
 
 def crashed():
@@ -93,7 +94,7 @@ class Watched:
     alert: str
     label: str
     title: str
-    key: str
+    keys: list
     body: str
     summary: str
     slept: list
@@ -128,7 +129,7 @@ class Watcher:
         if left and setup is None:
             raise AssertionError(f"door_watch.py left {len(left)} attempts unrun")
         outputs = dict(line.split("=", 1) for line in self.read("outputs").splitlines())
-        return Watched(code, out.getvalue(), outputs.get("alert", ""), outputs.get("label", ""), outputs.get("title", ""), outputs.get("key", ""),
+        return Watched(code, out.getvalue(), outputs.get("alert", ""), outputs.get("label", ""), outputs.get("title", ""), json.loads(outputs.get("keys", "[]")),
                        self.read("alert.md"), self.read("summary"), slept, outputs.get("ct_alert", ""), outputs.get("ct_title", ""), self.read("ct-alert.md"), outputs)
 
     def read(self, name):
@@ -153,7 +154,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_failed_check_alerts_at_once_under_its_own_label(self):
         w = self.watcher.run(failed())
-        self.assertEqual((w.code, w.alert, w.label, w.key, w.title), (1, "failed", "door-watch-failed", "failed check 1 for inference.trymorse.ai", "The inference door's watcher failed a check for inference.trymorse.ai"))
+        self.assertEqual((w.code, w.alert, w.label, w.keys, w.title), (1, "failed", "door-watch-failed", ["failed check 1 for inference.trymorse.ai"], "The inference door's watcher failed a check for inference.trymorse.ai"))
         self.assertEqual(w.body, f"check-door.py exited 1 and failed check 1. A certificate for inference.trymorse.ai whose key no verified record attests can be a rogue certificate: read check 1 first, in {RUN_URL}\n\n```\n{FAILED}```\n")
 
     def test_a_failed_check_6_alone_points_at_check_6_not_check_1(self):
@@ -166,7 +167,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_run_failing_checks_1_and_6_names_both_and_check_1_first(self):
         w = self.watcher.run(failed(6, 1))
-        self.assertEqual(w.key, "failed check 1, check 6 for inference.trymorse.ai")
+        self.assertEqual(w.keys, ["failed check 1, check 6 for inference.trymorse.ai"])
         self.assertIn("failed check 1, check 6. A certificate", w.body)
         self.assertLess(w.body.index("read check 1 first"), w.body.index("Check 6 failing usually means"))
 
@@ -178,7 +179,7 @@ class WatchTest(unittest.TestCase):
     def test_a_run_with_no_kept_state_alerts_lost_whatever_it_found(self):
         for attempts, exited, code in (([passed()], 0, 0), ([unread()] * 3, 1, 1), ([unenforced(6)], 2, 0), ([crashed()], 1, 1)):
             w = self.watcher.run(*attempts, restored=False)
-            self.assertEqual((w.code, w.alert, w.label, w.key, w.title), (code, "lost", "door-watch", "state lost", "The inference door's watcher lost its kept state"))
+            self.assertEqual((w.code, w.alert, w.label, w.keys, w.title), (code, "lost", "door-watch", ["state lost"], "The inference door's watcher lost its kept state"))
             self.assertEqual(w.body, f"check-door.py exited {exited} and {door_watch.LOST}, in {RUN_URL}\n\n```\n{attempts[-1]['output']}```\n")
 
     def test_a_run_that_could_not_read_its_evidence_alerts_on_the_third_in_a_row(self):
@@ -190,7 +191,7 @@ class WatchTest(unittest.TestCase):
                 setup = (128, "fatal: repository not found\n") if run is None else None
                 runs = [self.watcher.run(*(run if isinstance(run, list) else [run] if run else []), setup=setup) for _ in range(4)]
                 self.assertEqual([(w.code, w.alert) for w in runs], [(1, ""), (1, ""), (1, "unread"), (1, "unread")])
-                self.assertEqual((runs[2].label, runs[2].key, runs[2].title), ("door-watch", "evidence unread", "The inference door's watcher could not read its evidence"))
+                self.assertEqual((runs[2].label, runs[2].keys, runs[2].title), ("door-watch", ["evidence unread"], "The inference door's watcher could not read its evidence"))
                 self.assertIn("could not read its evidence on three runs in a row, so it checked nothing for about 15 minutes, in " + RUN_URL, runs[2].body)
         self.assertIn("fatal: repository not found", runs[2].body)
         self.assertTrue(runs[2].body.startswith("check-door.py exited 128 and"))
@@ -202,7 +203,7 @@ class WatchTest(unittest.TestCase):
                 self.watcher = Watcher(tempfile.mkdtemp(dir=self.tmp.name))
                 runs = self.runs(*[unenforced(*checks, output=output)] * 3)
                 self.assertEqual([(w.code, w.alert) for w in runs], [(0, ""), (0, ""), (0, "unenforced")])
-                self.assertEqual((runs[2].label, runs[2].key, runs[2].title), ("door-watch", f"unenforced {named}", f"The inference door's watcher has not enforced {named}"))
+                self.assertEqual((runs[2].label, runs[2].keys, runs[2].title), ("door-watch", [f"unenforced check {n}" for n in checks], f"The inference door's watcher has not enforced {named}"))
                 self.assertIn(f"exited 2 and left {named} unenforced on three runs in a row, as its NOT ENFORCED lines say", runs[2].body)
                 self.assertEqual("EventBridge's ClockEvery5Minutes" in runs[2].body, event_bridge)
                 self.assertIn(output, runs[2].body)
@@ -219,7 +220,7 @@ class WatchTest(unittest.TestCase):
                 self.assertIn(f"restored its state from run door-watch-1-1, saved {minutes_ago} minutes before it started", runs[2].body)
                 self.assertEqual("EventBridge's ClockEvery5Minutes" in runs[2].body, not stale)
                 self.assertEqual("whatever the clock did" in runs[2].body, stale)
-        alert = door_watch.compose("unenforced", door_watch.Run(2, GAP, "unenforced", unenforced=(6,)), "46131562478", url, "2026-12-02T16:30:00Z", datetime(2026, 12, 2, 17, 10, tzinfo=timezone.utc))
+        alert = door_watch.compose("unenforced", door_watch.Run(2, GAP, "unenforced", missed=((6, ""),)), "46131562478", url, "2026-12-02T16:30:00Z", datetime(2026, 12, 2, 17, 10, tzinfo=timezone.utc))
         self.assertIn("restored its state from run 46131562478 (https://github.com/o/r/actions/runs/46131562478), saved 40 minutes before it started", alert.body)
 
     def test_a_failed_check_6_names_the_run_it_restored_and_its_age(self):
@@ -354,8 +355,8 @@ class WatchTest(unittest.TestCase):
                           hosts=(first, second), ct_hosts={"certspotter": {"read": [], "unread": [first, second]}})
         runs = self.runs(*[both] * 3)
         self.assertEqual([(w.code, w.alert, w.slept) for w in runs], [(0, "", []), (0, "", []), (0, "unenforced", [])])
-        self.assertEqual((runs[2].label, runs[2].key, runs[2].title),
-                         ("door-watch", f"unenforced check 1 for {first} and {second}",
+        self.assertEqual((runs[2].label, runs[2].keys, runs[2].title),
+                         ("door-watch", [f"unenforced check 1 for {first}", f"unenforced check 1 for {second}"],
                           f"The inference door's watcher has not enforced check 1 for {first} and {second}"))
         self.assertEqual(json.loads(self.watcher.read("door-state/ct-streak"))["certspotter"]["count"], 3)
         self.assertNotIn("partial", json.loads(self.watcher.read("door-state/ct-streak"))["certspotter"])
@@ -370,7 +371,7 @@ class WatchTest(unittest.TestCase):
         both = unenforced(1, output="check 1 not enforced\n", ct={"certspotter": "503"},
                           hosts=(first, second), ct_hosts={"certspotter": {"read": [], "unread": [first, second]}})
         runs = self.runs(one, both, one)
-        self.assertEqual([w.alert for w in runs], ["", "", "unenforced"])
+        self.assertEqual([(w.alert, w.keys) for w in runs], [("", []), ("", []), ("unenforced", [f"unenforced check 1 for {second}"])])
         self.assertEqual(json.loads(self.watcher.read("door-state/ct-streak"))["certspotter"]["count"], 3)
         self.assertTrue(json.loads(self.watcher.read("door-state/ct-streak"))["certspotter"]["partial"])
 
@@ -509,7 +510,7 @@ class VerdictTest(Fixture):
         entry = {"code": found["exit"], "output": run.output, "verdict": found}
         runs = [watcher.run(entry) for _ in range(3)]
         self.assertEqual([(w.code, w.alert, w.slept) for w in runs], [(0, "", []), (0, "", []), (0, "unenforced", [])])
-        self.assertEqual((runs[2].label, runs[2].key), ("door-watch", f"unenforced check 1 for inference.trymorse.ai and {second}"))
+        self.assertEqual((runs[2].label, runs[2].keys), ("door-watch", ["unenforced check 1 for inference.trymorse.ai", f"unenforced check 1 for {second}"]))
 
     def test_bounded_unread_ct_streak_and_alarm_invariants(self):
         first, second = "inference.trymorse.ai", "api.morseinference.com"
@@ -529,6 +530,7 @@ class VerdictTest(Fixture):
             self.assertEqual(run.kind, "passed" if not unread_hosts else "unenforced")
             self.assertEqual(run.unenforced, () if not unread_hosts else (1,))
             self.assertEqual(run.hosts, unread_hosts)
+            self.assertEqual(run.missed, tuple((1, host) for host in unread_hosts))
             built[state] = run
 
         self.door.visibility = 404

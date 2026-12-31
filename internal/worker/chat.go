@@ -658,7 +658,7 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	}
 	m.Health.EndpointGone = isRefusal && m.Health.Outcome == health.UpstreamUnavailable && errors.Is(refused, apierr.ErrEndpointGone)
 	if chunk, ok := errors.AsType[chat.ErrorChunk](got.callErr); ok {
-		w.reports.UpstreamErrorChunk(a.call.Model, chunk.Code)
+		reportUpstreamErrorChunk(w.reports, a, chunk)
 		m.Health.RequestRefused = m.Health.Outcome == health.UpstreamError && chunk.RefusesRequest()
 	}
 	classifySchemaOverload(ctx, got.callErr, &m.Health)
