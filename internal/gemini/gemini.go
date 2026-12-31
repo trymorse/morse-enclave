@@ -30,6 +30,7 @@ var finishReasons = map[string]completions.Finish{
 	"IMAGE_SAFETY":             completions.FinishContentFilter,
 	"IMAGE_PROHIBITED_CONTENT": completions.FinishContentFilter,
 	"IMAGE_RECITATION":         completions.FinishContentFilter,
+	"ESCALATION":               completions.FinishContentFilter,
 }
 
 func endpoint(baseURL, apiKey string, client *http.Client) upstream.Endpoint {

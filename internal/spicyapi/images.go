@@ -10,7 +10,6 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"morse/backend/internal/dataurl"
 	"morse/backend/internal/health"
 	"morse/backend/internal/media"
 	"morse/backend/internal/strictjson"
@@ -155,47 +154,26 @@ func (p *Images) task(req *media.ImageRequest, refs []string) task {
 }
 
 func (p *Images) GenerateImages(ctx context.Context, req *media.ImageRequest) (media.Images, error) {
+	refs, cleanup, err := p.stageRefs(ctx, req.ReferenceImages(), req.RefSlots, req.SealRef)
+	if err != nil {
+		return media.Images{}, err
+	}
+	defer cleanup()
 	runs := make([]media.Images, req.N)
 	errs := make([]error, req.N)
 	var wg sync.WaitGroup
 	for i := range req.N {
-		wg.Go(func() { runs[i], errs[i] = p.run(ctx, req) })
+		wg.Go(func() { runs[i], errs[i] = p.run(ctx, req, refs) })
 	}
 	wg.Wait()
 	var out media.Images
 	for _, r := range runs {
-		out.List = append(out.List, r.List...)
-		out.Cost = out.Cost.Add(r.Cost)
+		out.Add(r)
 	}
 	return out.Partial(req.N, cmp.Or(errs...))
 }
 
-func (c client) uploadAll(ctx context.Context, images []dataurl.URL) ([]string, error) {
-	uris := make([]string, len(images))
-	errs := make([]error, len(images))
-	var wg sync.WaitGroup
-	for i, image := range images {
-		wg.Go(func() {
-			data, err := base64.StdEncoding.DecodeString(image.Base64)
-			if err != nil {
-				errs[i] = strictjson.Invalid("Reference images must be base64 data URLs of PNG, JPEG, or WebP images.")
-				return
-			}
-			uris[i], errs[i] = c.upload(ctx, image.MediaType, data)
-		})
-	}
-	wg.Wait()
-	if err := cmp.Or(errs...); err != nil {
-		return nil, err
-	}
-	return uris, nil
-}
-
-func (p *Images) run(ctx context.Context, req *media.ImageRequest) (media.Images, error) {
-	refs, err := p.uploadAll(ctx, req.ReferenceImages())
-	if err != nil {
-		return media.Images{}, err
-	}
+func (p *Images) run(ctx context.Context, req *media.ImageRequest, refs []string) (media.Images, error) {
 	rec, err := p.create(ctx, p.task(req, refs), uuid.Format(uuid.New()), waitSeconds, retention)
 	if err != nil {
 		return media.Images{}, err

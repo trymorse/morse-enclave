@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"strings"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/attestation"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/morsereceipt"
+	"morse/backend/internal/upstream"
 )
 
+const transportPlain = "plain"
+
 func receiptRequestMeta(o Opening) (transport, nonce string) {
-	transport = "plain"
+	transport = transportPlain
 	if o.cek != nil {
 		transport = "sealed"
 	} else if o.direct != nil {
@@ -163,4 +167,9 @@ func upstreamTransportOf(r chatRoute) string {
 	default:
 		return "tls"
 	}
+}
+
+// why: the relay reads the worker's log, and a sealed or direct reply hides from it that a vendor declined the prompt.
+func (o *openedChat) tellsDeclined(refused upstream.Refused) bool {
+	return refused.Sentence == apierr.RefusalSentenceMatched && o.reqTransport == transportPlain
 }

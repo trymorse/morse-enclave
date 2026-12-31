@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -81,7 +82,18 @@ func (r *Route) Attest(ctx context.Context, nonceHex string) (chat.Attestation, 
 	if err != nil {
 		return chat.Attestation{}, err
 	}
-	return chat.Attestation{Report: json.RawMessage(raw), BindModel: r.model, GPUVerdicts: verdicts}, nil
+	return chat.Attestation{Report: json.RawMessage(raw), BindModel: r.model, GPUVerdicts: verdicts, AMDCollateral: amdCollateral(report.Guest)}, nil
+}
+
+func amdCollateral(guest attestation.MorseGuest) *chat.AMDCollateral {
+	switch g := guest.(type) {
+	case attestation.MorseSNPGuest:
+		return &chat.AMDCollateral{VCEK: g.VCEK, CRL: g.CRL}
+	case attestation.MorseTDXGuest:
+		return nil
+	default:
+		panic(fmt.Sprintf("morsetee: unhandled MorseGuest %T", guest))
+	}
 }
 
 func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin func(chat.Relayed) io.Writer) (chat.Replied, error) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -85,8 +86,7 @@ func (p *Images) GenerateImages(ctx context.Context, req *media.ImageRequest) (m
 	wg.Wait()
 	var out media.Images
 	for _, r := range runs {
-		out.List = append(out.List, r.List...)
-		out.Cost = out.Cost.Add(r.Cost)
+		out.Add(r)
 	}
 	return out.Partial(req.N, cmp.Or(errs...))
 }
@@ -109,7 +109,8 @@ func (p *Images) generate(ctx context.Context, body []byte) (media.Images, error
 	})
 	out, err := d.result(p.rates, err)
 	if len(out.List) == 0 && err != nil {
-		err = media.EmptyReply{Host: p.vendor.Host(), Reason: d.why(err), Err: err}
+		reason, namesBlock := d.why(err)
+		err = media.EmptyReply{Host: p.vendor.Host(), Reason: reason, NamesBlock: namesBlock, Err: err}
 	}
 	return out, err
 }
@@ -135,6 +136,9 @@ func (d *drawing) chunk(e streamChunk) error {
 		d.errored = e.Error
 		return e.Error.refusal()
 	}
+	if finish, ended := e.end(); ended {
+		d.ended, d.refused = true, d.refused || finish == completions.FinishContentFilter
+	}
 	for _, p := range e.parts() {
 		if p.InlineData == nil || p.Thought || !strings.HasPrefix(p.InlineData.MIMEType, "image/") {
 			continue
@@ -144,9 +148,6 @@ func (d *drawing) chunk(e streamChunk) error {
 			return err
 		}
 		d.out.List = append(d.out.List, img)
-	}
-	if finish, ended := e.end(); ended {
-		d.ended, d.refused = true, d.refused || finish == completions.FinishContentFilter
 	}
 	return nil
 }
@@ -159,7 +160,7 @@ func (d *drawing) result(r rates, err error) (media.Images, error) {
 	switch {
 	case len(d.out.List) > 0:
 		d.out.Cost = d.out.Cost.Delivered()
-	case err == nil && d.refused:
+	case d.refused && d.errored == nil:
 		err = apierr.ErrContentFilter
 	// why: Google calls IMAGE_OTHER a miscellaneous stop, so it is neither a refusal, which the apps take to mean the same
 	// prompt fails again, nor the vendor's failure.
@@ -171,24 +172,32 @@ func (d *drawing) result(r rates, err error) (media.Images, error) {
 	return d.out, err
 }
 
-func (d *drawing) why(err error) string {
+// why: Google adds finish reasons that name a block, so one missing here counts as a block. PUP_LIMITED_DISABLED is about
+// the account that holds the key, not the prompt (https://ai.google.dev/api/generate-content#FinishReason).
+var finishesNamingNoBlock = []string{
+	"STOP", "MAX_TOKENS", "OTHER", "IMAGE_OTHER", "NO_IMAGE", "CONTINUATION", "MALFORMED_RESPONSE",
+	"MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MISSING_THOUGHT_SIGNATURE",
+	"PUP_LIMITED_DISABLED",
+}
+
+func (d *drawing) why(err error) (reason string, namesBlock bool) {
 	switch {
 	case d.errored != nil && d.errored.Status != "":
-		return "stream_error_" + upstream.PlainCode(strings.ToLower(d.errored.Status))
+		return "stream_error_" + upstream.PlainCode(strings.ToLower(d.errored.Status)), false
 	case d.errored != nil:
-		return "stream_error_" + strconv.Itoa(d.errored.Code)
+		return "stream_error_" + strconv.Itoa(d.errored.Code), false
 	case d.block != "":
-		return "blocked_" + upstream.PlainCode(strings.ToLower(d.block))
+		return "blocked_" + upstream.PlainCode(strings.ToLower(d.block)), true
 	case d.finish != "":
-		return "finish_" + upstream.PlainCode(strings.ToLower(d.finish))
+		return "finish_" + upstream.PlainCode(strings.ToLower(d.finish)), !slices.Contains(finishesNamingNoBlock, d.finish)
 	case errors.Is(err, sse.ErrTruncated):
-		return "stream_truncated"
+		return "stream_truncated", false
 	case errors.Is(err, upstream.ErrMalformed):
-		return "chunk_unreadable"
+		return "chunk_unreadable", false
 	case errors.Is(err, media.ErrNoImages):
-		return "stream_ended_no_finish"
+		return "stream_ended_no_finish", false
 	}
-	return "other"
+	return "other", false
 }
 
 func (r rates) cost(u *usageWire) money.Reported {

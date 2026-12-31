@@ -3,8 +3,8 @@ package spicyapi
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,13 +12,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/money"
+	"morse/backend/internal/dataurl"
 	"morse/backend/internal/health"
 	"morse/backend/internal/jsonx"
 	"morse/backend/internal/media"
+	"morse/backend/internal/strictjson"
 	"morse/backend/internal/upstream"
 )
 
@@ -26,8 +29,6 @@ const (
 	createPath = "/api/v1/jobs/createTask"
 	recordPath = "/api/v1/jobs/recordInfo"
 	purgePath  = "/api/v1/jobs/purge"
-	ticketPath = "/api/v1/common/upload-url"
-	commitPath = "/api/v1/files/"
 
 	// why: createTask's ?wait holds the connection until the task ends, capped at 60 s under spicyapi.ai's 100 s CDN cut
 	// (https://docs.spicyapi.ai/docs/tasks#wait).
@@ -40,20 +41,20 @@ const (
 	succeeded       = "succeeded"
 	contentRejected = "content_rejected"
 
-	attempts     = 3
-	retryAfter   = time.Second
-	purgeWithin  = 3 * time.Second
-	settleTries  = 4
-	settleFirst  = 500 * time.Millisecond
-	settleWithin = 10 * time.Second
+	attempts        = 3
+	retryAfter      = time.Second
+	purgeWithin     = 3 * time.Second
+	refDeleteWithin = 5 * time.Second
+	settleTries     = 4
+	settleFirst     = 500 * time.Millisecond
+	settleWithin    = 10 * time.Second
 )
 
 var (
-	taskID  = regexp.MustCompile(`^job_[0-9A-Za-z]{1,64}$`)
-	fileID  = regexp.MustCompile(`^fil_[0-9A-Za-z]{1,64}$`)
-	fileURI = regexp.MustCompile(`^spicy://f/fil_[0-9A-Za-z]{1,64}$`)
+	taskID = regexp.MustCompile(`^job_[0-9A-Za-z]{1,64}$`)
 
-	errOffBucket = fmt.Errorf("%w: a link outside spicyapi.ai's own hosts", upstream.ErrMalformed)
+	errOffBucket  = fmt.Errorf("%w: a link outside spicyapi.ai's own hosts", upstream.ErrMalformed)
+	errNoRefSlots = fmt.Errorf("spicyapi: missing ephemeral reference slots: %w", apierr.ErrUpstream)
 )
 
 type bucket struct {
@@ -82,7 +83,6 @@ func r2Accounts(ids []string) func(host string) bool {
 
 var (
 	resultsBucket = bucket{host: r2Accounts(spicyR2Accounts), path: "/spicy-production-results/"}
-	inputsBucket  = bucket{host: r2Accounts(spicyR2Accounts), path: "/spicy-production-inputs/"}
 	filesHost     = bucket{host: isSpicyFilesHost, path: "/"}
 )
 
@@ -101,18 +101,15 @@ type client struct {
 	storage *http.Client
 	results bucket
 	files   bucket
-	inputs  bucket
 	Poll    time.Duration
 }
 
 func newClient(baseURL, apiKey string, httpClient *http.Client) client {
 	api := upstream.Endpoint{BaseURL: baseURL, Auth: upstream.Bearer(apiKey), HTTP: httpClient, Refuse: refusal}
-	return client{api: api, storage: httpClient, results: resultsBucket, files: filesHost, inputs: inputsBucket}
+	return client{api: api, storage: httpClient, results: resultsBucket, files: filesHost}
 }
 
 func (c client) holdsResult(link string) bool { return c.results.holds(link) || c.files.holds(link) }
-
-func (c client) holdsUpload(link string) bool { return c.inputs.holds(link) || c.files.holds(link) }
 
 func untrusted(link string) error { return health.UntrustedLink(link, errOffBucket) }
 
@@ -319,59 +316,77 @@ func (c client) fetch(ctx context.Context, link string) (media.Image, error) {
 	return media.ImageOf(reply.Body)
 }
 
-type ticket struct {
-	FileID    string `json:"fileId"`
-	UploadURL string `json:"uploadUrl"`
-	Method    string `json:"method"`
-}
-
-type committed struct {
-	URI string `json:"uri"`
-}
-
-// why: an inline data URI takes at most 1 MiB an image and 2 MiB a body and is kept as an upload all the same, so
-// every reference is uploaded: a ticket, a PUT to its signed link, a commit (https://docs.spicyapi.ai/docs/media).
-func (c client) upload(ctx context.Context, mediaType string, data []byte) (string, error) {
-	var t ticket
-	body := jsonx.Encode(map[string]any{"contentType": mediaType, "bytes": len(data)})
-	if err := c.call(ctx, upstream.Request{Method: http.MethodPost, Path: ticketPath, Body: body}, &t); err != nil {
-		return "", err
+func prepareRef(image dataurl.URL, slot media.RefSlot, seal media.RefSealer) (media.SealedRef, error) {
+	if slot.PutURL == "" || slot.GetURL == "" || slot.DeleteURL == "" {
+		return media.SealedRef{}, errNoRefSlots
 	}
-	if !fileID.MatchString(t.FileID) || t.Method != http.MethodPut {
-		return "", errOffBucket
-	}
-	if !c.holdsUpload(t.UploadURL) {
-		return "", untrusted(t.UploadURL)
-	}
-	put := upstream.Request{Method: http.MethodPut, Header: http.Header{"Content-Type": {mediaType}}, Body: data}
-	if _, err := c.storageAt(t.UploadURL).JSON(ctx, put, nil, media.MaxReplyBody); err != nil {
-		return "", err
-	}
-	var done committed
-	var err error
-	for range attempts {
-		err = c.call(ctx, upstream.Request{Method: http.MethodPost, Path: commitPath + t.FileID + "/commit"}, &done)
-		if !stillVerifying(err) || !c.pause(ctx) {
-			break
-		}
-	}
+	data, err := base64.StdEncoding.DecodeString(image.Base64)
 	if err != nil {
-		return "", err
+		return media.SealedRef{}, strictjson.Invalid("Reference images must be base64 data URLs of PNG, JPEG, or WebP images.")
 	}
-	if !fileURI.MatchString(done.URI) {
-		return "", upstream.ErrMalformed
+	if seal != nil {
+		return seal(slot, image.MediaType, data)
 	}
-	return done.URI, nil
+	return media.SealedRef{Body: data, ContentType: image.MediaType, URL: slot.GetURL}, nil
 }
 
-// why: commit answers 409 or 429 while spicyapi.ai still verifies the file, and a repeated commit is idempotent
-// (https://docs.spicyapi.ai/docs/media#commit).
-func stillVerifying(err error) bool {
-	var r upstream.Refused
-	if errors.As(err, &r) {
-		return r.Status == http.StatusConflict || r.Status == http.StatusTooManyRequests
+// why: spicyapi.ai retains /api/v1/common/upload-url uploads for 24-48h untouched by purge, whereas external HTTPS
+// image_url links are fetched directly without spicy:// storage, so the enclave seals references into temporary
+// storage and serves them via its door (or signed URLs off-enclave) and deletes each object on completion or failure.
+func (c client) stageRefs(ctx context.Context, images []dataurl.URL, slots []media.RefSlot, seal media.RefSealer) ([]string, func(), error) {
+	if len(images) == 0 {
+		return nil, func() {}, nil
 	}
-	return err != nil && !errors.Is(err, upstream.ErrMalformed)
+	if len(slots) < len(images) {
+		return nil, func() {}, errNoRefSlots
+	}
+	used := slots[:len(images)]
+	prepared := make([]media.SealedRef, len(images))
+	urls := make([]string, len(images))
+	for i, image := range images {
+		ref, err := prepareRef(image, used[i], seal)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		prepared[i], urls[i] = ref, ref.URL
+	}
+	var once sync.Once
+	cleanup := func() { once.Do(func() { c.deleteAllRefs(ctx, used) }) }
+	errs := make([]error, len(images))
+	var wg sync.WaitGroup
+	for i := range images {
+		wg.Go(func() { errs[i] = c.putRef(ctx, used[i].PutURL, prepared[i].ContentType, prepared[i].Body) })
+	}
+	wg.Wait()
+	if err := cmp.Or(errs...); err != nil {
+		cleanup()
+		return nil, func() {}, err
+	}
+	return urls, cleanup, nil
+}
+
+func (c client) putRef(ctx context.Context, putURL, mediaType string, data []byte) error {
+	header := http.Header{"Content-Type": {mediaType}, "Cache-Control": {"no-store"}}
+	reply, err := c.storageAt(putURL).Call(ctx, upstream.Request{Method: http.MethodPut, Header: header, Body: data}, media.MaxReplyBody)
+	if err != nil {
+		return err
+	}
+	if reply.Status/100 != 2 {
+		return apierr.ErrUpstream
+	}
+	return nil
+}
+
+func (c client) deleteAllRefs(ctx context.Context, slots []media.RefSlot) {
+	delCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), refDeleteWithin)
+	defer stop()
+	var wg sync.WaitGroup
+	for _, slot := range slots {
+		wg.Go(func() {
+			_, _ = c.storageAt(slot.DeleteURL).Call(delCtx, upstream.Request{Method: http.MethodDelete}, media.MaxReplyBody)
+		})
+	}
+	wg.Wait()
 }
 
 func (c client) pause(ctx context.Context) bool { return sleep(ctx, cmp.Or(c.Poll, retryAfter)) }

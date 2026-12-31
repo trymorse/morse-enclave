@@ -26,7 +26,9 @@ import (
 const (
 	recordedNonceHex          = "de3f3ee94495798ea125bd1e4c6e20e8162c259dd38bf0c6a0c64e5b66a27390"
 	recordedExp               = 1790834204
-	nvidiaIntermediateSHA256  = "2df8907cf4d6c277b855d407ec178a649930a8e73f7294e8fce66e6ee27c5175"
+	intermediate004SHA256     = "2df8907cf4d6c277b855d407ec178a649930a8e73f7294e8fce66e6ee27c5175"
+	intermediate005SHA256     = "38e3daf3cdbd5243bb15dd7993edcdd83a7238cb6745b980f8f3bf0a31a0d343"
+	recorded005JWKSPath       = "testdata/nras-jwks-005.json"
 	recordedResponsePath      = "testdata/nras-response.json"
 	recordedJWKSPath          = "testdata/nras-jwks.json"
 	recordedRequestPath       = "testdata/nras-request.json"
@@ -256,13 +258,40 @@ func TestRecordedTampersAreRefused(t *testing.T) {
 	}
 }
 
-func TestNVIDIAIntermediateIsThePinnedGPUIntermediate004(t *testing.T) {
-	block, _ := pem.Decode(nvidiaIntermediatePEM)
-	if block == nil {
-		t.Fatal("embedded intermediate is not PEM")
+func TestNVIDIAIntermediatesAreThePinnedGPUIntermediates004And005(t *testing.T) {
+	for want, raw := range map[string][]byte{
+		intermediate004SHA256: nvidiaIntermediate004PEM,
+		intermediate005SHA256: nvidiaIntermediate005PEM,
+	} {
+		block, _ := pem.Decode(raw)
+		if block == nil {
+			t.Fatalf("the embedded intermediate %s is not PEM", want)
+		}
+		if sum := sha256.Sum256(block.Bytes); hex.EncodeToString(sum[:]) != want {
+			t.Errorf("embedded intermediate fingerprint %x, want %s", sum, want)
+		}
 	}
-	if sum := sha256.Sum256(block.Bytes); hex.EncodeToString(sum[:]) != nvidiaIntermediateSHA256 {
-		t.Errorf("embedded intermediate fingerprint %x, want %s", sum, nvidiaIntermediateSHA256)
+}
+
+// why: NVIDIA published these keys under Intermediate 005 on 2026-10-14; MORS-11398 asks that tokens they sign hold.
+func TestKeysNVIDIAPublishedUnderIntermediate005ChainToThePins(t *testing.T) {
+	inWindow := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
+	only004 := x509.NewCertPool()
+	only004.AppendCertsFromPEM(nvidiaIntermediate004PEM)
+	published, err := parseJWKS(readFile(t, recorded005JWKSPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range published.Keys {
+		if _, err := chainedKey(key.X5c, inWindow, Roots()); err != nil {
+			t.Errorf("a key under Intermediate 005 is refused: %v", err)
+		}
+		if _, err := chainedKey(key.X5c, inWindow, only004); err == nil {
+			t.Error("a key under Intermediate 005 is taken with only 004 pinned")
+		}
+	}
+	if len(published.Keys) != 8 {
+		t.Errorf("read %d recorded chains under Intermediate 005, want 8", len(published.Keys))
 	}
 }
 

@@ -31,6 +31,7 @@ type Outcome string
 
 const (
 	Stored       Outcome = "stored"
+	Served       Outcome = "served"
 	Refused      Outcome = "refused"
 	Busy         Outcome = "busy"
 	StoreFailed  Outcome = "store_failed"
@@ -38,17 +39,27 @@ const (
 )
 
 type Receiver struct {
-	Store   Store
-	Tickets TicketKeys
-	Client  *http.Client
-	Most    int64
-	Now     func() time.Time
-	Observe func(Outcome)
-	slots   chan struct{}
+	Store    Store
+	Tickets  TicketKeys
+	Client   *http.Client
+	Most     int64
+	Now      func() time.Time
+	Observe  func(Outcome)
+	slots    chan struct{}
+	refSlots chan struct{}
 }
 
 func NewReceiver(store Store, tickets TicketKeys, transport http.RoundTripper) *Receiver {
-	return &Receiver{Store: store, Tickets: tickets, Client: &http.Client{Transport: transport}, Most: MaxClipBytes, Now: time.Now, Observe: func(Outcome) {}, slots: make(chan struct{}, ReceiveSlots)}
+	return &Receiver{
+		Store:    store,
+		Tickets:  tickets,
+		Client:   &http.Client{Transport: transport},
+		Most:     MaxClipBytes,
+		Now:      time.Now,
+		Observe:  func(Outcome) {},
+		slots:    make(chan struct{}, ReceiveSlots),
+		refSlots: make(chan struct{}, ReceiveSlots),
+	}
 }
 
 func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {

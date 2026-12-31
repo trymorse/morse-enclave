@@ -357,6 +357,7 @@ type MediaGrant struct {
 	PromptCheck     bool                  `json:",omitempty"`
 	StoreBuild      bool                  `json:",omitempty"`
 	UseKeyPool      bool                  `json:",omitempty"`
+	RefSlots        []media.RefSlot       `json:",omitempty"`
 }
 
 func (MediaGrant) kind() grantKind { return grantsMedia }
@@ -375,6 +376,7 @@ type JobGrant struct {
 	ConsentedFrames []frameconsent.Digest `json:",omitempty"`
 	PromptCheck     bool                  `json:",omitempty"`
 	StoreBuild      bool                  `json:",omitempty"`
+	RefSlots        []media.RefSlot       `json:",omitempty"`
 }
 
 type VideoReadGrant struct {

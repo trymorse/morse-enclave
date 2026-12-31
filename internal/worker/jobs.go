@@ -16,9 +16,11 @@ import (
 	"morse/backend/internal/frameconsent"
 	"morse/backend/internal/health"
 	"morse/backend/internal/jobs"
+	"morse/backend/internal/keypool"
 	"morse/backend/internal/media"
 	"morse/backend/internal/promptcheck"
 	"morse/backend/internal/research"
+	"morse/backend/internal/upstream"
 )
 
 type openedVideo struct {
@@ -29,6 +31,7 @@ type openedVideo struct {
 	screened  Screened
 	req       *media.VideoRequest
 	successor string
+	inEnclave bool
 }
 
 func (w *InProcess) openVideo(o Opening) (Admission, error) {
@@ -52,7 +55,7 @@ func (w *InProcess) openVideo(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
-	ov := &openedVideo{cuts: newCuts(), endpoint: w.endpoints[req.Model], route: req.Model, generator: generator, screened: w.screened[req.Model], req: &resolved, successor: successor}
+	ov := &openedVideo{cuts: newCuts(), endpoint: w.endpoints[req.Model], route: req.Model, generator: generator, screened: w.screened[req.Model], req: &resolved, successor: successor, inEnclave: o.inEnclave()}
 	return MediaAdmission{admitted: admitted{w.keep(o, ov)}, Route: req.Model, Units: resolved.Seconds, References: len(resolved.ReferenceImages()), Resolution: resolved.Resolution, Frames: resolved.FrameDigests()}, nil
 }
 
@@ -61,26 +64,50 @@ func (o *openedVideo) cut(reason measure.Cut) { o.cuts.cut(reason, false) }
 func (o *openedVideo) submit(w *InProcess, g JobGrant, reply http.ResponseWriter, accepted func(media.Submitted)) Measured {
 	queued := &VideoView{ID: g.ID, Object: "video", Model: o.req.Model, Status: media.Statuses.String(jobs.Queued), CreatedAt: g.CreatedAt.Unix()}
 	announceSuccessor(reply, o.successor)
-	return submit(o.cuts, o.endpoint, reply, queued, accepted, func(ctx context.Context) (media.Submitted, error) {
-		if err := o.unconsented(g); err != nil {
-			return media.Submitted{}, err
-		}
-		if err := o.screen(ctx, w, g); err != nil {
-			return media.Submitted{}, err
-		}
-		ctx, cancel := context.WithTimeout(ctx, w.videoSubmit)
-		defer cancel()
-		upload := g.UploadURL
-		if w.sealsClipsOf(o.route) {
-			var key clip.Key
-			var err error
-			if upload, key, err = w.clips.uploadURL(g); err != nil {
-				return media.Submitted{}, err
-			}
-			queued.ClipKey = key.Encode()
-		}
-		return o.generator.SubmitVideo(ctx, o.req, media.Submission{Deadline: g.Deadline, UploadURL: upload, Filtered: g.StoreBuild})
+	tracked := o.cuts
+	run, usedKey := keypool.TrackKeyEnv(tracked.run)
+	tracked.run = run
+	var failed error
+	m := submit(tracked, o.endpoint, reply, queued, accepted, func(ctx context.Context) (media.Submitted, error) {
+		sub, err := o.start(ctx, w, g, queued)
+		failed = err
+		return sub, err
 	})
+	o.reportVendorRefusal(w, m.Health.Outcome, failed, usedKey())
+	return m
+}
+
+func (o *openedVideo) start(ctx context.Context, w *InProcess, g JobGrant, queued *VideoView) (media.Submitted, error) {
+	if err := o.unconsented(g); err != nil {
+		return media.Submitted{}, err
+	}
+	if err := o.screen(ctx, w, g); err != nil {
+		return media.Submitted{}, err
+	}
+	sealRef, err := w.prepareRefSlots(g.RefSlots, g.Deadline)
+	if err != nil {
+		return media.Submitted{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, w.videoSubmit)
+	defer cancel()
+	upload := g.UploadURL
+	if w.sealsClipsOf(o.route) {
+		var key clip.Key
+		if upload, key, err = w.clips.uploadURL(g); err != nil {
+			return media.Submitted{}, err
+		}
+		queued.ClipKey = key.Encode()
+	}
+	return o.generator.SubmitVideo(ctx, o.req, media.Submission{Deadline: g.Deadline, UploadURL: upload, Filtered: g.StoreBuild, RefSlots: g.RefSlots, SealRef: sealRef})
+}
+
+// why: the relay reads the worker's log, and a sealed or direct reply hides from it that a vendor turned the request down.
+func (o *openedVideo) reportVendorRefusal(w *InProcess, outcome health.Outcome, err error, keyEnv string) {
+	refused, isRefusal := errors.AsType[upstream.Refused](err)
+	if !isRefusal || !vendorFaults[outcome] && (o.inEnclave || outcome != health.ClientError) {
+		return
+	}
+	w.reports.VendorRefused(VendorRefusal{Model: o.route, Host: refused.Host, Status: refused.Status, Code: refused.PlainCode, Sentence: refused.Sentence, KeyEnv: keyEnv})
 }
 
 func (o *openedVideo) screen(ctx context.Context, w *InProcess, g JobGrant) error {

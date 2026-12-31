@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"morse/backend/internal/enum"
 )
 
 const MaxErrorBody = 64 << 10
@@ -292,12 +294,45 @@ func isEndpointGone(status int, reply vendorReply) bool {
 // deny","metadata":{"reason":"model: minimax/minimax-m3 access denied"}} (captured 2026-11-23), which no request causes.
 var deniedModel = regexp.MustCompile(`^model: \S+ access denied$`)
 
+// why: xAI answers a declined prompt and a refused key with one 403 code, permission-denied, so only its sentence tells
+// them apart. These two are quoted in github.com/NousResearch/hermes-agent/pull/180035; the second goes on to name the
+// check that failed. Any other sentence stays a refusal of ours, so a refused key still rings.
+var promptRefusal = regexp.MustCompile(`^(?:(?:I['’]m sorry, )?I can['’]t help with that request\b|Content violates usage guidelines\b)`)
+
+type RefusalSentence uint8
+
+const (
+	NoRefusalSentence RefusalSentence = iota
+	RefusalSentenceMatched
+	RefusalSentenceUnmatched
+)
+
+var refusalSentences = enum.Names[RefusalSentence]{NoRefusalSentence: "none", RefusalSentenceMatched: "matched", RefusalSentenceUnmatched: "unmatched"}
+
+func (s RefusalSentence) String() string { return refusalSentences.String(s) }
+
+func ReadRefusalSentence(status int, vendorBody []byte) RefusalSentence {
+	reply, _ := readVendorReply(vendorBody)
+	return reply.refusalSentence(status)
+}
+
+func (r vendorReply) refusalSentence(status int) RefusalSentence {
+	switch {
+	case status != 403 || !r.flat:
+		return NoRefusalSentence
+	case promptRefusal.MatchString(r.message):
+		return RefusalSentenceMatched
+	}
+	return RefusalSentenceUnmatched
+}
+
 type vendorReply struct {
 	codes   []string
 	message string
 	param   string
 	denial  string
 	topCode string
+	flat    bool
 }
 
 func readVendorReply(body []byte) (vendorReply, bool) {
@@ -313,7 +348,7 @@ func readVendorReply(body []byte) (vendorReply, bool) {
 	}
 	// why: xAI answers {"code":"...","error":"<message>"}, so the code sits beside a string error, not inside an object.
 	if message := text(top.Error); message != "" {
-		return vendorReply{message: message, topCode: text(top.Code)}, true
+		return vendorReply{message: message, topCode: text(top.Code), flat: true}, true
 	}
 	var nested struct {
 		Code, Type, Message, Param json.RawMessage
@@ -406,6 +441,9 @@ func SanitizedUpstreamError(status int, vendorBody []byte) Error {
 		}
 		if status == 403 && deniedModel.MatchString(reply.denial) {
 			return ErrUpstreamUnavailable
+		}
+		if reply.refusalSentence(status) == RefusalSentenceMatched {
+			return ErrContentFilter
 		}
 		if status == 400 || status == 422 {
 			if e, ok := classifyUpstream400(reply); ok {

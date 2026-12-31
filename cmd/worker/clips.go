@@ -21,6 +21,9 @@ func sealedClipsOf(getenv func(string) string, rts []routes.Route, enclave bool,
 		if uploaders := routes.VideoUploaders(rts); enclave && len(uploaders) > 0 {
 			return nil, nil, fmt.Errorf("route %q has its vendor write each clip into the video store itself, which an enclave serves only with %s and %s set, so the clip reaches the store sealed", uploaders[0], clipOriginEnv, clipStoreEnv)
 		}
+		if refRoutes := routes.EphemeralRefRoutes(rts); enclave && len(refRoutes) > 0 {
+			return nil, nil, fmt.Errorf("route %q stages sealed reference images in Morse's temporary store, which an enclave serves only with %s and %s set, so the worker seals each picture and the door serves it to the vendor", refRoutes[0], clipOriginEnv, clipStoreEnv)
+		}
 		return nil, nil, nil
 	}
 	if rawOrigin == "" || rawStore == "" {

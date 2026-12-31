@@ -49,7 +49,7 @@ SIGNER_TREES = {"b06ce985178151ac41cc22a84b2b8a7d033b2f80", "9871adfbf1660c94192
                 "6631d4fca64752a672491688f945a2de49dc2d26", "e062553130a905912c6818a0180a74a4037d14a2",
                 "533ded6f5d04ced9c01aeb25bc18aff3b95114a6", "9c52a6fc3e85fccaabbf899d53393b5af1710474",
                 "a737666df6800e1b2a44d7b91feacaec3d4a6c8c", "896395e263496004fa46707fe63091f4f5c6b51d",
-                "313965db59845e0ec2b08730e9fc991d37b05734"}
+                "313965db59845e0ec2b08730e9fc991d37b05734", "0244dde1da0e551c95910d3b4e90366307b51c99"}
 SIGNER_WORKFLOW = ".github/workflows/sign.yml"
 STATEMENTS_REF = "origin/statements/images"
 GITHUB_API = "https://api.github.com/"

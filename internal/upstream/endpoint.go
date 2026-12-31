@@ -113,6 +113,7 @@ type Refused struct {
 	// Window is the context window the vendor stated when it refused the prompt as too long, or 0.
 	Window    int
 	PlainCode string
+	Sentence  apierr.RefusalSentence
 	Host      string
 }
 
@@ -133,7 +134,7 @@ func (r Refused) Unwrap() error   { return r.Err }
 func (r Refused) Transient() bool { return transient(r.Status) }
 
 func (r Refused) QuotaRefused() bool {
-	return r.Status == http.StatusPaymentRequired || r.PlainCode == "insufficient_quota" || r.PlainCode == "credit_balance_exhausted"
+	return r.Status == http.StatusPaymentRequired || r.PlainCode == "insufficient_quota" || r.PlainCode == "credit_balance_exhausted" || r.PlainCode == "insufficientCredits"
 }
 
 func transient(status int) bool { return status == http.StatusTooManyRequests || status >= 500 }
@@ -292,12 +293,16 @@ func (e Endpoint) confirm(resp *http.Response) error {
 }
 
 func (e Endpoint) refuse(r Reply) error {
-	window := apierr.StatedWindow(r.Status, r.Body)
-	code, host := PlainCode(apierr.VendorCodeToLog(r.Body)), e.host()
-	if e.Refuse != nil {
-		return Refused{Status: r.Status, Err: e.Refuse(r), Window: window, PlainCode: code, Host: host}
+	refused := Refused{
+		Status: r.Status, Window: apierr.StatedWindow(r.Status, r.Body), PlainCode: PlainCode(apierr.VendorCodeToLog(r.Body)),
+		Sentence: apierr.ReadRefusalSentence(r.Status, r.Body), Host: e.host(),
 	}
-	return Refused{Status: r.Status, Err: apierr.SanitizedUpstreamError(r.Status, r.Body), Window: window, PlainCode: code, Host: host}
+	if e.Refuse != nil {
+		refused.Err = e.Refuse(r)
+	} else {
+		refused.Err = apierr.SanitizedUpstreamError(r.Status, r.Body)
+	}
+	return refused
 }
 
 func (e Endpoint) Host() string { return e.host() }

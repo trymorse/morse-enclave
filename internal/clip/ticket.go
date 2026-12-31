@@ -20,17 +20,21 @@ import (
 const (
 	UploadPath    = "/v1/vendor-upload/"
 	UploadPattern = "PUT " + UploadPath + "{ticket}"
+	RefPath       = "/v1/vendor-ref/"
+	RefPattern    = "GET " + RefPath + "{ticket}"
 
 	EpochSize = 8
 
-	ticketVersion = 1
-	ticketHead    = 1 + EpochSize
-	maxTicket     = 4 << 10
-	infoTicketKey = "morse-clip-ticket-v1"
+	ticketVersion    = 1
+	refTicketVersion = 2
+	ticketHead       = 1 + EpochSize
+	maxTicket        = 4 << 10
+	infoTicketKey    = "morse-clip-ticket-v1"
 )
 
 var (
 	ErrTicket      = errors.New("clip: not an upload ticket")
+	ErrRefTicket   = errors.New("clip: not a reference ticket")
 	ErrTicketEpoch = errors.New("clip: the upload ticket is sealed under another fleet key")
 )
 
@@ -46,6 +50,22 @@ type ticketWire struct {
 	Clip     string `json:"c"`
 	Store    string `json:"s"`
 	Deadline int64  `json:"d"`
+}
+
+type RefTicket struct {
+	Key       Key
+	Ref       string
+	Store     string
+	MediaType string
+	Deadline  time.Time
+}
+
+type refTicketWire struct {
+	Key       []byte `json:"k"`
+	Ref       string `json:"r"`
+	Store     string `json:"s"`
+	MediaType string `json:"m"`
+	Deadline  int64  `json:"d"`
 }
 
 type TicketKey struct {
@@ -73,29 +93,41 @@ func NewTicketKey(fleet [KeySize]byte, epoch [EpochSize]byte) (*TicketKey, error
 	return &TicketKey{aead: aead, epoch: epoch}, nil
 }
 
-func (t Ticket) URL(origin Origin, k *TicketKey) string {
-	plain, _ := json.Marshal(ticketWire{Key: t.Key[:], Clip: t.Clip, Store: t.Store, Deadline: t.Deadline.Unix()})
-	head := append([]byte{ticketVersion}, k.epoch[:]...)
+func sealTicketBytes(k *TicketKey, version byte, plain []byte) string {
+	head := append([]byte{version}, k.epoch[:]...)
 	nonce := make([]byte, nonceSize)
 	rand.Read(nonce)
 	sealed := k.aead.Seal(append(head, nonce...), nonce, plain, head)
-	return origin.String() + UploadPath + base64.RawURLEncoding.EncodeToString(sealed)
+	return base64.RawURLEncoding.EncodeToString(sealed)
 }
 
-func ParseTicket(k *TicketKey, s string) (Ticket, error) {
+func openTicketBytes(k *TicketKey, version byte, s string, errInvalid error) ([]byte, error) {
 	if len(s) > maxTicket {
-		return Ticket{}, ErrTicket
+		return nil, errInvalid
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil || len(raw) < ticketHead+nonceSize+TagSize || raw[0] != ticketVersion {
-		return Ticket{}, ErrTicket
+	if err != nil || len(raw) < ticketHead+nonceSize+TagSize || raw[0] != version {
+		return nil, errInvalid
 	}
 	if [EpochSize]byte(raw[1:ticketHead]) != k.epoch {
-		return Ticket{}, ErrTicketEpoch
+		return nil, ErrTicketEpoch
 	}
 	plain, err := k.aead.Open(nil, raw[ticketHead:ticketHead+nonceSize], raw[ticketHead+nonceSize:], raw[:ticketHead])
 	if err != nil {
-		return Ticket{}, ErrTicket
+		return nil, errInvalid
+	}
+	return plain, nil
+}
+
+func (t Ticket) URL(origin Origin, k *TicketKey) string {
+	plain, _ := json.Marshal(ticketWire{Key: t.Key[:], Clip: t.Clip, Store: t.Store, Deadline: t.Deadline.Unix()})
+	return origin.String() + UploadPath + sealTicketBytes(k, ticketVersion, plain)
+}
+
+func ParseTicket(k *TicketKey, s string) (Ticket, error) {
+	plain, err := openTicketBytes(k, ticketVersion, s, ErrTicket)
+	if err != nil {
+		return Ticket{}, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(plain))
 	dec.DisallowUnknownFields()
@@ -104,6 +136,34 @@ func ParseTicket(k *TicketKey, s string) (Ticket, error) {
 		return Ticket{}, ErrTicket
 	}
 	return Ticket{Key: Key(w.Key), Clip: w.Clip, Store: w.Store, Deadline: time.Unix(w.Deadline, 0)}, nil
+}
+
+func allowedRefMediaType(s string) bool {
+	switch s {
+	case "image/png", "image/jpeg", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func (t RefTicket) URL(origin Origin, k *TicketKey) string {
+	plain, _ := json.Marshal(refTicketWire{Key: t.Key[:], Ref: t.Ref, Store: t.Store, MediaType: t.MediaType, Deadline: t.Deadline.Unix()})
+	return origin.String() + RefPath + sealTicketBytes(k, refTicketVersion, plain)
+}
+
+func ParseRefTicket(k *TicketKey, s string) (RefTicket, error) {
+	plain, err := openTicketBytes(k, refTicketVersion, s, ErrRefTicket)
+	if err != nil {
+		return RefTicket{}, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(plain))
+	dec.DisallowUnknownFields()
+	var w refTicketWire
+	if dec.Decode(&w) != nil || dec.More() || len(w.Key) != KeySize || w.Ref == "" || w.Store == "" || !allowedRefMediaType(w.MediaType) || w.Deadline <= 0 {
+		return RefTicket{}, ErrRefTicket
+	}
+	return RefTicket{Key: Key(w.Key), Ref: w.Ref, Store: w.Store, MediaType: w.MediaType, Deadline: time.Unix(w.Deadline, 0)}, nil
 }
 
 type Origin struct{ u *url.URL }

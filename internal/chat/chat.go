@@ -972,9 +972,10 @@ type Provider interface {
 }
 
 type Attestation struct {
-	Report      json.RawMessage
-	BindModel   string
-	GPUVerdicts json.RawMessage
+	Report        json.RawMessage
+	BindModel     string
+	GPUVerdicts   json.RawMessage
+	AMDCollateral *AMDCollateral
 	// VendorPins names the vendor pin set the attesting enclave judged the report by. Nil when the attester is not an enclave worker.
 	VendorPins *VendorPins
 }

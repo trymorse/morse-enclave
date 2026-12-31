@@ -16,6 +16,7 @@ import (
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/health"
+	"morse/backend/internal/upstream"
 )
 
 type replyPhase uint8
@@ -276,6 +277,8 @@ func (w *replyWriter) observed(ctx context.Context, callErr error, cutForCaller 
 	if began && w.streamed() {
 		o.TTFT = firstBody.Sub(opened)
 	}
+	refused, isRefusal := errors.AsType[upstream.Refused](callErr)
+	o.QuotaRefused = isRefusal && o.Outcome == health.UpstreamUnavailable && refused.QuotaRefused()
 	return o
 }
 

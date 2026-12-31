@@ -151,7 +151,7 @@ type videoInput struct {
 
 // why: a video runs for minutes, past createTask's longest wait, so the task is created without one, and spicyapi.ai
 // keeps it until a few minutes after Morse would have dropped it (https://docs.spicyapi.ai/docs/tasks#wait).
-func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, _ media.Submission) (media.Submitted, error) {
+func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, s media.Submission) (media.Submitted, error) {
 	in := videoInput{
 		Prompt: req.Prompt(), Resolution: req.Resolution, AspectRatio: req.AspectRatio, DurationSeconds: req.Seconds,
 		GenerateAudio: req.Audio,
@@ -167,8 +167,16 @@ func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, _ med
 	if err != nil {
 		return media.Submitted{}, err
 	}
+	cleanup := func() {}
+	submitted := false
+	defer func() {
+		if !submitted {
+			cleanup()
+		}
+	}()
 	if len(frames) > 0 {
-		uris, err := p.uploadAll(ctx, frames)
+		var uris []string
+		uris, cleanup, err = p.stageRefs(ctx, frames, s.RefSlots, s.SealRef)
 		if err != nil {
 			return media.Submitted{}, err
 		}
@@ -181,6 +189,7 @@ func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, _ med
 	if err != nil {
 		return media.Submitted{}, err
 	}
+	submitted = true
 	return media.Submitted{VendorID: rec.TaskID}, nil
 }
 

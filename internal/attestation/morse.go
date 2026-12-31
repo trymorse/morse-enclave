@@ -32,8 +32,11 @@ const (
 	morseXWingPublicKeyBytes = 1216
 )
 
+// why: NRAS v3 refuses evidence from NVIDIA driver 595.112.13 and later with error 4024; v4 with claims 4.0 takes it.
+const morseGPUClaimsVersion = "4.0"
+
 var (
-	ErrMorseReport        = errors.New("attestation: the Morse report is malformed or not a TDX quote with NVIDIA evidence")
+	ErrMorseReport        = errors.New("attestation: the Morse report is malformed or not a TDX quote or SEV-SNP report with NVIDIA evidence")
 	ErrMorseKey           = errors.New("attestation: the Morse report carries an invalid X-Wing public key")
 	ErrMorseBootPin       = errors.New("attestation: the Morse host MRTD, RTMR1, or RTMR2 does not match any pinned image")
 	ErrMorseLaunchRTMR3   = errors.New("attestation: the Morse host RTMR3 does not match the pinned launch binding")
@@ -76,6 +79,12 @@ type MeasuredRTMR3Host struct {
 func (MeasuredRTMR3Host) morseHostKind()       {}
 func (MeasuredRTMR3Host) HostKindName() string { return "measured-rtmr3" }
 
+type MorseImagePin interface {
+	morseImagePin()
+	ImageName() string
+	complete() bool
+}
+
 // why: RTMR0 mixes VMM-supplied ACPI/TD-HOB topology data and is deliberately unpinned on ConfOS, where the
 // measured kernel enforces a built-in trusted DSDT pinned through RTMR2.
 type MorseBootPin struct {
@@ -84,6 +93,9 @@ type MorseBootPin struct {
 	RTMR1 Register `json:"rtmr1"`
 	RTMR2 Register `json:"rtmr2"`
 }
+
+func (MorseBootPin) morseImagePin()      {}
+func (b MorseBootPin) ImageName() string { return b.Name }
 
 func (b MorseBootPin) complete() bool {
 	return b.Name != "" && b.MRTD != (Register{}) && b.RTMR1 != (Register{}) && b.RTMR2 != (Register{})
@@ -95,7 +107,7 @@ func (b MorseBootPin) matches(m Measured) bool {
 
 type MorsePins struct {
 	HostKind     MorseHostKind
-	Images       []MorseBootPin
+	Images       []MorseImagePin
 	BootDigests  [][sha256.Size]byte
 	ModelDigests [][sha256.Size]byte
 	MinGPUs      int
@@ -122,6 +134,25 @@ type MorseBinding struct {
 	ModelDigest [sha256.Size]byte
 }
 
+type MorseGuest interface {
+	morseGuest()
+	facts() []any
+	notAfter(gpu time.Time) time.Time
+}
+
+type MorseTDXGuest struct {
+	Measured Measured
+	TCB      TCB
+}
+
+func (MorseTDXGuest) morseGuest() {}
+
+func (MorseTDXGuest) notAfter(gpu time.Time) time.Time { return gpu }
+
+func (g MorseTDXGuest) facts() []any {
+	return []any{"platform", "tdx", "tcb_status", string(g.TCB.Status)}
+}
+
 type MorseReport struct {
 	HostKind      string
 	ImageName     string
@@ -129,28 +160,27 @@ type MorseReport struct {
 	UsageKey      MorseUsageKey
 	BootDigest    [sha256.Size]byte
 	ModelDigest   [sha256.Size]byte
-	Measured      Measured
-	TCB           TCB
+	Guest         MorseGuest
 	GPUs          []string
 	GPUVerdict    GPUVerdict
 	Endpoint      Endpoint[MorseXWingKey]
 }
 
 func (r MorseReport) Facts() []any {
-	return []any{
+	return append([]any{
 		"endpoint", r.Endpoint.ID,
 		"host_kind", r.HostKind,
 		"image", r.ImageName,
 		"not_after", r.Endpoint.NotAfter.UTC().Format(time.RFC3339),
 		"boot_digest", hex.EncodeToString(r.BootDigest[:]),
 		"model_digest", hex.EncodeToString(r.ModelDigest[:]),
-		"tcb_status", string(r.TCB.Status),
 		"gpu_count", len(r.GPUs),
-	}
+	}, r.Guest.facts()...)
 }
 
 type morseWireReport struct {
 	Version       string             `json:"version"`
+	HostID        string             `json:"host_id"`
 	Nonce         string             `json:"nonce"`
 	EHBPPublicKey string             `json:"ehbp_public_key"`
 	UsageKey      string             `json:"usage_public_key"`
@@ -162,7 +192,7 @@ type morseWireReport struct {
 
 type morseWireAttestAPI struct {
 	Platform  string                `json:"platform"`
-	Evidence  morseWireTDXEvidence  `json:"evidence"`
+	Evidence  json.RawMessage       `json:"evidence"`
 	NvidiaGPU *morseWireNvidiaGroup `json:"nvidia_gpu"`
 }
 
@@ -170,6 +200,19 @@ type morseWireTDXEvidence struct {
 	Quote      string `json:"quote"`
 	CCEventLog string `json:"cc_eventlog"`
 }
+
+type morseWireSNPEvidence struct {
+	Report    string `json:"attestation_report"`
+	CertChain *struct {
+		VCEK string `json:"vcek"`
+	} `json:"cert_chain"`
+}
+
+type morseEvidence interface{ morseEvidence() }
+
+type morseTDXEvidence struct{ quote []byte }
+
+func (morseTDXEvidence) morseEvidence() {}
 
 type morseWireNvidiaGroup struct {
 	Binding morseWireNvidiaBinding  `json:"binding"`
@@ -189,9 +232,10 @@ type morseWireNvidiaDevice struct {
 }
 
 type nrasGPUPayload struct {
-	Nonce        string             `json:"nonce"`
-	Arch         string             `json:"arch"`
-	EvidenceList []nrasEvidenceItem `json:"evidence_list"`
+	Nonce         string             `json:"nonce"`
+	Arch          string             `json:"arch"`
+	ClaimsVersion string             `json:"claims_version"`
+	EvidenceList  []nrasEvidenceItem `json:"evidence_list"`
 }
 
 type nrasEvidenceItem struct {
@@ -200,9 +244,14 @@ type nrasEvidenceItem struct {
 }
 
 func MorseReportData(b MorseBinding, nonce [sha256.Size]byte) [quoteReportDataLen]byte {
+	return morseCommitment(MorseAttestVersion, nil, b, nonce)
+}
+
+func morseCommitment(version string, host []byte, b MorseBinding, nonce [sha256.Size]byte) [quoteReportDataLen]byte {
 	h := sha256.New()
-	h.Write([]byte(MorseAttestVersion))
+	h.Write([]byte(version))
 	h.Write([]byte{0})
+	h.Write(host)
 	h.Write(b.PubKey)
 	h.Write(b.UsageKey[:])
 	h.Write(b.BootDigest[:])
@@ -321,35 +370,32 @@ func isDigestPinnedImage(image string) bool {
 }
 
 func (p Policy) VerifyMorse(ctx context.Context, raw []byte, nonce Nonce, pins MorsePins) (MorseReport, error) {
+	return p.verifyMorseReport(ctx, raw, morseExpected{purpose: morseClientReport{}, nonce: nonce, pins: pins})
+}
+
+func (p Policy) verifyMorseReport(ctx context.Context, raw []byte, want morseExpected) (MorseReport, error) {
+	pins := want.pins
 	if err := validateMorsePins(pins); err != nil {
 		return MorseReport{}, err
 	}
-	wire, bound, err := parseMorseWire(raw, nonce)
+	wire, bound, err := parseMorseWire(raw, want)
 	if err != nil {
 		return MorseReport{}, err
 	}
 	if err := checkMorseDigestPins(bound.BootDigest, bound.ModelDigest, pins); err != nil {
 		return MorseReport{}, err
 	}
-	wantRD := MorseReportData(bound, [sha256.Size]byte(nonce))
+	wantRD := want.purpose.reportData(bound, [sha256.Size]byte(want.nonce))
 	if wire.ReportData != "" && wire.ReportData != hex.EncodeToString(wantRD[:]) {
 		return MorseReport{}, fmt.Errorf("%w: report_data %q does not match bound commitment", ErrQuoteReportData, wire.ReportData)
 	}
-	quoteBytes, err := base64.StdEncoding.DecodeString(wire.Attestation.Evidence.Quote)
-	if err != nil || len(quoteBytes) == 0 {
-		return MorseReport{}, fmt.Errorf("%w: invalid base64 TDX quote", ErrMorseReport)
+	evidence, err := wire.Attestation.parseEvidence()
+	if err != nil {
+		return MorseReport{}, err
 	}
 	now := p.now()
-	body, tcb, err := p.quoteBoundTo(ctx, quoteBytes, wantRD, now, requireUpToDate)
+	guest, imageName, err := p.verifyMorseGuest(ctx, evidence, wantRD, pins, now)
 	if err != nil {
-		return MorseReport{}, err
-	}
-	m := measured(body)
-	imageName, err := matchMorseBootPin(m, pins.Images)
-	if err != nil {
-		return MorseReport{}, err
-	}
-	if err := checkMorseHostKind(pins.HostKind, m.RTMR3); err != nil {
 		return MorseReport{}, err
 	}
 	gpus, verdict, err := p.verifyMorseGPUs(ctx, wire.Attestation.NvidiaGPU, wantRD[:], pins.MinGPUs, now)
@@ -364,16 +410,42 @@ func (p Policy) VerifyMorse(ctx context.Context, raw []byte, nonce Nonce, pins M
 		UsageKey:      bound.UsageKey,
 		BootDigest:    bound.BootDigest,
 		ModelDigest:   bound.ModelDigest,
-		Measured:      m,
-		TCB:           tcb,
+		Guest:         guest,
 		GPUs:          gpus,
 		GPUVerdict:    verdict,
 		Endpoint: Endpoint[MorseXWingKey]{
 			ID:       pubKey.String(),
-			NotAfter: verdict.Expires,
+			NotAfter: guest.notAfter(verdict.Expires),
 			Keys:     []MorseXWingKey{pubKey},
 		},
 	}, nil
+}
+
+func (p Policy) verifyMorseGuest(ctx context.Context, evidence morseEvidence, wantRD [quoteReportDataLen]byte, pins MorsePins, now time.Time) (MorseGuest, string, error) {
+	switch ev := evidence.(type) {
+	case morseTDXEvidence:
+		return p.verifyMorseTDX(ctx, ev, wantRD, pins, now)
+	case morseSNPEvidence:
+		return p.verifyMorseSNP(ctx, ev, wantRD, pins)
+	default:
+		panic(fmt.Sprintf("attestation: unhandled morseEvidence %T", evidence))
+	}
+}
+
+func (p Policy) verifyMorseTDX(ctx context.Context, ev morseTDXEvidence, wantRD [quoteReportDataLen]byte, pins MorsePins, now time.Time) (MorseGuest, string, error) {
+	body, tcb, err := p.quoteBoundTo(ctx, ev.quote, wantRD, now, requireUpToDate)
+	if err != nil {
+		return nil, "", err
+	}
+	m := measured(body)
+	imageName, err := matchMorseBootPin(m, pins.Images)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := checkMorseHostKind(pins.HostKind, m.RTMR3); err != nil {
+		return nil, "", err
+	}
+	return MorseTDXGuest{Measured: m, TCB: tcb}, imageName, nil
 }
 
 func validateMorsePins(pins MorsePins) error {
@@ -381,11 +453,11 @@ func validateMorsePins(pins MorsePins) error {
 		return fmt.Errorf("%w: host kind is required", ErrPins)
 	}
 	if len(pins.Images) == 0 {
-		return fmt.Errorf("%w: at least one MorseBootPin is required", ErrPins)
+		return fmt.Errorf("%w: at least one MorseImagePin is required", ErrPins)
 	}
 	for _, img := range pins.Images {
 		if !img.complete() {
-			return fmt.Errorf("%w: MorseBootPin %q must have non-zero MRTD, RTMR1, and RTMR2", ErrPins, img.Name)
+			return fmt.Errorf("%w: image pin %q is incomplete", ErrPins, img.ImageName())
 		}
 	}
 	if len(pins.BootDigests) == 0 {
@@ -400,22 +472,64 @@ func validateMorsePins(pins MorsePins) error {
 	return nil
 }
 
-func parseMorseWire(raw []byte, nonce Nonce) (morseWireReport, MorseBinding, error) {
+func parseMorseWire(raw []byte, want morseExpected) (morseWireReport, MorseBinding, error) {
 	var wire morseWireReport
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return wire, MorseBinding{}, fmt.Errorf("%w: %w", ErrMorseReport, err)
 	}
-	if wire.Version != MorseAttestVersion {
+	if wire.Version != want.purpose.version() {
 		return wire, MorseBinding{}, fmt.Errorf("%w: version %q", ErrUnreadable, wire.Version)
 	}
-	if wire.Nonce != nonce.String() {
-		return wire, MorseBinding{}, fmt.Errorf("%w: nonce %q does not match %s", ErrQuoteReportData, wire.Nonce, nonce)
+	if err := want.purpose.checkHostID(wire.HostID); err != nil {
+		return wire, MorseBinding{}, err
 	}
-	if wire.Attestation.Platform != "tdx" {
-		return wire, MorseBinding{}, fmt.Errorf("%w: platform %q is not tdx", ErrMorseReport, wire.Attestation.Platform)
+	if wire.Nonce != want.nonce.String() {
+		return wire, MorseBinding{}, fmt.Errorf("%w: nonce %q does not match %s", ErrQuoteReportData, wire.Nonce, want.nonce)
 	}
 	bound, err := wire.binding()
 	return wire, bound, err
+}
+
+func (a morseWireAttestAPI) parseEvidence() (morseEvidence, error) {
+	switch a.Platform {
+	case "tdx":
+		return parseMorseTDXEvidence(a.Evidence)
+	case "snp":
+		return parseMorseSNPEvidence(a.Evidence)
+	default:
+		return nil, fmt.Errorf("%w: platform %q is neither tdx nor snp", ErrMorseReport, a.Platform)
+	}
+}
+
+func parseMorseTDXEvidence(raw json.RawMessage) (morseEvidence, error) {
+	var wire morseWireTDXEvidence
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMorseReport, err)
+	}
+	quote, err := base64.StdEncoding.DecodeString(wire.Quote)
+	if err != nil || len(quote) == 0 {
+		return nil, fmt.Errorf("%w: invalid base64 TDX quote", ErrMorseReport)
+	}
+	return morseTDXEvidence{quote: quote}, nil
+}
+
+func parseMorseSNPEvidence(raw json.RawMessage) (morseEvidence, error) {
+	var wire morseWireSNPEvidence
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMorseReport, err)
+	}
+	report, err := base64.StdEncoding.DecodeString(wire.Report)
+	if err != nil || len(report) != snpReportLen {
+		return nil, fmt.Errorf("%w: the SEV-SNP report is not base64 of %d bytes", ErrMorseReport, snpReportLen)
+	}
+	if wire.CertChain == nil {
+		return morseSNPEvidence{report: report}, nil
+	}
+	vcek, err := base64.StdEncoding.DecodeString(wire.CertChain.VCEK)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid base64 VCEK", ErrMorseReport)
+	}
+	return morseSNPEvidence{report: report, vcek: vcek}, nil
 }
 
 func (w morseWireReport) binding() (MorseBinding, error) {
@@ -451,10 +565,10 @@ func checkMorseDigestPins(bootDigest, modelDigest [sha256.Size]byte, pins MorseP
 	return nil
 }
 
-func matchMorseBootPin(m Measured, images []MorseBootPin) (string, error) {
-	for _, img := range images {
-		if img.matches(m) {
-			return img.Name, nil
+func matchMorseBootPin(m Measured, images []MorseImagePin) (string, error) {
+	for _, image := range images {
+		if pin, ok := image.(MorseBootPin); ok && pin.matches(m) {
+			return pin.Name, nil
 		}
 	}
 	return "", fmt.Errorf("%w: mrtd=%s rtmr1=%s rtmr2=%s", ErrMorseBootPin, m.MRTD, m.RTMR1, m.RTMR2)
@@ -464,21 +578,13 @@ func checkMorseHostKind(kind MorseHostKind, observedRTMR3 Register) error {
 	switch k := kind.(type) {
 	case PinnedConfOSHosts:
 		return checkPinnedLaunch(k.LaunchFiles, observedRTMR3)
-	case ConfOSHost:
-		if err := CheckConfOSLaunchFile(k.LaunchFile); err != nil {
+	case MorseHostIdentity:
+		want, err := k.LaunchRTMR3()
+		if err != nil {
 			return err
 		}
-		want := ConfOSLaunchRTMR3(k.LaunchFile)
 		if observedRTMR3 != want {
-			return fmt.Errorf("%w: quote rtmr3 %s, launch file %s", ErrMorseLaunchRTMR3, observedRTMR3, want)
-		}
-		return nil
-	case MeasuredRTMR3Host:
-		if k.ExpectedRTMR3 == (Register{}) {
-			return fmt.Errorf("%w: expected RTMR3 pin is empty", ErrPins)
-		}
-		if observedRTMR3 != k.ExpectedRTMR3 {
-			return fmt.Errorf("%w: quote rtmr3 %s, expected %s", ErrMorseLaunchRTMR3, observedRTMR3, k.ExpectedRTMR3)
+			return fmt.Errorf("%w: quote rtmr3 %s, expected %s", ErrMorseLaunchRTMR3, observedRTMR3, want)
 		}
 		return nil
 	default:
@@ -503,9 +609,10 @@ func (p Policy) verifyMorseGPUs(ctx context.Context, group *morseWireNvidiaGroup
 	}
 	gpuNonce := MorseGPUNonce(reportData)
 	payload, err := json.Marshal(nrasGPUPayload{
-		Nonce:        hex.EncodeToString(gpuNonce[:]),
-		Arch:         morseExpectedGPUArch,
-		EvidenceList: items,
+		Nonce:         hex.EncodeToString(gpuNonce[:]),
+		Arch:          morseExpectedGPUArch,
+		ClaimsVersion: morseGPUClaimsVersion,
+		EvidenceList:  items,
 	})
 	if err != nil {
 		return nil, GPUVerdict{}, err

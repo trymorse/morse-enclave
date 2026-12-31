@@ -29,14 +29,33 @@ func takingReferences(spec media.VideoSpec, most int) media.VideoSpec {
 	return spec
 }
 
+// why: each model's schema.json at runware.ai/docs/models (2026-12-30) gives these; Runware takes a value at the limit
+// and counts a prompt in code points (probed 2026-12-30).
+var (
+	klingFrames       = media.PictureLimits{MinSide: 300, MaxRatioPercent: 250, MaxBytes: 10 << 20}
+	seedancePictures  = media.PictureLimits{MinSide: 300, MaxSide: 6000, MaxRatioPercent: 250, MaxBytes: 30 << 20}
+	miniMaxPictures   = media.PictureLimits{MinSide: 256, MaxSide: 5760, MaxRatioPercent: 250, MaxBytes: 30 << 20}
+	wanPictures       = media.PictureLimits{MinSide: 240, MaxSide: 8000, MaxRatioPercent: 800, MaxBytes: 20 << 20}
+	omniFlashPictures = media.PictureLimits{MaxSide: 4096, MaxBytes: 20_000_000}
+	heyGenPictures    = media.PictureLimits{MaxBytes: 16 << 20}
+	pVideoFrames      = media.PictureLimits{MaxBytes: 20 << 20}
+	pVideoReferences  = media.PictureLimits{MaxSide: 4096, MaxBytes: 20 << 20}
+)
+
+func within(spec media.VideoSpec, promptRunes [2]int, frames, references media.PictureLimits) media.VideoSpec {
+	spec.MinPromptRunes, spec.MaxPromptRunes = promptRunes[0], promptRunes[1]
+	spec.FrameLimits, spec.ReferenceLimits = frames, references
+	return spec
+}
+
 var videoModels = map[string]videoModel{
 	"klingai:kling-video@3-pro": {
-		VideoSpec:  media.KlingV3Pro,
+		VideoSpec:  within(media.KlingV3Pro, [2]int{2, 2500}, klingFrames, media.PictureLimits{}),
 		sizes:      media.SizeTable(map[string][2]int{"16:9 1080p": {1920, 1080}, "9:16 1080p": {1080, 1920}, "1:1 1080p": {1440, 1440}}),
 		klingSound: true,
 	},
 	"bytedance:seedance@2.5": {
-		VideoSpec: takingReferences(media.Seedance25, 30),
+		VideoSpec: within(takingReferences(media.Seedance25, 30), [2]int{2, 50_000}, seedancePictures, seedancePictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 480p": {854, 480}, "9:16 480p": {480, 854}, "1:1 480p": {640, 640},
 			"16:9 720p": {1280, 720}, "9:16 720p": {720, 1280}, "1:1 720p": {960, 960},
@@ -45,7 +64,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"minimax:h3@max": {
-		VideoSpec: takingReferences(media.MiniMaxH3Max, 9),
+		VideoSpec: within(takingReferences(media.MiniMaxH3Max, 9), [2]int{2, 7000}, miniMaxPictures, miniMaxPictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 480p": {832, 480}, "9:16 480p": {480, 832}, "1:1 480p": {480, 480},
 			"16:9 768p": {1344, 768}, "9:16 768p": {768, 1344}, "1:1 768p": {768, 768},
@@ -53,7 +72,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"alibaba:wan@3.0": {
-		VideoSpec: takingReferences(media.Wan30, 10),
+		VideoSpec: within(takingReferences(media.Wan30, 10), [2]int{2, 20_000}, wanPictures, wanPictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 480p": {832, 480}, "9:16 480p": {480, 832}, "1:1 480p": {624, 624},
 			"16:9 720p": {1280, 720}, "9:16 720p": {720, 1280}, "1:1 720p": {960, 960},
@@ -62,7 +81,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"google:gemini@omni-flash-1.2": {
-		VideoSpec: media.GeminiOmniFlash12,
+		VideoSpec: within(media.GeminiOmniFlash12, [2]int{1, 40_000}, omniFlashPictures, omniFlashPictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 720p": {1280, 720}, "9:16 720p": {720, 1280},
 			"16:9 1080p": {1920, 1080}, "9:16 1080p": {1080, 1920},
@@ -70,7 +89,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"heygen:video@1.0": {
-		VideoSpec: media.HeyGenVideo1,
+		VideoSpec: within(media.HeyGenVideo1, [2]int{1, 32_000}, heyGenPictures, heyGenPictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 480p": {832, 480}, "9:16 480p": {480, 832}, "1:1 480p": {480, 480},
 			"16:9 768p": {1344, 768}, "9:16 768p": {768, 1344}, "1:1 768p": {768, 768},
@@ -78,7 +97,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"prunaai:p-video@2-pro": {
-		VideoSpec: media.PVideo2Pro,
+		VideoSpec: within(media.PVideo2Pro, [2]int{1, 10_000}, pVideoFrames, pVideoReferences),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 480p": {832, 480}, "9:16 480p": {480, 832}, "1:1 480p": {480, 480},
 			"16:9 768p": {1344, 768}, "9:16 768p": {768, 1344}, "1:1 768p": {768, 768},
@@ -86,7 +105,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"minimax:h3@0": {
-		VideoSpec: media.MiniMaxH3,
+		VideoSpec: within(media.MiniMaxH3, [2]int{2, 7000}, miniMaxPictures, miniMaxPictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 768p": {1344, 768}, "9:16 768p": {768, 1344}, "1:1 768p": {768, 768},
 			"16:9 1440p": {2560, 1440}, "9:16 1440p": {1440, 2560}, "1:1 1440p": {1440, 1440},
@@ -94,7 +113,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"bytedance:seedance@2.5-flash": {
-		VideoSpec: media.Seedance25Flash,
+		VideoSpec: within(media.Seedance25Flash, [2]int{2, 50_000}, seedancePictures, seedancePictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 480p": {854, 480}, "9:16 480p": {480, 854}, "1:1 480p": {640, 640},
 			"16:9 720p": {1280, 720}, "9:16 720p": {720, 1280}, "1:1 720p": {960, 960},
@@ -102,7 +121,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"bytedance:seedance@2.0-mini": {
-		VideoSpec: media.Seedance20Mini,
+		VideoSpec: within(media.Seedance20Mini, [2]int{2, 10_000}, seedancePictures, seedancePictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 480p": {864, 496}, "9:16 480p": {496, 864}, "1:1 480p": {640, 640},
 			"16:9 720p": {1280, 720}, "9:16 720p": {720, 1280}, "1:1 720p": {960, 960},
@@ -110,7 +129,7 @@ var videoModels = map[string]videoModel{
 		frameResolution: true,
 	},
 	"bytedance:seedance@2.0-fast": {
-		VideoSpec: takingReferences(media.Seedance20Fast, 9),
+		VideoSpec: within(takingReferences(media.Seedance20Fast, 9), [2]int{2, 10_000}, seedancePictures, seedancePictures),
 		sizes: media.SizeTable(map[string][2]int{
 			"16:9 480p": {864, 496}, "9:16 480p": {496, 864}, "1:1 480p": {640, 640},
 			"16:9 720p": {1280, 720}, "9:16 720p": {720, 1280}, "1:1 720p": {960, 960},

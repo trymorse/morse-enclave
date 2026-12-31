@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/attestation"
 	"morse/backend/internal/attested"
 	"morse/backend/internal/chat"
@@ -76,6 +77,7 @@ const (
 	privacyFilterLabelUnknown
 	privacyVeilReplyScans
 	clipUploadStored
+	clipRefServed
 	clipUploadRefused
 	chatCutStep
 	keyPoolLoaded
@@ -136,7 +138,8 @@ var messages = [...]struct {
 	privacyFilterLabelUnknown: {"privacy filter label unknown", slog.LevelWarn},
 	privacyVeilReplyScans:     {"privacy veil reply scans", slog.LevelInfo},
 	clipUploadStored:          {"clip upload stored sealed", slog.LevelInfo},
-	clipUploadRefused:         {"clip upload refused", slog.LevelWarn},
+	clipRefServed:             {"ref image served from sealed store", slog.LevelInfo},
+	clipUploadRefused:         {"clip or ref transfer refused", slog.LevelWarn},
 	chatCutStep:               {"chat cut step", slog.LevelInfo},
 	keyPoolLoaded:             {"key pool loaded", slog.LevelInfo},
 	keyPoolFailover:           {"key_pool_failover", slog.LevelWarn},
@@ -157,6 +160,7 @@ type fields struct {
 	Status     int
 	Code       *chat.ErrorCode
 	VendorCode string
+	Sentence   apierr.RefusalSentence
 	Duration   time.Duration
 	Count      int
 	Calls      int
@@ -229,6 +233,9 @@ func (l *logger) log(m message, f fields) {
 	}
 	if f.VendorCode != "" {
 		attrs = append(attrs, slog.String("vendor_code", f.VendorCode))
+	}
+	if f.Sentence != apierr.NoRefusalSentence {
+		attrs = append(attrs, slog.String("refusal_sentence", f.Sentence.String()))
 	}
 	if f.Duration != 0 {
 		attrs = append(attrs, slog.Int64("duration_ms", f.Duration.Milliseconds()))
@@ -382,12 +389,8 @@ func (l *logger) Failed(route string, err error) {
 
 func (l *logger) LookupBusy(service string) { l.log(lookupVendorBusy, fields{Service: service}) }
 
-func (l *logger) VendorRefused(model, host string, status int, code string) {
-	l.log(vendorRefused, fields{Route: model, Host: host, Status: status, VendorCode: code})
-}
-
-func (l *logger) VendorRefusedKey(model, host string, status int, code, keyEnv string) {
-	l.log(vendorRefused, fields{Route: model, Host: host, Status: status, VendorCode: code, KeyEnv: keyEnv})
+func (l *logger) VendorRefused(e worker.VendorRefusal) {
+	l.log(vendorRefused, fields{Route: e.Model, Host: e.Host, Status: e.Status, VendorCode: e.Code, Sentence: e.Sentence, KeyEnv: e.KeyEnv})
 }
 
 func (l *logger) VendorUnanswered(model, endpoint string, outcome health.Outcome, sent bool) {
@@ -578,8 +581,13 @@ func (l *logger) privacyVeilRefusals(counts map[string]int) {
 
 func (l *logger) clipUpload(o clip.Outcome) {
 	m := clipUploadRefused
-	if o == clip.Stored {
+	switch o {
+	case clip.Stored:
 		m = clipUploadStored
+	case clip.Served:
+		m = clipRefServed
+	case clip.Refused, clip.Busy, clip.StoreFailed, clip.UploadBroken:
+		m = clipUploadRefused
 	}
 	l.log(m, fields{Reason: string(o)})
 }

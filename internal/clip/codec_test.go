@@ -276,3 +276,197 @@ func assertReceiveEdgeRefusals(t *testing.T, tk *TicketKey, want Ticket, store S
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRefTicketRoundTripAndCrossKindIsolation(t *testing.T) {
+	t.Parallel()
+	fleet, other := NewKey(), NewKey()
+	tk, err := NewTicketKey(fleet, [EpochSize]byte{1, 2, 3, 4, 5, 6, 7, 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tkEpoch, err := NewTicketKey(fleet, [EpochSize]byte{9, 9, 9, 9, 9, 9, 9, 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tkFleet, err := NewTicketKey(other, [EpochSize]byte{1, 2, 3, 4, 5, 6, 7, 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := ParseOrigin("ORIGIN", "https://inference.trymorse.ai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := RefTicket{
+		Key:       NewKey(),
+		Ref:       "ref_1",
+		Store:     "https://acct.r2.cloudflarestorage.com/clips/ref/img/abc?X-Amz-Signature=s",
+		MediaType: "image/png",
+		Deadline:  time.Unix(1792000000, 0),
+	}
+	rawURL := want.URL(origin, tk)
+	tok := strings.TrimPrefix(rawURL, origin.String()+RefPath)
+	got, err := ParseRefTicket(tk, tok)
+	if err != nil || got != want {
+		t.Fatalf("ParseRefTicket = %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := ParseTicket(tk, tok); !errors.Is(err, ErrTicket) {
+		t.Errorf("upload parser accepted ref ticket: %v, want ErrTicket", err)
+	}
+	upTok := strings.TrimPrefix((Ticket{Key: NewKey(), Clip: "v/1", Store: want.Store, Deadline: want.Deadline}).URL(origin, tk), origin.String()+UploadPath)
+	if _, err := ParseRefTicket(tk, upTok); !errors.Is(err, ErrRefTicket) {
+		t.Errorf("ref parser accepted upload ticket: %v, want ErrRefTicket", err)
+	}
+	if _, err := ParseRefTicket(tkEpoch, tok); !errors.Is(err, ErrTicketEpoch) {
+		t.Errorf("other epoch: %v, want ErrTicketEpoch", err)
+	}
+	if _, err := ParseRefTicket(tkFleet, tok); !errors.Is(err, ErrRefTicket) {
+		t.Errorf("other fleet: %v, want ErrRefTicket", err)
+	}
+	for _, bad := range []RefTicket{
+		{Key: NewKey(), Ref: "", Store: want.Store, MediaType: "image/png", Deadline: want.Deadline},
+		{Key: NewKey(), Ref: "ref_1", Store: "", MediaType: "image/png", Deadline: want.Deadline},
+		{Key: NewKey(), Ref: "ref_1", Store: want.Store, MediaType: "text/html", Deadline: want.Deadline},
+		{Key: NewKey(), Ref: "ref_1", Store: want.Store, MediaType: "image/png", Deadline: time.Unix(0, 0)},
+	} {
+		badTok := strings.TrimPrefix(bad.URL(origin, tk), origin.String()+RefPath)
+		if _, err := ParseRefTicket(tk, badTok); !errors.Is(err, ErrRefTicket) {
+			t.Errorf("ParseRefTicket(bad %+v) = %v, want ErrRefTicket", bad, err)
+		}
+	}
+}
+
+func TestReceiverServeRefGuardsAndDecrypt(t *testing.T) {
+	t.Parallel()
+	fleet := NewKey()
+	tk, err := NewTicketKey(fleet, [EpochSize]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := ParseOrigin("ORIGIN", "https://inference.trymorse.ai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := ParseStore("STORE", "https://acct.r2.cloudflarestorage.com/clips")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := rand.New(rand.NewPCG(11253, 99))
+	plain := make([]byte, SegmentSize+1234)
+	for i := range plain {
+		plain[i] = byte(rng.Uint32())
+	}
+	key := NewKey()
+	sealedReader, err := Seal(key, "ref_multi", bytes.NewReader(plain), int64(len(plain)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := io.ReadAll(sealedReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Unix(1792000000, 0)
+	now := deadline.Add(-time.Minute)
+	validTicket := RefTicket{Key: key, Ref: "ref_multi", Store: "https://acct.r2.cloudflarestorage.com/clips/ref/img/1?X-Amz-Signature=s", MediaType: "image/png", Deadline: deadline}
+	tok := strings.TrimPrefix(validTicket.URL(origin, tk), origin.String()+RefPath)
+
+	var storeHits int
+	var storeMethod string
+	storeStatus := http.StatusOK
+	storeBody := sealed
+	held := true
+	var lastOutcome Outcome
+	rc := &Receiver{
+		Tickets: func() (*TicketKey, bool) { return tk, held },
+		Store:   store,
+		Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			storeHits++
+			storeMethod = r.Method
+			return &http.Response{StatusCode: storeStatus, ContentLength: int64(len(storeBody)), Body: io.NopCloser(bytes.NewReader(storeBody))}, nil
+		})},
+		Most:     MaxClipBytes,
+		Now:      func() time.Time { return now },
+		Observe:  func(o Outcome) { lastOutcome = o },
+		slots:    make(chan struct{}, 1),
+		refSlots: make(chan struct{}, 1),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(RefPattern, rc.ServeRef)
+
+	assertServeRefOK(t, mux, tok, plain, &storeMethod)
+	assertServeRefRefusals(t, mux, origin, tk, key, validTicket.Store, tok, deadline, &held, &now, &storeHits)
+	assertServeRefStoreErrors(t, mux, tok, sealed, plain, &storeStatus, &storeBody, &lastOutcome)
+}
+
+func assertServeRefOK(t *testing.T, mux *http.ServeMux, tok string, plain []byte, storeMethod *string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, RefPath+tok, nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), plain) {
+		t.Fatalf("GET = %d (%d bytes), want 200 (%d bytes)", rec.Code, rec.Body.Len(), len(plain))
+	}
+	if rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("headers = %v", rec.Header())
+	}
+	headRec := httptest.NewRecorder()
+	mux.ServeHTTP(headRec, httptest.NewRequest(http.MethodHead, RefPath+tok, nil))
+	if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 || headRec.Header().Get("Content-Type") != "image/png" || *storeMethod != http.MethodGet {
+		t.Errorf("HEAD = %d body=%d ct=%q storeMethod=%q, want 200 empty image/png via store GET", headRec.Code, headRec.Body.Len(), headRec.Header().Get("Content-Type"), *storeMethod)
+	}
+}
+
+func assertServeRefRefusals(t *testing.T, mux *http.ServeMux, origin Origin, tk *TicketKey, key Key, validStore, tok string, deadline time.Time, held *bool, now *time.Time, storeHits *int) {
+	t.Helper()
+	beforeRefusals := *storeHits
+	*held = false
+	rPending := httptest.NewRecorder()
+	mux.ServeHTTP(rPending, httptest.NewRequest(http.MethodGet, RefPath+tok, nil))
+	if rPending.Code != http.StatusServiceUnavailable {
+		t.Errorf("unsettled key = %d, want 503", rPending.Code)
+	}
+	*held = true
+
+	offStoreTok := strings.TrimPrefix((RefTicket{Key: key, Ref: "ref_x", Store: "https://evil.example/clips/ref/1", MediaType: "image/png", Deadline: deadline}).URL(origin, tk), origin.String()+RefPath)
+	upTok := strings.TrimPrefix((Ticket{Key: key, Clip: "v/1", Store: validStore, Deadline: deadline}).URL(origin, tk), origin.String()+UploadPath)
+	for _, badTok := range []string{"bad", offStoreTok, upTok} {
+		rBad := httptest.NewRecorder()
+		mux.ServeHTTP(rBad, httptest.NewRequest(http.MethodGet, RefPath+badTok, nil))
+		if rBad.Code != http.StatusNotFound {
+			t.Errorf("bad/off-store/upload ticket = %d, want 404", rBad.Code)
+		}
+	}
+	*now = deadline
+	rExp := httptest.NewRecorder()
+	mux.ServeHTTP(rExp, httptest.NewRequest(http.MethodGet, RefPath+tok, nil))
+	if rExp.Code != http.StatusGone {
+		t.Errorf("expired = %d, want 410", rExp.Code)
+	}
+	*now = deadline.Add(-time.Minute)
+	if *storeHits != beforeRefusals {
+		t.Errorf("refused requests hit store %d times, want 0", *storeHits-beforeRefusals)
+	}
+}
+
+func assertServeRefStoreErrors(t *testing.T, mux *http.ServeMux, tok string, sealed, plain []byte, storeStatus *int, storeBody *[]byte, lastOutcome *Outcome) {
+	t.Helper()
+	*storeStatus = http.StatusNotFound
+	rGone := httptest.NewRecorder()
+	mux.ServeHTTP(rGone, httptest.NewRequest(http.MethodGet, RefPath+tok, nil))
+	if rGone.Code != http.StatusNotFound {
+		t.Errorf("deleted object = %d, want 404", rGone.Code)
+	}
+	*storeStatus = http.StatusOK
+	*storeBody = append([]byte(nil), sealed...)
+	(*storeBody)[SaltSize+10] ^= 0xff
+	rCorrupt := httptest.NewRecorder()
+	mux.ServeHTTP(rCorrupt, httptest.NewRequest(http.MethodGet, RefPath+tok, nil))
+	if rCorrupt.Code != http.StatusBadGateway || *lastOutcome != StoreFailed {
+		t.Errorf("corrupted first segment = %d (%s), want 502 store_failed", rCorrupt.Code, *lastOutcome)
+	}
+	*storeBody = append([]byte(nil), sealed...)
+	(*storeBody)[len(*storeBody)-1] ^= 0xff
+	rCorruptTail := httptest.NewRecorder()
+	mux.ServeHTTP(rCorruptTail, httptest.NewRequest(http.MethodGet, RefPath+tok, nil))
+	if rCorruptTail.Body.Len() >= len(plain) || *lastOutcome != StoreFailed {
+		t.Errorf("corrupted tail segment = %d bytes (%s), want truncated body and store_failed", rCorruptTail.Body.Len(), *lastOutcome)
+	}
+}

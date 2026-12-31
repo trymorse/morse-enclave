@@ -412,6 +412,7 @@ func NewServer(c Config) (*Server, error) {
 	}
 	if c.Clips != nil {
 		mux.HandleFunc(clip.UploadPattern, s.receiveClip(c.Clips))
+		mux.HandleFunc(clip.RefPattern, s.serveRef(c.Clips))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.refuseOwn(w, r, apierr.Invalid(http.StatusNotFound, "not_found", s.notServed(r)))
@@ -586,6 +587,13 @@ func (s *Server) receiveClip(clips *clip.Receiver) http.HandlerFunc {
 		r.Body = io.NopCloser(&flooredBody{Reader: r.Body, rc: rc, ramp: s.limits.bodyRamp, rate: s.limits.bodyRate})
 		s.entrance.markBusy(r.Context())
 		clips.ServeHTTP(w, r)
+	}
+}
+
+func (s *Server) serveRef(clips *clip.Receiver) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.entrance.markBusy(r.Context())
+		clips.ServeRefWithStall(w, r, s.limits.replyStall)
 	}
 }
 

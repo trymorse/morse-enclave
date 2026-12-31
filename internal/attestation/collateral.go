@@ -8,6 +8,7 @@ import (
 	"morse/backend/internal/flight"
 	"morse/backend/internal/upstream"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -39,7 +40,7 @@ type CollateralCache struct {
 
 func NewCollateralCache() *CollateralCache {
 	c := &CollateralCache{
-		source: func(ctx context.Context) Collateral { return intelPCS{ctx} },
+		source: func(ctx context.Context) Collateral { return vendorCollateral{ctx} },
 		now:    time.Now,
 	}
 	c.docs = flight.Keyed[cachedCollateral]{Fetch: c.fetch, Max: maxCollateralCached, Timeout: collateralTimeout}
@@ -77,6 +78,9 @@ func (c *CollateralCache) fetch(ctx context.Context, url string, now time.Time) 
 }
 
 func usable(url string, body []byte, now time.Time) (time.Time, error) {
+	if strings.HasPrefix(url, amdTurinVCEKURL) && url != amdTurinCRLURL {
+		return usableVCEK(url, body, now)
+	}
 	next, ok := nextUpdate(body)
 	if !ok {
 		return time.Time{}, fmt.Errorf("collateral %s carries no nextUpdate, so it is not a TCB info, enclave identity, or CRL", url)
@@ -85,6 +89,17 @@ func usable(url string, body []byte, now time.Time) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("collateral %s is past its nextUpdate %s", url, next.UTC().Format(time.RFC3339))
 	}
 	return next, nil
+}
+
+func usableVCEK(url string, der []byte, now time.Time) (time.Time, error) {
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("collateral %s is not a certificate: %w", url, err)
+	}
+	if !cert.NotAfter.After(now) {
+		return time.Time{}, fmt.Errorf("collateral %s expired at %s", url, cert.NotAfter.UTC().Format(time.RFC3339))
+	}
+	return cert.NotAfter, nil
 }
 
 func nextUpdate(body []byte) (time.Time, bool) {
@@ -109,15 +124,15 @@ func nextUpdate(body []byte) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-var intelPCSEndpoint = upstream.Endpoint{HTTP: &http.Client{Timeout: collateralTimeout}}
+var vendorEndpoint = upstream.Endpoint{HTTP: &http.Client{Timeout: collateralTimeout}}
 
-// Intel serves CRLs as DER, so the fetch accepts any type instead of Endpoint's default JSON.
+// why: Intel and AMD serve DER, so the fetch accepts any type instead of Endpoint's default JSON.
 var acceptAny = http.Header{"Accept": {"*/*"}}
 
-type intelPCS struct{ ctx context.Context }
+type vendorCollateral struct{ ctx context.Context }
 
-func (g intelPCS) Get(url string) (map[string][]string, []byte, error) {
-	reply, err := intelPCSEndpoint.Call(g.ctx, upstream.Request{Method: http.MethodGet, Path: url, Header: acceptAny}, maxCollateralLen)
+func (g vendorCollateral) Get(url string) (map[string][]string, []byte, error) {
+	reply, err := vendorEndpoint.Call(g.ctx, upstream.Request{Method: http.MethodGet, Path: url, Header: acceptAny}, maxCollateralLen)
 	switch {
 	case err != nil:
 		return nil, nil, fmt.Errorf("collateral %s: %w", url, err)

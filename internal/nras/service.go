@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	attestPath          = "/v3/attest/gpu"
+	attestPath          = "/v4/attest/gpu"
 	jwksPath            = "/.well-known/jwks.json"
 	maxBodyLen          = 4 << 20
 	jwksRefetchInterval = time.Minute

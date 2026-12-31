@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"morse/backend/internal/enum"
 	"morse/backend/internal/frameconsent"
@@ -50,6 +51,7 @@ type VideoRequest struct {
 	refs   []string
 	unread []string
 	frames []frameconsent.Digest
+	drawn  []picture
 }
 
 func (r VideoRequest) ModelName() string  { return r.Model }
@@ -94,18 +96,22 @@ func ParseVideoRequest(body io.Reader) (*VideoRequest, error) {
 	case len(wire.ReferenceImages) > 0 && req.first != "":
 		return nil, strictjson.Invalid("reference_images can't be sent with image or last_image: a clip starts from frames or from reference pictures, not both.")
 	}
-	for i, frame := range []*string{&req.first, &req.last} {
-		if *frame == "" {
+	for _, sent := range []struct {
+		field string
+		frame *string
+	}{{"image", &req.first}, {"last_image", &req.last}} {
+		if *sent.frame == "" {
 			continue
 		}
-		canonical, data, err := inlineImage(*frame)
+		canonical, data, err := inlineImage(*sent.frame)
 		if err != nil {
 			return nil, err
 		}
-		*frame = canonical.String()
+		*sent.frame = canonical.String()
 		req.frames = append(req.frames, frameconsent.Of(data))
-		if i == 0 && req.AspectRatio == "" {
-			req.AspectRatio = closestOf(VideoAspectRatios, dimsOf(data))
+		req.drawn = append(req.drawn, picture{field: sent.field, Dims: dimsOf(data), bytes: len(data)})
+		if req.AspectRatio == "" {
+			req.AspectRatio = closestOf(VideoAspectRatios, req.drawn[0].Dims)
 		}
 	}
 	if len(wire.ReferenceImages) > MostReferencePictures {
@@ -130,7 +136,10 @@ type VideoSpec struct {
 	FirstFrameRequired  bool
 	MaxReferenceImages  int
 	ReferenceMaxSeconds int
+	MinPromptRunes      int
 	MaxPromptRunes      int
+	FrameLimits         PictureLimits
+	ReferenceLimits     PictureLimits
 }
 
 func (s VideoSpec) Spec() VideoSpec { return s }
@@ -164,14 +173,66 @@ func (s VideoSpec) ResolveVideo(r VideoRequest) (VideoRequest, error) {
 	case len(r.unread) > 0 && s.ReferenceMaxSeconds > 0 && r.Seconds > s.ReferenceMaxSeconds:
 		return VideoRequest{}, strictjson.Invalid(fmt.Sprintf("seconds must be at most %d with reference_images for this model.", s.ReferenceMaxSeconds))
 	}
-	return r.readReferences()
+	if err := s.refusedPrompt(r.prompt); err != nil {
+		return VideoRequest{}, err
+	}
+	for _, frame := range r.drawn {
+		if err := s.FrameLimits.refused(frame); err != nil {
+			return VideoRequest{}, err
+		}
+	}
+	return r.readReferences(s.ReferenceLimits)
+}
+
+func (s VideoSpec) refusedPrompt(prompt string) error {
+	runes := utf8.RuneCountInString(prompt)
+	switch {
+	case runes < s.MinPromptRunes:
+		return strictjson.Invalid(fmt.Sprintf("prompt must be at least %d characters for this model.", s.MinPromptRunes))
+	case s.MaxPromptRunes > 0 && runes > s.MaxPromptRunes:
+		return strictjson.Invalid(fmt.Sprintf("prompt must be at most %d characters for this model.", s.MaxPromptRunes))
+	}
+	return nil
+}
+
+type picture struct {
+	field string
+	Dims
+	bytes int
+}
+
+type PictureLimits struct {
+	MinSide         int `json:"min_side,omitempty"`
+	MaxSide         int `json:"max_side,omitempty"`
+	MaxRatioPercent int `json:"max_ratio_percent,omitempty"`
+	MaxBytes        int `json:"max_bytes,omitempty"`
+}
+
+func (l PictureLimits) refused(p picture) error {
+	long, short := max(p.Width, p.Height), min(p.Width, p.Height)
+	switch {
+	case l.MaxBytes > 0 && p.bytes > l.MaxBytes:
+		return strictjson.Invalid(fmt.Sprintf("%s must be at most %d bytes for this model.", p.field, l.MaxBytes))
+	case p.Dims == Dims{}:
+		return nil
+	case short < l.MinSide:
+		return strictjson.Invalid(fmt.Sprintf("%s must be at least %d pixels on each side for this model.", p.field, l.MinSide))
+	case l.MaxSide > 0 && long > l.MaxSide:
+		return strictjson.Invalid(fmt.Sprintf("%s must be at most %d pixels on each side for this model.", p.field, l.MaxSide))
+	case l.MaxRatioPercent > 0 && 100*long > l.MaxRatioPercent*short:
+		return strictjson.Invalid(fmt.Sprintf("%s must have a long side at most %g times its short side for this model.", p.field, float64(l.MaxRatioPercent)/100))
+	}
+	return nil
 }
 
 // why: the pictures are decoded and hashed only once the model has accepted how many there are, so a request it would refuse costs no image work.
-func (r VideoRequest) readReferences() (VideoRequest, error) {
+func (r VideoRequest) readReferences(limits PictureLimits) (VideoRequest, error) {
 	for _, ref := range r.unread {
 		canonical, data, err := inlineImage(ref)
 		if err != nil {
+			return VideoRequest{}, err
+		}
+		if err := limits.refused(picture{field: "reference_images", Dims: dimsOf(data), bytes: len(data)}); err != nil {
 			return VideoRequest{}, err
 		}
 		r.refs = append(slices.Clone(r.refs), canonical.String())
@@ -185,6 +246,8 @@ type Submission struct {
 	Deadline  time.Time
 	UploadURL string
 	Filtered  bool
+	RefSlots  []RefSlot
+	SealRef   RefSealer
 }
 
 type Submitted struct{ VendorID string }

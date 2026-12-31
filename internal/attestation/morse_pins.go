@@ -18,14 +18,29 @@ import (
 //go:embed morse_hosts_pins.json
 var embeddedMorseHostsPins []byte
 
-type MorsePinsDocument struct {
-	SchemaVersion int              `json:"schema_version"`
-	TestValues    bool             `json:"test_values,omitempty"`
-	MinGPUs       int              `json:"min_gpus"`
-	Images        []MorseBootPin   `json:"images"`
-	LaunchFiles   []MorseLaunchPin `json:"launch_files"`
-	BootDigests   []string         `json:"boot_digests"`
-	ModelDigests  []string         `json:"model_digests"`
+const (
+	morsePinsUntagged = 2
+	morsePinsTagged   = 3
+)
+
+type morsePinsDocument struct {
+	SchemaVersion int               `json:"schema_version"`
+	TestValues    bool              `json:"test_values,omitempty"`
+	MinGPUs       int               `json:"min_gpus"`
+	Images        []json.RawMessage `json:"images"`
+	LaunchFiles   []MorseLaunchPin  `json:"launch_files"`
+	BootDigests   []string          `json:"boot_digests"`
+	ModelDigests  []string          `json:"model_digests"`
+}
+
+type taggedMorseBootPin struct {
+	Platform string `json:"platform"`
+	MorseBootPin
+}
+
+type taggedMorseSNPPin struct {
+	Platform string `json:"platform"`
+	MorseSNPPin
 }
 
 type MorseHostsSet struct {
@@ -55,29 +70,16 @@ func ParseMorsePinsJSON(raw []byte) (MorsePins, error) {
 	if err := strictjson.UniqueKeys(raw); err != nil {
 		return MorsePins{}, fmt.Errorf("morse pins: %w", err)
 	}
-	var doc MorsePinsDocument
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&doc); err != nil {
+	var doc morsePinsDocument
+	if err := decodeStrict(raw, &doc); err != nil {
 		return MorsePins{}, fmt.Errorf("morse pins: %w", err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return MorsePins{}, errors.New("morse pins: trailing data after JSON object")
-	}
-	if doc.SchemaVersion != 2 {
-		return MorsePins{}, fmt.Errorf("morse pins: unsupported schema_version %d", doc.SchemaVersion)
 	}
 	if doc.MinGPUs < 1 {
 		return MorsePins{}, errors.New("morse pins: min_gpus must be at least 1")
 	}
-	if len(doc.Images) == 0 {
-		return MorsePins{}, errors.New("morse pins: images must not be empty")
-	}
-	for _, img := range doc.Images {
-		if !img.complete() {
-			return MorsePins{}, fmt.Errorf("morse pins: image %q has incomplete boot registers", img.Name)
-		}
+	images, err := parseMorseImagePins(doc.SchemaVersion, doc.Images)
+	if err != nil {
+		return MorsePins{}, fmt.Errorf("morse pins: %w", err)
 	}
 	if err := checkLaunchPins(doc.LaunchFiles); err != nil {
 		return MorsePins{}, err
@@ -92,11 +94,70 @@ func ParseMorsePinsJSON(raw []byte) (MorsePins, error) {
 	}
 	return MorsePins{
 		HostKind:     PinnedConfOSHosts{LaunchFiles: slices.Clone(doc.LaunchFiles)},
-		Images:       slices.Clone(doc.Images),
+		Images:       images,
 		BootDigests:  bootDigests,
 		ModelDigests: modelDigests,
 		MinGPUs:      doc.MinGPUs,
 	}, nil
+}
+
+func decodeStrict(raw []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("trailing data after JSON object")
+	}
+	return nil
+}
+
+func parseMorseImagePins(schema int, raws []json.RawMessage) ([]MorseImagePin, error) {
+	if schema != morsePinsUntagged && schema != morsePinsTagged {
+		return nil, fmt.Errorf("unsupported schema_version %d", schema)
+	}
+	if len(raws) == 0 {
+		return nil, errors.New("images must not be empty")
+	}
+	images := make([]MorseImagePin, 0, len(raws))
+	for i, raw := range raws {
+		image, err := parseMorseImagePin(schema, raw)
+		if err != nil {
+			return nil, fmt.Errorf("images[%d]: %w", i, err)
+		}
+		if !image.complete() {
+			return nil, fmt.Errorf("image %q is incomplete", image.ImageName())
+		}
+		images = append(images, image)
+	}
+	return images, nil
+}
+
+func parseMorseImagePin(schema int, raw json.RawMessage) (MorseImagePin, error) {
+	if schema == morsePinsUntagged {
+		var pin MorseBootPin
+		err := decodeStrict(raw, &pin)
+		return pin, err
+	}
+	var tag struct {
+		Platform string `json:"platform"`
+	}
+	if err := json.Unmarshal(raw, &tag); err != nil {
+		return nil, err
+	}
+	switch tag.Platform {
+	case "tdx":
+		var pin taggedMorseBootPin
+		err := decodeStrict(raw, &pin)
+		return pin.MorseBootPin, err
+	case "snp":
+		var pin taggedMorseSNPPin
+		err := decodeStrict(raw, &pin)
+		return pin.MorseSNPPin, err
+	default:
+		return nil, fmt.Errorf("platform %q is neither tdx nor snp", tag.Platform)
+	}
 }
 
 func checkLaunchPins(pins []MorseLaunchPin) error {
@@ -138,7 +199,7 @@ func parseSHA256List(field string, items []string) ([][sha256.Size]byte, error) 
 func (p MorsePins) Lists(field, value string) bool {
 	switch field {
 	case "images":
-		return slices.ContainsFunc(p.Images, func(i MorseBootPin) bool { return i.Name == value })
+		return slices.ContainsFunc(p.Images, func(i MorseImagePin) bool { return i.ImageName() == value })
 	case "boot_digests":
 		return containsHexDigest(p.BootDigests, value)
 	case "model_digests":

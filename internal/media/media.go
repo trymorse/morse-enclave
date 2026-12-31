@@ -64,6 +64,8 @@ type ImageRequest struct {
 	Quality       string
 	Seed          *int64
 	Filtered      bool
+	RefSlots      []RefSlot
+	SealRef       RefSealer
 	prompt        string
 	images        []dataurl.URL
 	dims          []Dims
@@ -436,7 +438,16 @@ func (i Image) DataURL() string {
 type Images struct {
 	List    []Image
 	Cost    money.Reported
+	Undrawn money.Reported
 	Refused string
+}
+
+func (out *Images) Add(try Images) {
+	out.List = append(out.List, try.List...)
+	out.Cost = out.Cost.Add(try.Cost)
+	if len(try.List) == 0 {
+		out.Undrawn = out.Undrawn.Add(try.Cost)
+	}
 }
 
 const (
@@ -448,6 +459,7 @@ var ErrNoImages = errors.New("media: the generation finished without an image")
 
 type EmptyReply struct {
 	Host, Reason string
+	NamesBlock   bool
 	Err          error
 }
 

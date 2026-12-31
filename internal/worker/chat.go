@@ -656,15 +656,14 @@ func (o *openedChat) try(ctx context.Context, w *InProcess, a attempt, g ChatGra
 	if isRefusal && m.Health.Outcome == health.ContextOverflow {
 		m.Health.Window = refused.Window
 	}
-	m.Health.QuotaRefused = isRefusal && m.Health.Outcome == health.UpstreamUnavailable && refused.QuotaRefused()
 	m.Health.EndpointGone = isRefusal && m.Health.Outcome == health.UpstreamUnavailable && errors.Is(refused, apierr.ErrEndpointGone)
 	if chunk, ok := errors.AsType[chat.ErrorChunk](got.callErr); ok {
 		w.reports.UpstreamErrorChunk(a.call.Model, chunk.Code)
 		m.Health.RequestRefused = m.Health.Outcome == health.UpstreamError && chunk.RefusesRequest()
 	}
 	classifySchemaOverload(ctx, got.callErr, &m.Health)
-	if isRefusal && vendorFaults[m.Health.Recorded()] {
-		reportVendorRefused(w.reports, string(a.route.model), refused.Host, refused.Status, refused.PlainCode, usedKey())
+	if isRefusal && (vendorFaults[m.Health.Recorded()] || o.tellsDeclined(refused)) {
+		w.reports.VendorRefused(VendorRefusal{Model: string(a.route.model), Host: refused.Host, Status: refused.Status, Code: refused.PlainCode, Sentence: refused.Sentence, KeyEnv: usedKey()})
 	}
 	if m.Health.Outcome == health.Unreachable || m.Health.Outcome == health.Stalled {
 		reportVendorUnanswered(w.reports, string(a.route.model), string(a.route.endpoint), m.Health.Outcome, !errors.Is(got.callErr, upstream.ErrNotSent), usedKey())

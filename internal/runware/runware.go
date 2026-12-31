@@ -66,7 +66,7 @@ func send(ctx context.Context, vendor upstream.Endpoint, task any, limit int64) 
 	case json.Unmarshal(resp.Body, &r) != nil && resp.Status/100 == 2:
 		return reply{}, upstream.ErrMalformed
 	case len(r.Errors) > 0 || resp.Status/100 != 2:
-		return r, upstream.Refused{Status: resp.Status, Err: failure(resp.Status, r.Errors), PlainCode: plainCode(r.Errors)}
+		return r, upstream.Refused{Status: resp.Status, Err: failure(resp.Status, r.Errors), PlainCode: plainCode(r.Errors), Host: vendor.Host()}
 	}
 	return r, nil
 }
@@ -98,6 +98,8 @@ func failure(status int, errs []vendorError) apierr.Error {
 	switch {
 	case moderated(errs):
 		return apierr.ErrContentFilter
+	case upstream.Refused{Status: status, PlainCode: plainCode(errs)}.QuotaRefused():
+		return apierr.ErrUpstreamUnavailable
 	case status/100 == 2:
 		return apierr.ErrUpstream
 	}

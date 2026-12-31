@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/attested"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
@@ -26,6 +27,7 @@ import (
 
 type InProcess struct {
 	phalaPinsRequired   bool
+	inEnclave           bool
 	oneAttempt          bool
 	cutRecord           func(CutEvent)
 	chats               map[string]chatName
@@ -80,7 +82,7 @@ type Reporter interface {
 	UnknownReplyField(model, field string)
 	Failed(route string, err error)
 	LookupBusy(service string)
-	VendorRefused(model, host string, status int, code string)
+	VendorRefused(VendorRefusal)
 	VendorUnanswered(model, endpoint string, outcome health.Outcome, sent bool)
 	UpstreamErrorChunk(model string, code chat.ErrorCode)
 	MidstreamBreak(model, host string, reason health.MidstreamReason)
@@ -89,19 +91,17 @@ type Reporter interface {
 	LinkRefused(model string, at health.Link)
 }
 
-type KeyEnvReporter interface {
-	VendorRefusedKey(model, host string, status int, code, keyEnv string)
-	VendorUnansweredKey(model, endpoint string, outcome health.Outcome, sent bool, keyEnv string)
+type VendorRefusal struct {
+	Model    string
+	Host     string
+	Status   int
+	Code     string
+	Sentence apierr.RefusalSentence
+	KeyEnv   string
 }
 
-func reportVendorRefused(r Reporter, model, host string, status int, code, keyEnv string) {
-	if keyEnv != "" {
-		if kr, ok := r.(KeyEnvReporter); ok {
-			kr.VendorRefusedKey(model, host, status, code, keyEnv)
-			return
-		}
-	}
-	r.VendorRefused(model, host, status, code)
+type KeyEnvReporter interface {
+	VendorUnansweredKey(model, endpoint string, outcome health.Outcome, sent bool, keyEnv string)
 }
 
 func reportVendorUnanswered(r Reporter, model, endpoint string, outcome health.Outcome, sent bool, keyEnv string) {
@@ -119,7 +119,7 @@ type NopReporter struct{}
 func (NopReporter) UnknownReplyField(string, string)                      {}
 func (NopReporter) Failed(string, error)                                  {}
 func (NopReporter) LookupBusy(string)                                     {}
-func (NopReporter) VendorRefused(string, string, int, string)             {}
+func (NopReporter) VendorRefused(VendorRefusal)                           {}
 func (NopReporter) VendorUnanswered(string, string, health.Outcome, bool) {}
 func (NopReporter) UpstreamErrorChunk(string, chat.ErrorCode)             {}
 func (NopReporter) MidstreamBreak(string, string, health.MidstreamReason) {}
@@ -149,6 +149,7 @@ type Config struct {
 	PrivacyVeil         *PrivacyVeil
 	PromptCheck         *PromptCheck
 	Clips               *SealedClips
+	InEnclave           bool
 	PhalaPinsRequired   bool
 	OneAttempt          bool
 	CutRecord           func(CutEvent)
@@ -179,7 +180,7 @@ func NewInProcess(cfg Config) (*InProcess, error) {
 		searches: map[string]web.Searcher{}, sealedSearches: map[string]bool{}, fetches: map[string]web.Fetcher{}, researchers: map[string]research.Researcher{}, transcribers: map[string]transcriber{},
 		speakers:  map[string]speech.Speaker{},
 		endpoints: map[string]catalog.EndpointID{},
-		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, takeMorseHostEvents: cfg.TakeMorseHostEvents, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, routesDigest: cfg.RoutesDigest, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, clipPlaces: newClipPlaces(), screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt, cutRecord: cfg.CutRecord,
+		lookup:    cfg.Lookup, plugins: cfg.Plugins, reports: cfg.Reports, unpinned: cfg.Unpinned, takeMorseHostEvents: cfg.TakeMorseHostEvents, vendorPins: cfg.VendorPins, vendorPinsMode: cfg.VendorPinsMode, routesData: cfg.RoutesData, routesDigest: cfg.RoutesDigest, privacyVeil: cfg.PrivacyVeil, promptCheck: cfg.PromptCheck, clipPlaces: newClipPlaces(), screened: map[string]Screened{}, instance: rand.Text(), clips: cfg.Clips, inEnclave: cfg.InEnclave, phalaPinsRequired: cfg.PhalaPinsRequired, oneAttempt: cfg.OneAttempt, cutRecord: cfg.CutRecord,
 		now: cfg.Now, keepaliveEvery: cmp.Or(cfg.Keepalive, keepalive), videoSubmit: cmp.Or(cfg.VideoSubmit, videoSubmitTimeout), proofBudget: cmp.Or(cfg.ProofBudget, proofBudget), retryAloneWait: cmp.Or(cfg.RetryAloneWait, aloneRetryWait), opened: map[Handle]*entry{},
 		tiers: map[string]catalog.Tier{}, runs: map[Handle]*taskRun{}, taskLife: taskrun.RunLife,
 	}

@@ -55,12 +55,17 @@ type Verdict struct {
 }
 
 //go:embed nvidia_gpu_intermediate_004.pem
-var nvidiaIntermediatePEM []byte
+var nvidiaIntermediate004PEM []byte
+
+//go:embed nvidia_gpu_intermediate_005.pem
+var nvidiaIntermediate005PEM []byte
 
 var roots = sync.OnceValue(func() *x509.CertPool {
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(nvidiaIntermediatePEM) {
-		panic("nras: embedded NVIDIA GPU intermediate does not parse")
+	for _, pinned := range [][]byte{nvidiaIntermediate004PEM, nvidiaIntermediate005PEM} {
+		if !pool.AppendCertsFromPEM(pinned) {
+			panic("nras: an embedded NVIDIA GPU intermediate does not parse")
+		}
 	}
 	return pool
 })

@@ -7,6 +7,12 @@ import (
 	"morse/backend/internal/catalog"
 )
 
+// why: a browser cannot fetch from AMD's site, which allows no cross-origin reads, so the reply carries both files.
+type AMDCollateral struct {
+	VCEK []byte `json:"vcek"`
+	CRL  []byte `json:"crl"`
+}
+
 func (a Attestation) Reply(public string, tier catalog.Tier, speaks *Scheme, protocols, instances []string) []byte {
 	var out bytes.Buffer
 	out.WriteString(`{"object":"attestation","model":`)
@@ -31,6 +37,11 @@ func (a Attestation) Reply(public string, tier catalog.Tier, speaks *Scheme, pro
 	if a.GPUVerdicts != nil {
 		out.WriteString(`,"gpu_verdicts":`)
 		out.Write(a.GPUVerdicts)
+	}
+	if a.AMDCollateral != nil {
+		out.WriteString(`,"amd_collateral":`)
+		collateral, _ := json.Marshal(a.AMDCollateral)
+		out.Write(collateral)
 	}
 	if a.VendorPins != nil {
 		out.WriteString(`,"vendor_pins":`)

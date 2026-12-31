@@ -212,8 +212,7 @@ func (p *Images) GenerateImagesUntil(ctx context.Context, left <-chan struct{}, 
 	var out media.Images
 	var final, retried error
 	for _, r := range runs {
-		out.List = append(out.List, r.out.List...)
-		out.Cost = out.Cost.Add(r.out.Cost)
+		out.Add(r.out)
 		if r.final {
 			final = cmp.Or(final, r.err)
 		} else {

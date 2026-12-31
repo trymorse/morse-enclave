@@ -215,8 +215,8 @@ func until(ctx context.Context, deadline time.Time) (context.Context, context.Ca
 	return context.WithDeadline(ctx, deadline)
 }
 
-// why: WireVersion moves with every field a relay or a worker must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool. 10 is the StoreBuild of the media, job and video read grants, which an older worker would drop and then show a store app pictures nobody read. 11 is ChatAdmission.Enveloped, which an older relay would drop and then cap a NEAR version 4 bill at its claimed hold. 12 is the opening's Serves, which an older worker would drop and then mark a sealed body used that the relay must pass on whole.
-const WireVersion = 12
+// why: WireVersion moves with every field a relay or a worker must act on; 7 is ChatAdmission.CreditsOnly, which an older relay would drop and then fund from the included use. The worker refuses a credits-only opening whose relay does not state it. 8 is ChatAdmission.LastResort, which an older relay would grant in any order, sending a chat without its setting while a host that takes it was free. 9 is ChatAdmission.PodExcludedBy, which an older relay would drop and then fund a pod-excluding Ultra call from Ultra's included pool. 10 is the StoreBuild of the media, job and video read grants, which an older worker would drop and then show a store app pictures nobody read. 11 is ChatAdmission.Enveloped, which an older relay would drop and then cap a NEAR version 4 bill at its claimed hold. 12 is the opening's Serves, which an older worker would drop and then mark a sealed body used that the relay must pass on whole. 13 is the RefSlots of MediaGrant and JobGrant, which an older worker would drop and then refuse SpicyAPI reference uploads.
+const WireVersion = 13
 
 const headerWire = "X-Worker-Wire"
 
@@ -256,10 +256,12 @@ func attestRequest(v Vendor, nonce string, f Format) evidenceRequest {
 
 // A report crosses as bytes, not as JSON, so the client gets the gateway's exact bytes back.
 type attestationWire struct {
-	Report      []byte           `json:"report"`
-	BindModel   string           `json:"bind_model"`
-	GPUVerdicts []byte           `json:"gpu_verdicts,omitempty"`
-	VendorPins  *chat.VendorPins `json:"vendor_pins,omitempty"`
+	Report      []byte `json:"report"`
+	BindModel   string `json:"bind_model"`
+	GPUVerdicts []byte `json:"gpu_verdicts,omitempty"`
+	// why: no WireVersion bump: a worker from before this field leaves it out, and a client then refuses the AMD host.
+	AMDCollateral *chat.AMDCollateral `json:"amd_collateral,omitempty"`
+	VendorPins    *chat.VendorPins    `json:"vendor_pins,omitempty"`
 }
 
 type sessionsWire struct {
