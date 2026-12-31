@@ -3981,29 +3981,6 @@
           ],
           "tier": "private",
           "upstream_model": "zai-org/GLM-4.6"
-        },
-        {
-          "id": "novita",
-          "unnamed": true,
-          "api_key_env": "NOVITA_API_KEY",
-          "base_url": "https://api.novita.ai/openai",
-          "context_tokens": 204800,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "max_output_tokens": 131072,
-          "openrouter_id": "z-ai/glm-4.6",
-          "provider": "novita",
-          "provider_name": "novita",
-          "quantization": "bf16",
-          "response_formats": [
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "top_k"
-          ],
-          "tier": "private",
-          "upstream_model": "zai-org/glm-4.6"
         }
       ]
     },
@@ -5117,32 +5094,7 @@
       "uncensored": false,
       "endpoints": [
         {
-          "id": "novita",
-          "api_key_env": "NOVITA_API_KEY",
-          "base_url": "https://api.novita.ai/openai",
-          "context_tokens": 262144,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "pro"
-          },
-          "max_output_tokens": 262144,
-          "openrouter_id": "moonshotai/kimi-k2.6",
-          "provider": "novita",
-          "provider_name": "novita",
-          "quantization": "unknown",
-          "refuses_forced_tool_choice": true,
-          "response_formats": [
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "thinking_off_switch": true,
-          "tier": "private",
-          "upstream_model": "moonshotai/kimi-k2.6"
-        },
-        {
           "id": "deepinfra",
-          "unnamed": true,
           "api_key_env": "DEEPINFRA_API_KEY",
           "base_url": "https://api.deepinfra.com",
           "context_tokens": 262144,
@@ -11289,7 +11241,7 @@
     {
       "name": "kimi-k2.6",
       "model": "moonshotai/kimi-k2.6",
-      "endpoint": "novita"
+      "endpoint": "deepinfra"
     },
     {
       "name": "deepseek-v4-flash-0731",
