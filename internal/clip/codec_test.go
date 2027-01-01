@@ -465,8 +465,12 @@ func assertServeRefStoreErrors(t *testing.T, mux *http.ServeMux, tok string, sea
 	*storeBody = append([]byte(nil), sealed...)
 	(*storeBody)[len(*storeBody)-1] ^= 0xff
 	rCorruptTail := httptest.NewRecorder()
-	mux.ServeHTTP(rCorruptTail, httptest.NewRequest(http.MethodGet, RefPath+tok, nil))
-	if rCorruptTail.Body.Len() >= len(plain) || *lastOutcome != StoreFailed {
-		t.Errorf("corrupted tail segment = %d bytes (%s), want truncated body and store_failed", rCorruptTail.Body.Len(), *lastOutcome)
+	ended := func() (ended error) {
+		defer func() { ended, _ = recover().(error) }()
+		mux.ServeHTTP(rCorruptTail, httptest.NewRequest(http.MethodGet, RefPath+tok, nil))
+		return nil
+	}()
+	if !errors.Is(ended, http.ErrAbortHandler) || rCorruptTail.Body.Len() >= len(plain) || *lastOutcome != StoreFailed {
+		t.Errorf("corrupted tail segment ended with %v after %d bytes (%s), want the reply aborted, short and store_failed", ended, rCorruptTail.Body.Len(), *lastOutcome)
 	}
 }

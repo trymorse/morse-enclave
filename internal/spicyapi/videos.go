@@ -19,7 +19,11 @@ import (
 	"morse/backend/internal/uuid"
 )
 
-const expired = "expired"
+const (
+	expired = "expired"
+	// why: the enclave pulls, seals to VIDEO_STORE_URL, and purges each video on completion, so 1 hour is a hard backstop.
+	videoRetention = time.Hour
+)
 
 type videoModel struct {
 	media.VideoSpec
@@ -149,8 +153,9 @@ type videoInput struct {
 	EnableThinking        *bool  `json:"enable_thinking,omitempty"`
 }
 
-// why: a video runs for minutes, past createTask's longest wait, so the task is created without one, and spicyapi.ai
-// keeps it until a few minutes after Morse would have dropped it (https://docs.spicyapi.ai/docs/tasks#wait).
+// why: a video runs for minutes, past createTask's longest wait, so the task is created without one, and spicyapi.ai's
+// X-Spicy-Retention is set to 1 hour as a hard backstop while the enclave pulls, seals, and purges on completion
+// (https://docs.spicyapi.ai/docs/tasks#wait).
 func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, s media.Submission) (media.Submitted, error) {
 	in := videoInput{
 		Prompt: req.Prompt(), Resolution: req.Resolution, AspectRatio: req.AspectRatio, DurationSeconds: req.Seconds,
@@ -185,7 +190,7 @@ func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, s med
 			in.LastImageURL = uris[1]
 		}
 	}
-	rec, err := p.create(ctx, task{Model: model, Input: in}, uuid.Format(uuid.New()), 0, media.VendorKeep)
+	rec, err := p.create(ctx, task{Model: model, Input: in}, uuid.Format(uuid.New()), 0, videoRetention)
 	if err != nil {
 		return media.Submitted{}, err
 	}
@@ -252,8 +257,8 @@ func (p *Videos) result(rec record) (link, why string, at health.Link) {
 	return "", why, at
 }
 
-// why: a result link lasts about 20 minutes and Morse keeps a video for a day, so each download reads the task
-// again for a fresh link (https://docs.spicyapi.ai/docs/tasks#deadlines).
+// why: a result link lasts about 20 minutes, so the enclave's post-completion pull (and any pre-sealing job's direct
+// download) reads the task again for a fresh link (https://docs.spicyapi.ai/docs/tasks#deadlines).
 func (p *Videos) OpenVideo(ctx context.Context, out media.Output) (io.ReadCloser, int64, error) {
 	rec, err := p.record(ctx, out.VendorID)
 	if err != nil {

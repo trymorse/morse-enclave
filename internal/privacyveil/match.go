@@ -38,7 +38,7 @@ func newMatcher(keys []key) *matcher {
 		case k.text == "":
 		case k.how == byFold:
 			m.folded.add(k)
-		case k.how == byDigits:
+		case k.how == byDigits || isLongNumber(k.text):
 			m.digits.add(k.text, k.entity)
 		default:
 			m.exact.add(k)
@@ -80,6 +80,14 @@ func edgesOf(numbers []match) edges {
 		e.starts[n.start], e.ends[n.end] = true, true
 	}
 	return e
+}
+
+func (e edges) at(place int) bool { return e.starts[place] || e.ends[place] }
+
+func (e edges) opensNumber(r *view, at int) bool { return r.opensNumber(at) || e.at(at) }
+
+func (e edges) standsAlone(r *view, start, end int) bool {
+	return e.opensNumber(r, start) && (r.closesNumber(end) || e.at(end))
 }
 
 func appendBounded(found []match, r *view, numbers edges, h hit) []match {
@@ -225,6 +233,20 @@ const (
 	maxSeparators = 3
 )
 
+const (
+	// why: a reply can write a digit right against a placeholder, and the number then comes back inside a longer one.
+	// Seven digits is the shortest phone number, and chance puts a given seven at one place in ten million. Fewer cannot
+	// be told from part of another number, as 5000 cannot in 50000.
+	minDigitsToldFromALongerNumber = 7
+	// why: a longer number is looked for at every digit, so one digit repeated for a whole chat would cost the square of
+	// its length.
+	maxDigitsInsideALongerNumber = longestJoined
+)
+
+func isLongNumber(text string) bool {
+	return len(text) >= minDigitsToldFromALongerNumber && onlyDigits(text) == text
+}
+
 type digitTrie struct {
 	next   [10]*digitTrie
 	entity int
@@ -245,25 +267,43 @@ func (t *digitTrie) add(digits string, entity int) {
 	}
 }
 
-// search finds each number whose digits are a value's, from a digit no digit stands before to one no digit follows,
-// whatever punctuation stands between them.
 func (t *digitTrie) search(r *view) []match {
+	found := t.numbers(r, edges{})
+	// why: a placeholder ends the number beside it, so a short number written against a long one has to be replaced with
+	// it or the last check refuses the chat.
+	if slices.ContainsFunc(found, func(n match) bool { return !r.opensNumber(n.start) || !r.closesNumber(n.end) }) {
+		found = t.numbers(r, edgesOf(found))
+	}
+	for i := range found {
+		found[i].start, found[i].end = r.source(found[i].start, found[i].end)
+	}
+	return found
+}
+
+func (t *digitTrie) numbers(r *view, cuts edges) []match {
 	var found []match
-	for start := 0; start < len(r.text); start++ {
-		if !isDigit(rune(r.text[start])) || !r.opensNumber(start) {
+	for start := range len(r.text) {
+		if !isDigit(rune(r.text[start])) {
 			continue
 		}
-		if best, ok := t.longest(r, start); ok {
-			best.start, best.end = r.source(best.start, best.end)
+		if best, ok := t.longest(r, start, cuts); ok {
 			found = append(found, best)
 		}
 	}
 	return found
 }
 
-func (t *digitTrie) longest(r *view, start int) (match, bool) {
-	n, run, best := t, 0, match{start: -1}
-	for i := start; i < len(r.text); i++ {
+func mostDigitsFrom(r *view, start int, cuts edges) int {
+	if cuts.opensNumber(r, start) {
+		return len(r.text) - start
+	}
+	return maxDigitsInsideALongerNumber
+}
+
+func (t *digitTrie) longest(r *view, start int, cuts edges) (match, bool) {
+	most := mostDigitsFrom(r, start, cuts)
+	n, run, digits, best := t, 0, 0, match{start: -1}
+	for i := start; i < len(r.text) && digits < most; i++ {
 		c := r.text[i]
 		if !isDigit(rune(c)) {
 			if run++; run > maxSeparators || !isSeparator(c) {
@@ -274,18 +314,22 @@ func (t *digitTrie) longest(r *view, start int) (match, bool) {
 		if n = n.next[c-'0']; n == nil {
 			break
 		}
-		run = 0
-		if n.ends && r.closesNumber(i+1) {
+		run, digits = 0, digits+1
+		if n.ends && (digits >= minDigitsToldFromALongerNumber || cuts.standsAlone(r, start, i+1)) {
 			best = match{start: start, end: i + 1, entity: n.entity}
 		}
 	}
 	if best.start < 0 {
 		return best, false
 	}
-	if best.start > 0 && r.text[best.start-1] == '(' && strings.Contains(r.text[best.start:best.end], ")") {
-		best.start--
+	return withOpeningBracket(r.text, best), true
+}
+
+func withOpeningBracket(text string, number match) match {
+	if number.start > 0 && text[number.start-1] == '(' && strings.Contains(text[number.start:number.end], ")") {
+		number.start--
 	}
-	return best, true
+	return number
 }
 
 func isSeparator(c byte) bool {

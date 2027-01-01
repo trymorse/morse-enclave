@@ -1,0 +1,56 @@
+[
+  {
+    "name": "a property's name is not a keyword",
+    "tools": "[{\"type\":\"function\",\"function\":{\"name\":\"act\",\"parameters\":{\"type\":\"object\",\"properties\":{\"minimum\":{\"type\":\"string\",\"maxLength\":9}}}}}]",
+    "count": 1,
+    "keywords": ["maxLength", "properties", "type"]
+  },
+  {
+    "name": "items is one schema or a list of them",
+    "tools": "[{\"function\":{\"parameters\":{\"items\":{\"title\":\"a\"}}}},{\"function\":{\"parameters\":{\"items\":[{\"format\":\"b\"}]}}}]",
+    "count": 2,
+    "keywords": ["format", "items", "title"]
+  },
+  {
+    "name": "a value is not a schema",
+    "tools": "[{\"function\":{\"parameters\":{\"enum\":[{\"title\":1}],\"const\":{\"title\":1},\"default\":{\"title\":1},\"examples\":[{\"title\":1}]}}}]",
+    "count": 1,
+    "keywords": ["const", "default", "enum", "examples"]
+  },
+  {
+    "name": "a keyword that holds the wrong kind of value",
+    "tools": "[{\"function\":{\"parameters\":{\"not\":true,\"properties\":[{\"title\":1}],\"anyOf\":{\"title\":1},\"$defs\":{\"d\":null}}}}]",
+    "count": 1,
+    "keywords": ["$defs", "anyOf", "not", "properties"]
+  },
+  {
+    "name": "a tool without parameters still counts",
+    "tools": "[null,3,{\"function\":null},{\"function\":{\"parameters\":null}},{\"function\":{\"parameters\":[{\"title\":1}]}},{\"function\":[{\"parameters\":{\"title\":1}}]}]",
+    "count": 6,
+    "keywords": []
+  },
+  {
+    "name": "parameters count only inside the function",
+    "tools": " [ { \"parameters\" : {\"title\":1}, \"x\" : {\"parameters\":{\"title\":1}} , \"function\" : { \"x\":{\"parameters\":{\"title\":1}}, \"parameters\" : { \"\\u0074ype\" : \"string\" } , \"strict\":true } } ] ",
+    "count": 1,
+    "keywords": ["type"]
+  },
+  {
+    "name": "tools that are not a list",
+    "tools": "{\"function\":{\"parameters\":{\"title\":1}}}",
+    "count": 0,
+    "keywords": []
+  },
+  {
+    "name": "a response format's schema",
+    "response_format": "{\"type\":\"json_schema\",\"schema\":{\"title\":1},\"json_schema\":{\"name\":\"out\",\"strict\":true,\"schema\":{\"type\":\"object\",\"$defs\":{\"d\":{\"pattern\":\"a\"}},\"oneOf\":[{\"$ref\":\"#/$defs/d\"}]}}}",
+    "count": 0,
+    "keywords": ["$defs", "$ref", "oneOf", "pattern", "type"]
+  },
+  {
+    "name": "a response format with no schema",
+    "response_format": "{\"type\":\"json_object\"}",
+    "count": 0,
+    "keywords": []
+  }
+]

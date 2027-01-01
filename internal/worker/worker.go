@@ -46,6 +46,7 @@ type Worker interface {
 	Submit(ctx context.Context, h Handle, g JobGrant, reply http.ResponseWriter, accepted func(media.Submitted)) Measured
 	Cut(h Handle, reason measure.Cut)
 	Poll(ctx context.Context, route, vendorID string) (jobs.Poll, error)
+	SealClip(ctx context.Context, route, ticket string) error
 	Discard(ctx context.Context, route, vendorID string) error
 	CheckCharacter(ctx context.Context, text string) (charactercheck.Scores, error)
 	Attestation(ctx context.Context) (Attested, error)

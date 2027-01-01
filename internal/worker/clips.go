@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -14,10 +15,20 @@ import (
 	"morse/backend/internal/uuid"
 )
 
+type ClipSealing uint8
+
+const (
+	ClipUnsealed ClipSealing = iota
+	ClipVendorUpload
+	ClipEnclavePull
+)
+
 type SealedClips struct {
 	Origin  clip.Origin
 	Store   clip.Store
 	Tickets clip.TicketKeys
+	Client  *http.Client
+	Now     func() time.Time
 }
 
 var errNoClipTickets = errors.New("worker: sealed clips need the fleet key their upload tickets are sealed under")
@@ -30,9 +41,12 @@ var (
 	errClipKeyRequired  = apierr.Invalid(http.StatusBadRequest, "clip_key_required", "This video is sealed under a key only the device that asked for it holds. Send that key, the clip_key its sealed POST /v1/videos reply carried, in the "+clip.KeyHeader+" header of a sealed request.")
 	errClipKeyInvalid   = apierr.Invalid(http.StatusBadRequest, "clip_key_invalid", "The video does not open under the key in the "+clip.KeyHeader+" header, which must be the clip_key its sealed POST /v1/videos reply carried.")
 	errClipUnopened     = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "video_unreadable", Message: "The stored video does not open under its key."}
+	errClipSealFailed   = apierr.Error{Status: http.StatusBadGateway, Type: "upstream_error", Code: "clip_seal_failed", Message: "The enclave could not seal and store the completed video."}
 )
 
 const clipPrefix = "video_"
+
+var missingSealedObject = []int{http.StatusNotFound}
 
 func clipName(id string) (string, bool) {
 	raw, prefixed := strings.CutPrefix(id, clipPrefix)
@@ -40,7 +54,9 @@ func clipName(id string) (string, bool) {
 	return clipPrefix + uuid.Format(u), prefixed && ok
 }
 
-func (w *InProcess) sealsClipsOf(route string) bool { return w.clips != nil && w.uploadsVideo[route] }
+func (w *InProcess) sealsClipsOf(route string) bool {
+	return w.clips != nil && w.clipSealing[route] != ClipUnsealed
+}
 
 func (w *InProcess) prepareRefSlots(slots []media.RefSlot, deadline time.Time) (media.RefSealer, error) {
 	if len(slots) == 0 {
@@ -78,17 +94,83 @@ func (w *InProcess) prepareRefSlots(slots []media.RefSlot, deadline time.Time) (
 	}, nil
 }
 
-func (s *SealedClips) uploadURL(g JobGrant) (string, clip.Key, error) {
+func (s *SealedClips) client() *http.Client {
+	if s.Client != nil {
+		return s.Client
+	}
+	return http.DefaultClient
+}
+
+func (s *SealedClips) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *SealedClips) ticketOf(g JobGrant) (clip.Ticket, *clip.TicketKey, error) {
 	name, ok := clipName(g.ID)
 	if !ok || !s.Store.Holds(g.UploadURL) {
-		return "", clip.Key{}, errClipStoreRefused
+		return clip.Ticket{}, nil, errClipStoreRefused
 	}
 	tickets, held := s.Tickets()
 	if !held {
-		return "", clip.Key{}, errClipTicketsHeld
+		return clip.Ticket{}, nil, errClipTicketsHeld
 	}
 	key := clip.NewKey()
-	return clip.Ticket{Key: key, Clip: name, Store: g.UploadURL, Deadline: g.Deadline}.URL(s.Origin, tickets), key, nil
+	return clip.Ticket{Key: key, Clip: name, Store: g.UploadURL, Deadline: g.Deadline}, tickets, nil
+}
+
+func (s *SealedClips) uploadURL(g JobGrant) (string, clip.Key, error) {
+	t, tickets, err := s.ticketOf(g)
+	if err != nil {
+		return "", clip.Key{}, err
+	}
+	return t.URL(s.Origin, tickets), t.Key, nil
+}
+
+func (s *SealedClips) openSealTicket(ticketStr string) (clip.Ticket, error) {
+	tickets, held := s.Tickets()
+	if !held {
+		return clip.Ticket{}, errClipTicketsHeld
+	}
+	t, err := clip.ParseTicket(tickets, ticketStr)
+	switch {
+	case errors.Is(err, clip.ErrTicketEpoch):
+		return clip.Ticket{}, errClipTicketsHeld
+	case err != nil, !s.Store.Holds(t.Store), t.VendorID == "":
+		return clip.Ticket{}, apierr.ErrInvalidRequest
+	case !s.now().Before(t.Deadline.Add(media.VideoUploadGrace)):
+		return clip.Ticket{}, ErrVideoExpired
+	}
+	return t, nil
+}
+
+func (s *SealedClips) storeTicket(ctx context.Context, t clip.Ticket, plain io.Reader, size int64) error {
+	if size < 0 {
+		buf, err := io.ReadAll(io.LimitReader(plain, clip.MaxClipBytes+1))
+		if err != nil {
+			return errClipSealFailed
+		}
+		if int64(len(buf)) > clip.MaxClipBytes {
+			return apierr.ErrRequestTooLarge
+		}
+		plain, size = bytes.NewReader(buf), int64(len(buf))
+	}
+	if size > clip.MaxClipBytes {
+		return apierr.ErrRequestTooLarge
+	}
+	if _, outcome := clip.StoreClip(ctx, s.client(), t, plain, size); outcome != clip.Stored {
+		return errClipSealFailed
+	}
+	return nil
+}
+
+func (s *SealedClips) openFromStore(ctx context.Context, storeURL string) (io.ReadCloser, int64, error) {
+	if !s.Store.Holds(storeURL) {
+		return nil, 0, errClipStoreRefused
+	}
+	return media.Stream(ctx, s.client(), storeURL, missingSealedObject)
 }
 
 func (s *SealedClips) open(id, sentKey string, sealed io.Reader, size int64) (io.Reader, int64, error) {

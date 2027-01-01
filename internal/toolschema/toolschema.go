@@ -62,9 +62,11 @@ type speller struct {
 	pointsIntoTuple bool
 	// why: unevaluatedProperties skips what additionalProperties already judged, so adding one would change its answer.
 	judgesUnevaluated bool
-	hasOldWords       bool
-	declaresOldDraft  bool
-	needsOldDraft     bool
+	// why: unevaluatedItems skips what items already judged in the same way.
+	judgesUnevaluatedItems bool
+	hasOldWords            bool
+	declaresOldDraft       bool
+	needsOldDraft          bool
 }
 
 // why: JSON Schema 2020-12 dropped these words, and a schema that names an older draft gives its other words that draft's
@@ -94,6 +96,9 @@ func (s *speller) surveyObject(node *object) {
 	}
 	if _, ok := node.values["unevaluatedProperties"]; ok {
 		s.judgesUnevaluated = true
+	}
+	if _, ok := node.values["unevaluatedItems"]; ok {
+		s.judgesUnevaluatedItems = true
 	}
 	if namesOldDraft(node) {
 		s.declaresOldDraft = true
@@ -141,64 +146,6 @@ var (
 	schemaMapKeys  = []string{"$defs", "definitions", "dependencies", "dependentSchemas", "patternProperties", "properties"}
 )
 
-const maxWalkDepth = 64
-
-func WalkToolsSchemas(raw []byte, visit func(keyword string)) int {
-	parsed, err := parse(raw)
-	if err != nil {
-		return 0
-	}
-	list, ok := parsed.([]any)
-	if !ok {
-		return 0
-	}
-	for _, item := range list {
-		if params := member(member(item, "function"), "parameters"); params != nil {
-			walkSchemaKeywords(params, 0, visit)
-		}
-	}
-	return len(list)
-}
-
-func WalkResponseFormatSchema(raw []byte, visit func(keyword string)) {
-	parsed, err := parse(raw)
-	if err != nil {
-		return
-	}
-	if schema := member(member(parsed, "json_schema"), "schema"); schema != nil {
-		walkSchemaKeywords(schema, 0, visit)
-	}
-}
-
-func walkSchemaKeywords(v any, depth int, visit func(keyword string)) {
-	if depth >= maxWalkDepth {
-		return
-	}
-	node, ok := v.(*object)
-	if !ok {
-		return
-	}
-	for _, name := range node.names {
-		visit(name)
-	}
-	for _, key := range schemaKeys {
-		walkSchemaKeywords(node.values[key], depth+1, visit)
-	}
-	for _, key := range schemaListKeys {
-		list, _ := node.values[key].([]any)
-		for _, child := range list {
-			walkSchemaKeywords(child, depth+1, visit)
-		}
-	}
-	for _, key := range schemaMapKeys {
-		if named, ok := node.values[key].(*object); ok {
-			for _, child := range named.values {
-				walkSchemaKeywords(child, depth+1, visit)
-			}
-		}
-	}
-}
-
 func (s *speller) schema(v any) {
 	node, ok := v.(*object)
 	if !ok {
@@ -213,6 +160,7 @@ func (s *speller) schema(v any) {
 	s.bound(node, lowerBound)
 	s.bound(node, upperBound)
 	s.minProperties(node)
+	s.minItems(node)
 	s.pattern(node)
 	s.children(node)
 }
@@ -325,8 +273,7 @@ func integersOnly(kind any) bool {
 // why: Relace refuses a minProperties the named properties cannot reach unless additionalProperties is written out, though
 // JSON Schema's default for it is true.
 func (s *speller) minProperties(node *object) {
-	least, ok := node.values["minProperties"].(json.Number)
-	if !ok || s.judgesUnevaluated || !takesObjects(node.values["type"]) {
+	if s.judgesUnevaluated || !takes(node.values["type"], "object") {
 		return
 	}
 	for _, key := range []string{"additionalProperties", "patternProperties", "propertyNames"} {
@@ -338,15 +285,35 @@ func (s *speller) minProperties(node *object) {
 	if properties, ok := node.values["properties"].(*object); ok {
 		named = len(properties.names)
 	}
-	if n, err := least.Float64(); err == nil && n > float64(named) {
+	if isMoreThan(node.values["minProperties"], named) {
 		node.set("additionalProperties", true)
 		s.changed = true
 	}
 }
 
-func takesObjects(kind any) bool {
+// why: Relace refuses a minItems the prefixItems cannot reach unless items is written out, though JSON Schema's default
+// for it allows anything (synthetic requests of 2026-12-31). It takes {} too, but the model then wrapped some lists in
+// a second list, which it never did with true.
+func (s *speller) minItems(node *object) {
+	if _, has := node.values["items"]; has || s.judgesUnevaluatedItems || !takes(node.values["type"], "array") {
+		return
+	}
+	placed, _ := node.values["prefixItems"].([]any)
+	if isMoreThan(node.values["minItems"], len(placed)) {
+		node.set("items", true)
+		s.changed = true
+	}
+}
+
+func isMoreThan(limit any, count int) bool {
+	least, _ := limit.(json.Number)
+	n, err := least.Float64()
+	return err == nil && n > float64(count)
+}
+
+func takes(kind any, name string) bool {
 	kinds, ok := kind.([]any)
-	return kind == nil || kind == "object" || ok && slices.Contains(kinds, "object")
+	return kind == nil || kind == name || ok && slices.Contains(kinds, any(name))
 }
 
 func (s *speller) pattern(node *object) {

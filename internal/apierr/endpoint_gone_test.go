@@ -7,7 +7,7 @@ import (
 )
 
 func TestVendor404ModelNotFoundIsEndpointGone(t *testing.T) {
-	t.Log("intent: a host 404 with type or code model_not_found maps to ErrEndpointGone while other 404s and non-404s do not")
+	t.Log("intent: a host 404 with type or code model_not_found, or top-level reason MODEL_NOT_FOUND (#4918), maps to ErrEndpointGone while other 404s and non-404s do not")
 	cases := []struct {
 		name   string
 		status int
@@ -31,6 +31,24 @@ func TestVendor404ModelNotFoundIsEndpointGone(t *testing.T) {
 			status: 404,
 			body:   `{"error":{"message":"The model 'foo' does not exist","type":"invalid_request_error","code":"model_not_found"}}`,
 			want:   apierr.ErrEndpointGone,
+		},
+		{
+			name:   "novita 404 with top-level reason MODEL_NOT_FOUND",
+			status: 404,
+			body:   `{"code":404,"reason":"MODEL_NOT_FOUND","message":"model not found","metadata":{"reason":"model: moonshotai/kimi-k2.6 not found"}}`,
+			want:   apierr.ErrEndpointGone,
+		},
+		{
+			name:   "novita 403 with reason MODEL_NOT_FOUND is not endpoint gone",
+			status: 403,
+			body:   `{"code":403,"reason":"MODEL_NOT_FOUND","message":"model not found","metadata":{"reason":"model: moonshotai/kimi-k2.6 not found"}}`,
+			want:   apierr.ErrUpstreamRefused,
+		},
+		{
+			name:   "404 with another top-level reason stays upstream_refused",
+			status: 404,
+			body:   `{"code":404,"reason":"NOT_FOUND","message":"not found"}`,
+			want:   apierr.ErrUpstreamRefused,
 		},
 		{
 			name:   "bare 404 stays upstream_refused",

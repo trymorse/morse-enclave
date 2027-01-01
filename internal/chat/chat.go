@@ -490,18 +490,18 @@ func ReplayingReasoningAs(msgs []Message, keys []string) []Message {
 	return out
 }
 
-// PromptTextBytes is the size of the text the model reads: every text part of every message, the assistant's
-// tool calls and the tool definitions. An image, file, audio or video part counts nothing, whatever it carries
-// inline, and neither does the JSON around the text.
+// why: a host writes the tool definitions and the response format's schema into the prompt, so both count with every
+// message's text and the assistant's tool calls. An image, file, audio or video part counts nothing, whatever it
+// carries inline, and neither does the JSON around the text.
 func (r *Request) PromptTextBytes() (int, error) {
+	n := len(r.fields["tools"]) + len(r.fields["response_format"])
 	if r.summary.valid {
-		return len(r.fields["tools"]) + r.summary.promptTextBytes, nil
+		return n + r.summary.promptTextBytes, nil
 	}
 	msgs, err := r.Messages()
 	if err != nil {
 		return 0, err
 	}
-	n := len(r.fields["tools"])
 	for _, m := range msgs {
 		n += len(m.ToolCalls()) + m.TextBytes() + len(m.ReplayedReasoning())
 	}

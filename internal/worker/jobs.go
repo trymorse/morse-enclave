@@ -91,14 +91,39 @@ func (o *openedVideo) start(ctx context.Context, w *InProcess, g JobGrant, queue
 	ctx, cancel := context.WithTimeout(ctx, w.videoSubmit)
 	defer cancel()
 	upload := g.UploadURL
+	var (
+		pullTicket clip.Ticket
+		pullKey    *clip.TicketKey
+	)
 	if w.sealsClipsOf(o.route) {
-		var key clip.Key
-		if upload, key, err = w.clips.uploadURL(g); err != nil {
+		var err error
+		switch w.clipSealing[o.route] {
+		case ClipVendorUpload:
+			var key clip.Key
+			upload, key, err = w.clips.uploadURL(g)
+			if err == nil {
+				queued.ClipKey = key.Encode()
+			}
+		case ClipEnclavePull:
+			upload = ""
+			pullTicket, pullKey, err = w.clips.ticketOf(g)
+		case ClipUnsealed:
+			panic("worker: sealsClipsOf returned true for ClipUnsealed")
+		}
+		if err != nil {
 			return media.Submitted{}, err
 		}
-		queued.ClipKey = key.Encode()
 	}
-	return o.generator.SubmitVideo(ctx, o.req, media.Submission{Deadline: g.Deadline, UploadURL: upload, Filtered: g.StoreBuild, RefSlots: g.RefSlots, SealRef: sealRef})
+	sub, err := o.generator.SubmitVideo(ctx, o.req, media.Submission{Deadline: g.Deadline, UploadURL: upload, Filtered: g.StoreBuild, RefSlots: g.RefSlots, SealRef: sealRef})
+	if err != nil {
+		return media.Submitted{}, err
+	}
+	if pullKey != nil {
+		pullTicket.VendorID = sub.VendorID
+		sub.SealTicket = pullTicket.Seal(pullKey)
+		queued.ClipKey = pullTicket.Key.Encode()
+	}
+	return sub, nil
 }
 
 // why: the relay reads the worker's log, and a sealed or direct reply hides from it that a vendor turned the request down.
@@ -237,17 +262,29 @@ func (w *InProcess) sendClip(ctx context.Context, rw *replyWriter, g VideoReadGr
 }
 
 func (w *InProcess) openClip(ctx context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) (openClip, *Measured) {
-	rc, size, err := w.videos[g.Route].OpenVideo(ctx, g.Output)
-	w.reportLinkRefused(g.Route, err)
+	sealing := w.clipSealing[g.Route]
+	fromSealedStore := w.clips != nil && sealing == ClipEnclavePull && g.Output.URL != ""
+	var (
+		rc   io.ReadCloser
+		size int64
+		err  error
+	)
+	if fromSealedStore {
+		rc, size, err = w.clips.openFromStore(ctx, g.Output.URL)
+	} else {
+		rc, size, err = w.videos[g.Route].OpenVideo(ctx, g.Output)
+		w.reportLinkRefused(g.Route, err)
+	}
 	switch {
 	case errors.Is(err, media.ErrVideoGone):
 		apierr.WriteError(rw, ErrVideoExpired)
 		return openClip{}, &Measured{Measurement: measure.Measurement{Outcome: measure.Rejected}, ResultRefused: health.WhyRefused(err)}
 	case err != nil:
-		apierr.WriteError(rw, apierr.ErrUpstream)
+		refusal, _ := apierr.Refusal(err, apierr.ErrUpstream)
+		apierr.WriteError(rw, refusal)
 		return openClip{}, &Measured{Measurement: measure.Measurement{Outcome: measure.Failed}}
 	}
-	if !w.sealsClipsOf(g.Route) {
+	if !fromSealedStore && (w.clips == nil || sealing != ClipVendorUpload) {
 		return openClip{rc, rc, size}, nil
 	}
 	body, size, err := w.clips.open(clip.id, clip.key, rc, size)

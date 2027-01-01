@@ -43,6 +43,7 @@ type Ticket struct {
 	Clip     string
 	Store    string
 	Deadline time.Time
+	VendorID string
 }
 
 type ticketWire struct {
@@ -50,6 +51,7 @@ type ticketWire struct {
 	Clip     string `json:"c"`
 	Store    string `json:"s"`
 	Deadline int64  `json:"d"`
+	VendorID string `json:"v,omitempty"`
 }
 
 type RefTicket struct {
@@ -119,9 +121,13 @@ func openTicketBytes(k *TicketKey, version byte, s string, errInvalid error) ([]
 	return plain, nil
 }
 
+func (t Ticket) Seal(k *TicketKey) string {
+	plain, _ := json.Marshal(ticketWire{Key: t.Key[:], Clip: t.Clip, Store: t.Store, Deadline: t.Deadline.Unix(), VendorID: t.VendorID})
+	return sealTicketBytes(k, ticketVersion, plain)
+}
+
 func (t Ticket) URL(origin Origin, k *TicketKey) string {
-	plain, _ := json.Marshal(ticketWire{Key: t.Key[:], Clip: t.Clip, Store: t.Store, Deadline: t.Deadline.Unix()})
-	return origin.String() + UploadPath + sealTicketBytes(k, ticketVersion, plain)
+	return origin.String() + UploadPath + t.Seal(k)
 }
 
 func ParseTicket(k *TicketKey, s string) (Ticket, error) {
@@ -135,7 +141,7 @@ func ParseTicket(k *TicketKey, s string) (Ticket, error) {
 	if dec.Decode(&w) != nil || dec.More() || len(w.Key) != KeySize || w.Clip == "" || w.Store == "" || w.Deadline <= 0 {
 		return Ticket{}, ErrTicket
 	}
-	return Ticket{Key: Key(w.Key), Clip: w.Clip, Store: w.Store, Deadline: time.Unix(w.Deadline, 0)}, nil
+	return Ticket{Key: Key(w.Key), Clip: w.Clip, Store: w.Store, Deadline: time.Unix(w.Deadline, 0), VendorID: w.VendorID}, nil
 }
 
 func allowedRefMediaType(s string) bool {

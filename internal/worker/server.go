@@ -89,6 +89,7 @@ func NewServer(inner *InProcess, routesDigest string) *Server {
 	s.mux.HandleFunc("POST /late", s.late)
 	s.mux.HandleFunc("POST /cut", s.cut)
 	s.mux.HandleFunc("POST /poll", s.poll)
+	s.mux.HandleFunc("POST /seal-clip", s.sealClip)
 	s.mux.HandleFunc("POST /discard", s.discard)
 	s.mux.HandleFunc("POST /check-character", s.checkCharacter)
 	s.mux.HandleFunc("POST "+taskAdoptPath, s.taskAdopt)
@@ -335,8 +336,12 @@ func (s *Server) awaitAck(w http.ResponseWriter, r *http.Request, h Handle, sub 
 		acked = e.acked
 	}
 	w.Header().Set(headerVendorID, sub.VendorID)
+	if sub.SealTicket != "" {
+		w.Header().Set(headerSealTicket, sub.SealTicket)
+	}
 	w.WriteHeader(http.StatusEarlyHints)
 	w.Header().Del(headerVendorID)
+	w.Header().Del(headerSealTicket)
 	select {
 	case <-acked:
 	case <-r.Context().Done():
@@ -428,6 +433,21 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apierr.WriteJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) sealClip(w http.ResponseWriter, r *http.Request) {
+	var req sealClipRequest
+	if !decodeWire(w, r, &req) {
+		return
+	}
+	ctx, cancel := until(r.Context(), req.Deadline)
+	defer cancel()
+	if err := s.inner.SealClip(ctx, req.Route, req.Ticket); err != nil {
+		refusal, _ := apierr.Refusal(err, apierr.ErrUpstream)
+		apierr.WriteError(w, refusal)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) discard(w http.ResponseWriter, r *http.Request) {

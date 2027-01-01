@@ -29,8 +29,6 @@ func TestVeilHidesANameWrittenStraightIntoANumber(t *testing.T) {
 	}
 }
 
-func isDigitAt(s string, i int) bool { return isDigit(rune(s[i])) }
-
 func details(numbers bool) []string {
 	return slices.DeleteFunc(slices.Sorted(maps.Keys(heldDetails)), func(d string) bool {
 		return (heldDetails[d].keying() == byDigits) != numbers
@@ -55,23 +53,87 @@ func TestVeilHidesEveryDetailOfARunOfWordsAndNumbers(t *testing.T) {
 	for seed := range uint64(joinedChats) {
 		r := rand.New(rand.NewPCG(seed, 10106))
 		var s, asWritten said
-		last := " "
 		for i := range 1 + r.IntN(8) {
 			detail := kinds[i%2][r.IntN(len(kinds[i%2]))]
 			w, gap := drawWriting(r, spelled, detail), ""
-			// why: a number that runs into another digit is a longer number, which is not the detail.
-			if r.IntN(4) == 0 || isDigitAt(last, len(last)-1) && isDigitAt(detail, 0) {
+			if r.IntN(4) == 0 {
 				gap = gaps[r.IntN(len(gaps))]
 			}
 			s.add(gap+w.before+w.spell(detail)+w.after, gap+w.before+of[detail]+w.after)
 			asWritten.add(gap+detail, gap+of[detail])
-			s.details, asWritten.details, last = i+1, i+1, detail
+			s.details, asWritten.details = i+1, i+1
 		}
 		s.check(t, v)
 		asWritten.check(t, v)
 		if got := restoreAll(v.Restorer(), asWritten.veiled); got != asWritten.text {
 			t.Fatalf("seed %d: a reply of %q reads %q, want %q", seed, asWritten.veiled, got, asWritten.text)
 		}
+	}
+}
+
+var longNumbers = map[string]Type{
+	"4111 1111 1111 1111": Card, "5555-5555-5555-4444": Card, "378282246310005": Card, "512-44-7810": SSN,
+	"(415) 555-0199": Phone, "+44 20 7946 0958": Phone, "867-5309": Phone, "000123456789": Account, "48392017": Secret,
+}
+
+const mostDigitsBeside = 2
+
+func digitsBeside() []string {
+	all := []string{""}
+	for n, from := 1, 0; n <= mostDigitsBeside; n++ {
+		longest := all[from:]
+		from = len(all)
+		for _, digits := range longest {
+			for d := range 10 {
+				all = append(all, fmt.Sprint(digits, d))
+			}
+		}
+	}
+	return all
+}
+
+func TestVeilHidesALongNumberAReplyWroteDigitsAgainst(t *testing.T) {
+	t.Logf("intent: a hidden number of seven digits or more that a reply wrote digits against, such as 1[CARD_1], is a placeholder again in the next request, and the last check refuses it as it was written, for every run of up to %d digits on each side (the security review's report of a whole card sent back)", mostDigitsBeside)
+	numbers, beside := slices.Sorted(maps.Keys(longNumbers)), digitsBeside()
+	v := seededVeilOf(numbers, longNumbers)
+	of, tried := placeholdersOf(v), 0
+	for _, number := range numbers {
+		for _, before := range beside {
+			for _, after := range beside {
+				reply := "Ref " + before + of[number] + after + "."
+				said{text: restoreAll(v.Restorer(), reply), veiled: reply, details: 1}.check(t, v)
+				tried++
+			}
+		}
+	}
+	t.Logf("%d replies tried", tried)
+}
+
+func TestVeilHidesNumbersAReplyWroteAgainstEachOther(t *testing.T) {
+	t.Log("intent: hidden numbers a reply wrote with nothing between them, such as [CARD_1][PHONE_1], are placeholders again in the next request, and one of fewer than seven digits beside a longer one goes with it instead of the last check refusing the chat")
+	typed := maps.Clone(longNumbers)
+	typed["2046"], typed["731"] = Account, Secret
+	numbers := slices.Sorted(maps.Keys(typed))
+	v := seededVeilOf(numbers, typed)
+	of := placeholdersOf(v)
+	for _, long := range slices.Sorted(maps.Keys(longNumbers)) {
+		for _, other := range numbers {
+			for _, reply := range []string{of[long] + of[other], of[other] + of[long], of[other] + of[long] + of[other]} {
+				said{text: restoreAll(v.Restorer(), reply), veiled: reply, details: 1}.check(t, v)
+			}
+		}
+	}
+}
+
+func TestVeilLeavesAShortNumberInsideALongerOne(t *testing.T) {
+	t.Log("intent: a hidden number of six digits or fewer is hidden where it stands alone and never inside another number, which chance would often put it in, while one of seven is hidden in both")
+	v := seededVeilOf([]string{"pin 5000, code 483920 and line 8675309"}, map[string]Type{"5000": Account, "483920": Account, "8675309": Phone})
+	for text, want := range map[string]string{
+		"a 50000 budget for pin 5000":   "a 50000 budget for pin [ACCOUNT_1]",
+		"order 1483920 has code 483920": "order 1483920 has code [ACCOUNT_2]",
+		"order 18675309, line 8675309":  "order 1[PHONE_1], line [PHONE_1]",
+	} {
+		said{text: text, veiled: want, details: 1}.check(t, v)
 	}
 }
 

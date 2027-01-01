@@ -115,6 +115,10 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rc *Receiver) store(ctx context.Context, t Ticket, plain io.Reader, size int64) (string, Outcome) {
+	return StoreClip(ctx, rc.Client, t, plain, size)
+}
+
+func StoreClip(ctx context.Context, client *http.Client, t Ticket, plain io.Reader, size int64) (string, Outcome) {
 	ctx, cancel := context.WithDeadline(ctx, t.Deadline.Add(media.VideoUploadGrace))
 	defer cancel()
 	sealed, err := Seal(t.Key, t.Clip, plain, size)
@@ -129,7 +133,7 @@ func (rc *Receiver) store(ctx context.Context, t Ticket, plain io.Reader, size i
 	req.ContentLength = SealedSize(size)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	etag, stored := "", false
-	if resp, err := upstream.Do(rc.Client, req); err == nil {
+	if resp, err := upstream.Do(client, req); err == nil {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 		etag, stored = resp.Header.Get("ETag"), resp.StatusCode/100 == 2

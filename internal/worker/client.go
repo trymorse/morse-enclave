@@ -383,7 +383,7 @@ func (c *Client) Submit(ctx context.Context, h Handle, g JobGrant, reply http.Re
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
 		if code == http.StatusEarlyHints {
 			once.Do(func() {
-				accepted(media.Submitted{VendorID: header.Get(headerVendorID)})
+				accepted(media.Submitted{VendorID: header.Get(headerVendorID), SealTicket: header.Get(headerSealTicket)})
 				c.ack(ctx, h)
 			})
 		}
@@ -603,6 +603,21 @@ func (c *Client) Poll(ctx context.Context, route, vendorID string) (jobs.Poll, e
 		return jobs.Poll{}, err
 	}
 	return p, nil
+}
+
+func (c *Client) SealClip(ctx context.Context, route, ticket string) error {
+	ctx, cancel := context.WithTimeout(ctx, videoSubmitTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	resp, err := c.send(ctx, "/seal-clip", sealClipRequest{Route: route, Ticket: ticket, Deadline: deadline})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return wireRefusal(resp)
+	}
+	return nil
 }
 
 func (c *Client) Discard(ctx context.Context, route, vendorID string) error {

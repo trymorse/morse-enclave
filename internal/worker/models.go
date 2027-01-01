@@ -134,7 +134,7 @@ type Images struct {
 
 type Videos struct {
 	media.VideoGenerator
-	UploadsOutput bool
+	Sealing ClipSealing
 	Screened
 }
 

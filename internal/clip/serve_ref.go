@@ -102,7 +102,8 @@ func (rc *Receiver) streamRef(w http.ResponseWriter, r *http.Request, t RefTicke
 	w.WriteHeader(http.StatusOK)
 	if err := writeRefBody(w, plain, stall); err != nil {
 		rc.Observe(StoreFailed)
-		return
+		// why: ending normally would close a cut reply cleanly, so a vendor could read it as the whole picture.
+		panic(http.ErrAbortHandler)
 	}
 	rc.Observe(Served)
 }

@@ -574,7 +574,14 @@ func videosBy[G media.VideoGenerator](newGen newGenerator[G]) builder[routes.Vid
 		if err != nil {
 			return nil, upstreamModelError(rt, err)
 		}
-		return worker.Videos{VideoGenerator: gen, UploadsOutput: rt.UploadsVideo(), Screened: screened(rt)}, nil
+		sealing := worker.ClipUnsealed
+		switch {
+		case rt.UploadsVideo():
+			sealing = worker.ClipVendorUpload
+		case rt.SealsVideo():
+			sealing = worker.ClipEnclavePull
+		}
+		return worker.Videos{VideoGenerator: gen, Sealing: sealing, Screened: screened(rt)}, nil
 	}
 }
 

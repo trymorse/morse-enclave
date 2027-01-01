@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"morse/backend/internal/health"
 	"sync"
@@ -35,7 +36,7 @@ type InProcess struct {
 	nonChats            map[string]nonChat
 	images              map[string]media.ImageGenerator
 	videos              map[string]media.VideoGenerator
-	uploadsVideo        map[string]bool
+	clipSealing         map[string]ClipSealing
 	searches            map[string]web.Searcher
 	sealedSearches      map[string]bool
 	fetches             map[string]web.Fetcher
@@ -176,7 +177,7 @@ func NewInProcess(cfg Config) (*InProcess, error) {
 		}
 	}
 	w := &InProcess{
-		chats: indexChats(cfg.Models), retired: cfg.Retired, nonChats: map[string]nonChat{}, images: map[string]media.ImageGenerator{}, videos: map[string]media.VideoGenerator{}, uploadsVideo: map[string]bool{},
+		chats: indexChats(cfg.Models), retired: cfg.Retired, nonChats: map[string]nonChat{}, images: map[string]media.ImageGenerator{}, videos: map[string]media.VideoGenerator{}, clipSealing: map[string]ClipSealing{},
 		searches: map[string]web.Searcher{}, sealedSearches: map[string]bool{}, fetches: map[string]web.Fetcher{}, researchers: map[string]research.Researcher{}, transcribers: map[string]transcriber{},
 		speakers:  map[string]speech.Speaker{},
 		endpoints: map[string]catalog.EndpointID{},
@@ -236,7 +237,7 @@ func (w *InProcess) indexNonChat(name string, m Model) {
 		case Videos:
 			w.videos[name] = s.VideoGenerator
 			w.screened[name] = s.Screened
-			w.uploadsVideo[name] = s.UploadsOutput
+			w.clipSealing[name] = s.Sealing
 		case Search:
 			w.searches[name] = s.Searcher
 			w.sealedSearches[name] = s.SealedOnly
@@ -295,6 +296,30 @@ func (w *InProcess) Poll(ctx context.Context, route, vendorID string) (jobs.Poll
 		return vendor.Check(ctx, vendorID)
 	}
 	return jobs.Poll{}, errNoSuchRoute
+}
+
+func (w *InProcess) SealClip(ctx context.Context, route, ticketStr string) error {
+	videos, known := w.videos[route]
+	if !known {
+		return errNoSuchRoute
+	}
+	if w.clips == nil || w.clipSealing[route] != ClipEnclavePull {
+		return errClipStoreRefused
+	}
+	t, err := w.clips.openSealTicket(ticketStr)
+	if err != nil {
+		return err
+	}
+	rc, size, err := videos.OpenVideo(ctx, media.Output{VendorID: t.VendorID})
+	w.reportLinkRefused(route, err)
+	if errors.Is(err, media.ErrVideoGone) {
+		return ErrVideoExpired
+	}
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	return w.clips.storeTicket(ctx, t, rc, size)
 }
 
 func (w *InProcess) Discard(ctx context.Context, route, vendorID string) error {

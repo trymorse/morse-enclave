@@ -250,7 +250,10 @@ type Submission struct {
 	SealRef   RefSealer
 }
 
-type Submitted struct{ VendorID string }
+type Submitted struct {
+	VendorID   string
+	SealTicket string
+}
 
 var Statuses = enum.Names[jobs.Status]{jobs.Queued: "queued", jobs.Running: "in_progress", jobs.Completed: "completed", jobs.Failed: "failed", jobs.Expired: "expired"}
 

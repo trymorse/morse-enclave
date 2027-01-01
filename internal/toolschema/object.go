@@ -4,10 +4,21 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
 	"slices"
 
 	"morse/backend/internal/jsonx"
 )
+
+// why: small nested objects take over 60 times their bytes once read, and every chat of an enclave shares its heap.
+// internal/schemacap holds a Morse-hosted model's schemas to tighter limits.
+const (
+	maxToolBytes = 64 << 10
+	maxToolNodes = 4096
+	maxToolDepth = 64
+)
+
+var errOverCap = errors.New("toolschema: the tool is over a size limit")
 
 // why: the model reads a tool's schema as text and writes its arguments in the order the schema names them, so sorted
 // names would change what it writes.
@@ -46,56 +57,80 @@ func (o *object) rename(from, to string) {
 	delete(o.values, from)
 }
 
-func parse(raw []byte) (any, error) {
-	return read(jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true)))
+type reader struct {
+	*jsontext.Decoder
+	nodes int
 }
 
-func read(d *jsontext.Decoder) (any, error) {
-	kind := d.PeekKind()
+// why: a decoder reads a bytes.Buffer in place, and copies what any other reader gives it.
+func decoderOf(raw []byte) *jsontext.Decoder {
+	return jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+}
+
+func parse(raw []byte) (any, error) {
+	if len(raw) > maxToolBytes {
+		return nil, errOverCap
+	}
+	return (&reader{Decoder: decoderOf(raw)}).read()
+}
+
+func (r *reader) read() (any, error) {
+	kind := r.PeekKind()
 	if kind == '{' {
-		return readObject(d)
+		return r.readObject()
 	}
 	if kind == '[' {
-		return readList(d)
+		return r.readList()
 	}
-	return readScalar(d)
+	return readScalar(r.Decoder)
 }
 
-func readObject(d *jsontext.Decoder) (any, error) {
-	if _, err := d.ReadToken(); err != nil {
+func (r *reader) open() error {
+	if _, err := r.ReadToken(); err != nil {
+		return err
+	}
+	r.nodes++
+	if r.nodes > maxToolNodes || r.StackDepth() > maxToolDepth {
+		return errOverCap
+	}
+	return nil
+}
+
+func (r *reader) readObject() (any, error) {
+	if err := r.open(); err != nil {
 		return nil, err
 	}
 	o := &object{values: map[string]any{}}
-	for d.PeekKind() != '}' {
-		name, err := d.ReadToken()
+	for r.PeekKind() != '}' {
+		name, err := r.ReadToken()
 		if err != nil {
 			return nil, err
 		}
 		// why: the token's text is overwritten by the next read.
 		key := name.String()
-		value, err := read(d)
+		value, err := r.read()
 		if err != nil {
 			return nil, err
 		}
 		o.set(key, value)
 	}
-	_, err := d.ReadToken()
+	_, err := r.ReadToken()
 	return o, err
 }
 
-func readList(d *jsontext.Decoder) (any, error) {
-	if _, err := d.ReadToken(); err != nil {
+func (r *reader) readList() (any, error) {
+	if err := r.open(); err != nil {
 		return nil, err
 	}
 	list := []any{}
-	for d.PeekKind() != ']' {
-		value, err := read(d)
+	for r.PeekKind() != ']' {
+		value, err := r.read()
 		if err != nil {
 			return nil, err
 		}
 		list = append(list, value)
 	}
-	_, err := d.ReadToken()
+	_, err := r.ReadToken()
 	return list, err
 }
 

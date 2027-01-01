@@ -165,11 +165,17 @@ func EphemeralRefRoutes(rts []Route) []string {
 	return slices.Compact(names)
 }
 
-func VideoUploaders(rts []Route) []string {
+func (rt Route) SealsVideo() bool {
+	up, vendor := rt.Upstream.(Vendor)
+	return vendor && up.Provider == ProviderSpicyAPI && rt.Serves.Kind() == catalog.KindVideo
+}
+
+func (rt Route) StoresSealedVideo() bool { return rt.UploadsVideo() || rt.SealsVideo() }
+func SealedClipRoutes(rts []Route) []string {
 	var names []string
 	for _, served := range rts {
 		for _, rt := range served.Upstreams() {
-			if rt.UploadsVideo() {
+			if rt.StoresSealedVideo() {
 				names = append(names, rt.Model)
 			}
 		}
@@ -207,7 +213,7 @@ func SlotKeyEnvs(rts []Route) []string {
 func RequiredEnvs(rts []Route) []string {
 	optional := SlotKeyEnvs(rts)
 	names := slices.DeleteFunc(KeyEnvs(rts), func(name string) bool { return slices.Contains(optional, name) })
-	if len(VideoUploaders(rts)) > 0 || len(EphemeralRefRoutes(rts)) > 0 {
+	if len(SealedClipRoutes(rts)) > 0 || len(EphemeralRefRoutes(rts)) > 0 {
 		names = append(names, VideoStoreEnvs...)
 	}
 	slices.Sort(names)

@@ -220,6 +220,7 @@ type ChatTerms struct {
 	ReasoningView          ReasoningView
 	Quantization           Quantization
 	NoCharacters           bool
+	NoNSFW                 bool
 	NativeTools            bool
 	ResponseFormats        ResponseFormats
 	Sampling               Sampling
