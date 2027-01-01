@@ -41,6 +41,24 @@ func TestSeededEHBPHeadersAndUsageCodec(t *testing.T) {
 	if err != nil || !sealed || got.IsCiphertext([]byte(`"abc"`)) || !got.ConfirmsEncryption() || got.ModelKey() != nil {
 		t.Fatalf("unexpected valid Parse result: %+v %v %v", got, sealed, err)
 	}
+	validXWingKey := hex.EncodeToString(make([]byte, ehbp.XWingEncLen))
+	gotXWing, sealedXWing, err := ehbp.Scheme.Parse(getOf(map[string]string{
+		ehbp.HeaderEncapsulatedKey: validXWingKey,
+		ehbp.HeaderModel:           "llama",
+		ehbp.HeaderMaxOutput:       "256",
+	}))
+	if err != nil || !sealedXWing {
+		t.Fatalf("unexpected valid X-Wing Parse result: %+v %v %v", gotXWing, sealedXWing, err)
+	}
+	var forwarded string
+	gotXWing.Forward(func(name, value string) {
+		if name == ehbp.HeaderEncapsulatedKey {
+			forwarded = value
+		}
+	})
+	if forwarded != validXWingKey {
+		t.Fatalf("forwarded X-Wing key len=%d, want %d", len(forwarded), len(validXWingKey))
+	}
 	for i, raw := range []string{
 		"prompt=-1,completion=2",
 		"prompt=abc,completion=2",
@@ -115,4 +133,77 @@ func TestSeededEHBPFramesRelayEveryFrameWholeAndCountTheNonEmpty(t *testing.T) {
 			t.Fatalf("seed %d: a %d-byte frame gave %v, want an unsealed reply", i, bad, err)
 		}
 	}
+}
+
+func randomEncapsulatedKeyCase(rng *rand.Rand, lengths []int) (string, int) {
+	const hexDigits = "0123456789abcdef"
+	n := lengths[rng.IntN(len(lengths))]
+	buf := make([]byte, n)
+	for j := range buf {
+		buf[j] = hexDigits[rng.IntN(len(hexDigits))]
+	}
+	mut := rng.IntN(4)
+	if n > 0 && mut == 1 {
+		buf[rng.IntN(n)] = byte("ABCDEF"[rng.IntN(6)])
+	} else if n > 0 && mut == 2 {
+		buf[rng.IntN(n)] = byte("gxyz! "[rng.IntN(6)])
+	}
+	return string(buf), mut
+}
+
+func checkEncapsulatedKeyCase(t *testing.T, idx int, key string, mut int) {
+	t.Helper()
+	wantValid := (len(key) == ehbp.KeyLen*2 || len(key) == ehbp.XWingEncLen*2) && isLowerHex(key)
+	headers := map[string]string{
+		ehbp.HeaderEncapsulatedKey: key,
+		ehbp.HeaderModel:           "glm-5-3",
+		ehbp.HeaderMaxOutput:       "128",
+	}
+	got, sealed, err := ehbp.Scheme.Parse(func(k string) string { return headers[k] })
+	if !sealed {
+		t.Fatalf("case %d: sealed=false", idx)
+	}
+	if key == "" {
+		if !errors.Is(err, ehbp.ErrHeaderMissing) {
+			t.Fatalf("case %d (empty key): err=%v, want ErrHeaderMissing", idx, err)
+		}
+		return
+	}
+	if !wantValid {
+		if !errors.Is(err, ehbp.ErrInvalidKey) {
+			t.Fatalf("case %d (len=%d, mut=%d): err=%v, want ErrInvalidKey", idx, len(key), mut, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("case %d (len=%d): rejected valid key: %v", idx, len(key), err)
+	}
+	var forwarded string
+	got.Forward(func(name, value string) {
+		if name == ehbp.HeaderEncapsulatedKey {
+			forwarded = value
+		}
+	})
+	if forwarded != key {
+		t.Fatalf("case %d: forwarded %q != input %q", idx, forwarded, key)
+	}
+}
+
+func TestSeededEHBPEncapsulatedKeyProperty(t *testing.T) {
+	rng := rand.New(rand.NewPCG(4272, 21))
+	lengths := []int{0, 1, 2, 32, 62, 63, 64, 65, 66, 128, 2238, 2239, 2240, 2241, 2242}
+	for i := range 500 {
+		key, mut := randomEncapsulatedKeyCase(rng, lengths)
+		checkEncapsulatedKeyCase(t, i, key, mut)
+	}
+}
+
+func isLowerHex(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

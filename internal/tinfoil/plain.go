@@ -1,21 +1,26 @@
 package tinfoil
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net/http"
 
+	"morse/backend/internal/apierr"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
+	"morse/backend/internal/e2ee/ehbp"
 	"morse/backend/internal/openaicompat"
 	"morse/backend/internal/upstream"
 )
 
-// why: Tinfoil's TLS connection ends inside its router's enclave, which reads a plain request and passes it to the
-// model, so the gate's pinned client is what keeps the request from anyone else.
+// why: Tinfoil's API-key chats seal every request body to the router's attested HPKE key (X-Wing when hpke-pq is
+// attested, X25519 otherwise) over the gate's pinned TLS; nil sealTo sends in the clear for stand-in simulations.
 type Plain struct {
 	openaicompat.Provider
 	route    *Route
 	endpoint upstream.Endpoint
+	sealTo   func() ([]byte, bool)
 }
 
 var (
@@ -38,10 +43,22 @@ func NewPlain(baseURL, host, upstreamModel, apiKey string, pinned *http.Client, 
 	}
 }
 
+func (p *Plain) sender() openaicompat.Sender {
+	if p.sealTo == nil {
+		return openaicompat.HTTPSender{Endpoint: p.endpoint}
+	}
+	return sealedChatSender{endpoint: p.endpoint, gate: p.route.gate, model: p.Model, sealTo: p.sealTo}
+}
+
+func (p *Plain) WithSeal(sealTo func() ([]byte, bool)) *Plain {
+	p.sealTo = sealTo
+	p.Sender = p.sender()
+	return p
+}
+
 func (p *Plain) WithList(l *List) *Plain {
-	endpoint := p.endpoint
-	endpoint.HTTP = l.Client(endpoint.HTTP, p.Model)
-	p.Sender = openaicompat.HTTPSender{Endpoint: endpoint}
+	p.endpoint.HTTP = l.Client(p.endpoint.HTTP, p.Model)
+	p.Sender = p.sender()
 	return p
 }
 
@@ -51,4 +68,64 @@ func (p *Plain) Attest(ctx context.Context, nonce string) (chat.Attestation, err
 
 func (p *Plain) AttestV3(ctx context.Context, nonce string, code bool) (chat.Attestation, error) {
 	return p.route.AttestV3(ctx, nonce, code)
+}
+
+type sealedChatSender struct {
+	endpoint upstream.Endpoint
+	gate     Gate
+	model    string
+	sealTo   func() ([]byte, bool)
+}
+
+var _ openaicompat.Sender = sealedChatSender{}
+
+func (s sealedChatSender) ehbpSender(header http.Header) (openaicompat.EHBPSender, http.Header, error) {
+	if !s.gate.Ready() {
+		return openaicompat.EHBPSender{}, nil, apierr.ErrUnattested
+	}
+	key, ok := s.sealTo()
+	if !ok {
+		return openaicompat.EHBPSender{}, nil, apierr.ErrUnattested
+	}
+	h := header.Clone()
+	if h == nil {
+		h = http.Header{}
+	}
+	h.Set(ehbp.HeaderModel, s.model)
+	e := s.endpoint
+	e.Refuse = refuseSealed
+	return openaicompat.EHBPSender{
+		Endpoint: e,
+		To:       key,
+		RefreshKey: func(_ context.Context, rejected []byte) ([]byte, error) {
+			if fresh, ok := s.sealTo(); ok && !bytes.Equal(fresh, rejected) {
+				return fresh, nil
+			}
+			return nil, errKeyStale
+		},
+	}, h, nil
+}
+
+func (s sealedChatSender) Stream(ctx context.Context, body []byte, header http.Header, each func(data []byte) (bool, error)) error {
+	sender, h, err := s.ehbpSender(header)
+	if err != nil {
+		return err
+	}
+	err = sender.Stream(ctx, body, h, each)
+	if errors.Is(err, errKeyStale) {
+		s.gate.Wake()
+	}
+	return err
+}
+
+func (s sealedChatSender) Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error) {
+	sender, h, err := s.ehbpSender(header)
+	if err != nil {
+		return nil, err
+	}
+	got, err := sender.Complete(ctx, body, h)
+	if errors.Is(err, errKeyStale) {
+		s.gate.Wake()
+	}
+	return got, err
 }

@@ -298,7 +298,7 @@ func (p Policy) verifyTinfoilTDX(ctx context.Context, d TinfoilNonced, nonce Non
 	}
 	notAfter = earliestTime(notAfter, platformUntil)
 
-	tls, hpke, err := tinfoilKeys(material)
+	keys, err := tinfoilKeys(material)
 	if err != nil {
 		return TinfoilReport{}, err
 	}
@@ -311,8 +311,9 @@ func (p Policy) verifyTinfoilTDX(ctx context.Context, d TinfoilNonced, nonce Non
 	return TinfoilReport{
 		Host:        host,
 		Measurement: rtmr1,
-		TLS:         tls,
-		HPKE:        hpke,
+		TLS:         keys.tls,
+		HPKE:        keys.hpke,
+		HPKEPQ:      keys.hpkePQ,
 		ChipID:      ppid,
 		TDX: &TinfoilTDX{
 			MRTD:           mrtd,
@@ -324,7 +325,7 @@ func (p Policy) verifyTinfoilTDX(ctx context.Context, d TinfoilNonced, nonce Non
 			EvalDataNumber: minEvalNum,
 			TCBStatus:      standing.Status,
 		},
-		Endpoint:   Endpoint[aci.SPKI]{ID: host, NotAfter: notAfter, Keys: []aci.SPKI{tls}},
+		Endpoint:   Endpoint[aci.SPKI]{ID: host, NotAfter: notAfter, Keys: []aci.SPKI{keys.tls}},
 		Provenance: ProveRouterRelease(d.Code()),
 	}, nil
 }

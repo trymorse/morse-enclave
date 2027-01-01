@@ -255,8 +255,8 @@ func readPayload(body []byte) (payload, *ecdsa.PrivateKey, *Refusal) {
 	}
 	parsed, _ := x509.ParsePKCS8PrivateKey(p.Key)
 	private, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || private.Curve != elliptic.P256() {
-		return payload{}, nil, refuse(http.StatusUnprocessableEntity, "payload_unreadable", "the key is not a PKCS#8 P-256 key")
+	if !ok || (private.Curve != elliptic.P256() && private.Curve != elliptic.P384()) {
+		return payload{}, nil, refuse(http.StatusUnprocessableEntity, "payload_unreadable", "the key is not a PKCS#8 P-256 or P-384 key")
 	}
 	return p, private, nil
 }

@@ -119,7 +119,7 @@ func verifyNote(note string, sh shard, size uint64, root [32]byte, p WitnessPoli
 	if !signedByLog(text, sigs, sh) {
 		return Checkpoint{}, refuse(LogSignature, "no signature line by "+sh.origin+" verifies under its key")
 	}
-	counted := p.count(text, sigs)
+	counted := p.count(ct, text, sigs)
 	if p.k < 1 || len(counted) < p.k {
 		return Checkpoint{}, refuse(TooFewWitnesses, fmt.Sprintf("%d of the %d cosignatures needed", len(counted), p.k))
 	}

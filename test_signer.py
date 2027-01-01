@@ -524,10 +524,12 @@ class SignerTest(SignerFixture):
         self.passes(f"NOTE: {unlisted}")
         self.assertEqual(self.door.activity_reads, 2)
         self.assertEqual(self.door.state()["last_push"], judged)
-        self.door.edit_state(lambda s: s.update({"unlisted_since": (NOW - timedelta(minutes=59)).isoformat()}))
-        self.passes(f"NOTE: {unlisted}")
-        self.door.edit_state(lambda s: s.update({"unlisted_since": (NOW - timedelta(minutes=61)).isoformat()}))
-        self.fails(f"FAIL: {unlisted}")
+        now = check_door.utcnow()
+        for minutes, exit_code, kind in ((59, 0, "NOTE"), (61, 1, "FAIL")):
+            self.door.edit_state(lambda s: s.update({"unlisted_since": (now - timedelta(minutes=minutes)).isoformat()}))
+            code, out = self.at(now)
+            self.assertEqual(code, exit_code, out)
+            self.assertIn(f"{kind}: {unlisted}", out)
         self.assertEqual(self.door.state()["last_push"], judged)
         self.door.activity_reads = 0
         self.door.activity_edit = lambda events: events[:-1] if self.door.activity_reads == 1 else events

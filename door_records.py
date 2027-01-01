@@ -55,14 +55,18 @@ def spki_sha256(key):
     return hashlib.sha256(key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
 
 
-def p256_spki(public_key):
+def ec_spki(public_key):
     try:
         key = serialization.load_der_public_key(public_key or b"")
     except ValueError as e:
         raise Refused("the document's public_key is not a SubjectPublicKeyInfo") from e
-    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
-        raise Refused("the document's public_key is not a P-256 key")
-    return spki_sha256(key)
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name not in ("secp256r1", "secp384r1"):
+        raise Refused("the document's public_key is not a P-256 or P-384 key")
+    return spki_sha256(key), key.curve.name
+
+
+def p256_spki(public_key):
+    return ec_spki(public_key)[0]
 
 
 def pins_at(history, when):
@@ -101,6 +105,10 @@ def origin_nonce(spki_sha256, born, sender, floor):
 
 def record_digest(spki):
     return hashlib.sha256(f"{RECORD_TYPE}\n{spki}\n".encode()).digest()
+
+
+def record_digest_384(spki):
+    return hashlib.sha384(f"{RECORD_TYPE}\n{spki}\n".encode()).digest()
 
 
 def image_refusal(payload, environment, history):
@@ -161,7 +169,7 @@ def verify_record(logged, environment, history):
         refusal = image_refusal(payload, environment, history)
         if refusal:
             raise Refused(refusal)
-        spki = p256_spki(payload.get("public_key"))
+        spki, curve_name = ec_spki(payload.get("public_key"))
         made = datetime.fromtimestamp(payload["timestamp"] / 1000, timezone.utc)
     except Refused as e:
         raise Refusal("document", str(e)) from e
@@ -169,7 +177,9 @@ def verify_record(logged, environment, history):
         raise Refusal("document", f"the document does not parse: {e!r}") from e
     if record["spki_sha256"] != spki:
         raise Refusal("spki", f"the record's spki_sha256 is {record['spki_sha256']!r}, and the document attests SPKI {spki}")
-    if logged.body.digest != record_digest(spki):
+    want_digest = record_digest(spki) if curve_name == "secp256r1" else record_digest_384(spki)
+    want_key_details = "PKIX_ECDSA_P256_SHA_256" if curve_name == "secp256r1" else "PKIX_ECDSA_P384_SHA_384"
+    if logged.body.key_details != want_key_details or logged.body.digest != want_digest:
         raise Refusal("digest", f"the entry's digest is not H for SPKI {spki}, which the document attests")
     if payload.get("nonce") != origin_nonce(spki, born, sender, floor):
         raise Refusal("nonce", "the document's nonce is not the origin statement of its SPKI and the record's origin, so the enclave did not attest this origin")

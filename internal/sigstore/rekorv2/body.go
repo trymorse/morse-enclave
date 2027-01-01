@@ -9,14 +9,17 @@ import (
 	"morse/backend/internal/strictjson"
 )
 
-const KeyDetailsECDSAP256SHA256 = "PKIX_ECDSA_P256_SHA_256"
+const (
+	KeyDetailsECDSAP256SHA256 = "PKIX_ECDSA_P256_SHA_256"
+	KeyDetailsECDSAP384SHA384 = "PKIX_ECDSA_P384_SHA_384"
+)
 
-// HashedRekord is the body of a hashedrekord v0.0.2 entry whose verifier is
-// an X.509 certificate with a P-256 key.
 type HashedRekord struct {
-	Digest      [32]byte
-	Signature   []byte // DER ECDSA
-	Certificate []byte // DER, as logged
+	Algorithm   string
+	Digest      []byte
+	KeyDetails  string
+	Signature   []byte
+	Certificate []byte
 }
 
 // encoding/json matches struct fields case-insensitively, so the body is
@@ -47,12 +50,25 @@ func parseHashedRekord(body []byte) (HashedRekord, error) {
 	if err != nil {
 		return HashedRekord{}, err
 	}
-	if err := wantString(data["algorithm"], "SHA2_256"); err != nil {
-		return HashedRekord{}, fmt.Errorf("algorithm: %v", err)
+	var algorithm string
+	if err := json.Unmarshal(data["algorithm"], &algorithm); err != nil {
+		return HashedRekord{}, fmt.Errorf("algorithm: is %s, not %q or %q", data["algorithm"], "SHA2_256", "SHA2_384")
+	}
+	var wantDigestLen int
+	var wantKeyDetails string
+	switch algorithm {
+	case "SHA2_256":
+		wantDigestLen = 32
+		wantKeyDetails = KeyDetailsECDSAP256SHA256
+	case "SHA2_384":
+		wantDigestLen = 48
+		wantKeyDetails = KeyDetailsECDSAP384SHA384
+	default:
+		return HashedRekord{}, fmt.Errorf("algorithm: is %s, not %q or %q", data["algorithm"], "SHA2_256", "SHA2_384")
 	}
 	digest, err := base64Field(data["digest"])
-	if err != nil || len(digest) != 32 {
-		return HashedRekord{}, fmt.Errorf("the digest is not 32 bytes of base64")
+	if err != nil || len(digest) != wantDigestLen {
+		return HashedRekord{}, fmt.Errorf("the digest is not %d bytes of base64", wantDigestLen)
 	}
 	sig, err := exactFields(v002["signature"], "content", "verifier")
 	if err != nil {
@@ -66,7 +82,7 @@ func parseHashedRekord(body []byte) (HashedRekord, error) {
 	if err != nil {
 		return HashedRekord{}, err
 	}
-	if err := wantString(verifier["keyDetails"], KeyDetailsECDSAP256SHA256); err != nil {
+	if err := wantString(verifier["keyDetails"], wantKeyDetails); err != nil {
 		return HashedRekord{}, fmt.Errorf("keyDetails: %v", err)
 	}
 	cert, err := exactFields(verifier["x509Certificate"], "rawBytes")
@@ -77,7 +93,13 @@ func parseHashedRekord(body []byte) (HashedRekord, error) {
 	if err != nil || len(der) == 0 {
 		return HashedRekord{}, fmt.Errorf("the certificate is not base64")
 	}
-	return HashedRekord{Digest: [32]byte(digest), Signature: content, Certificate: der}, nil
+	return HashedRekord{
+		Algorithm:   algorithm,
+		Digest:      digest,
+		KeyDetails:  wantKeyDetails,
+		Signature:   content,
+		Certificate: der,
+	}, nil
 }
 
 func exactFields(raw []byte, keys ...string) (map[string]json.RawMessage, error) {

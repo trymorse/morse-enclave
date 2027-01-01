@@ -25,15 +25,13 @@ const (
 type Filter struct {
 	endpoint upstream.Endpoint
 	gate     Gate
-	// sealTo is the X25519 key of the filter's latest verified report, which every request's body is sealed to with
-	// EHBP, so the text stays sealed to the attested guest even past a TLS terminator in front of it. Nil sends the
-	// body in the clear, for the verify skill's stand-in alone.
-	sealTo func() ([32]byte, bool)
+	// why: sealing every request body to the verified report's HPKE key keeps text closed past a TLS terminator; nil is clear for stand-ins.
+	sealTo func() ([]byte, bool)
 }
 
 var _ privacyveil.Filter = (*Filter)(nil)
 
-func NewFilter(baseURL, apiKey string, pinned *http.Client, gate Gate, sealTo func() ([32]byte, bool)) *Filter {
+func NewFilter(baseURL, apiKey string, pinned *http.Client, gate Gate, sealTo func() ([]byte, bool)) *Filter {
 	return &Filter{endpoint: upstream.Endpoint{BaseURL: baseURL, Auth: upstream.Bearer(apiKey), HTTP: pinned, Refuse: refuseRedaction}, gate: gate, sealTo: sealTo}
 }
 

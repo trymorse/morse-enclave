@@ -3,6 +3,7 @@ package openaicompat
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/hpke"
 	"errors"
 	"io"
@@ -27,7 +28,7 @@ type EHBPSender struct {
 var _ Sender = EHBPSender{}
 
 func (s EHBPSender) Stream(ctx context.Context, body []byte, header http.Header, each func(data []byte) (bool, error)) error {
-	resp, reply, err := s.open(ctx, body, accepting(header, "text/event-stream"))
+	resp, reply, err := s.open(ctx, body, accepting(header, "text/event-stream"), upstream.ArrivesInParts)
 	if err != nil {
 		return err
 	}
@@ -36,7 +37,7 @@ func (s EHBPSender) Stream(ctx context.Context, body []byte, header http.Header,
 }
 
 func (s EHBPSender) Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error) {
-	resp, reply, err := s.open(ctx, body, accepting(header, "application/json"))
+	resp, reply, err := s.open(ctx, body, accepting(header, "application/json"), upstream.ArrivesWhole)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +86,7 @@ func prepareEHBPBody(ctx context.Context, body []byte, header http.Header) ([]by
 	return compressed, out
 }
 
-func (s EHBPSender) open(ctx context.Context, body []byte, header http.Header) (*http.Response, io.Reader, error) {
+func (s EHBPSender) open(ctx context.Context, body []byte, header http.Header, arrival upstream.Arrival) (*http.Response, io.Reader, error) {
 	if err := upstream.CheckEgress(ctx, body); err != nil {
 		return nil, nil, err
 	}
@@ -94,7 +95,7 @@ func (s EHBPSender) open(ctx context.Context, body []byte, header http.Header) (
 		return nil, nil, err
 	}
 	payload, reqHeader := prepareEHBPBody(ctx, body, header)
-	resp, reader, err := s.openOnce(ctx, payload, reqHeader.Clone(), toBytes)
+	resp, reader, err := s.openOnce(ctx, payload, reqHeader.Clone(), toBytes, arrival)
 	if err == nil || refreshed || !isKeyChanged(err) || s.RefreshKey == nil {
 		return resp, reader, err
 	}
@@ -104,7 +105,7 @@ func (s EHBPSender) open(ctx context.Context, body []byte, header http.Header) (
 	}
 	retryHeader := reqHeader.Clone()
 	retryHeader.Del(AdmitTicketHeader)
-	return s.openOnce(ctx, payload, retryHeader, fresh)
+	return s.openOnce(ctx, payload, retryHeader, fresh, arrival)
 }
 
 func (s EHBPSender) maybePreAdmit(ctx context.Context, body []byte, header http.Header) (http.Header, []byte, bool, error) {
@@ -152,8 +153,8 @@ func openSealedRefusal(sealed ehbpclient.Request) func(upstream.Reply) []byte {
 	}
 }
 
-func (s EHBPSender) openOnce(ctx context.Context, body []byte, header http.Header, toBytes []byte) (*http.Response, io.Reader, error) {
-	to, err := hpke.MLKEM768X25519().NewPublicKey(toBytes)
+func (s EHBPSender) openOnce(ctx context.Context, body []byte, header http.Header, toBytes []byte, arrival upstream.Arrival) (*http.Response, io.Reader, error) {
+	to, err := parseEHBPKey(toBytes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -166,7 +167,7 @@ func (s EHBPSender) openOnce(ctx context.Context, body []byte, header http.Heade
 	e := s.Endpoint
 	e.Confirm = ehbp.Params{}.Confirm
 	e.OpenRefusal = openSealedRefusal(sealed)
-	resp, err := e.Open(upstream.WithoutEgress(ctx), upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: wire})
+	resp, err := e.Open(upstream.WithoutEgress(ctx), upstream.Request{Method: http.MethodPost, Path: ChatCompletionsPath, Header: header, Body: wire, Reply: arrival})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -176,4 +177,15 @@ func (s EHBPSender) openOnce(ctx context.Context, body []byte, header http.Heade
 		return nil, nil, err
 	}
 	return resp, opener.Reader(resp.Body), nil
+}
+
+func parseEHBPKey(raw []byte) (hpke.PublicKey, error) {
+	if len(raw) == ehbp.KeyLen {
+		pub, err := ecdh.X25519().NewPublicKey(raw)
+		if err != nil {
+			return nil, err
+		}
+		return hpke.NewDHKEMPublicKey(pub)
+	}
+	return hpke.MLKEM768X25519().NewPublicKey(raw)
 }

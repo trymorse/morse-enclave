@@ -32,7 +32,7 @@ var RequestHeaders = [...]string{HeaderEncapsulatedKey, HeaderModel, HeaderMaxOu
 
 var (
 	ErrHeaderMissing = &e2ee.Error{Type: "e2ee_header_missing", Message: "EHBP needs Ehbp-Encapsulated-Key, X-Tinfoil-Model, and X-Tinfoil-Max-Output-Tokens."}
-	ErrInvalidKey    = &e2ee.Error{Type: "e2ee_invalid_public_key", Message: "Ehbp-Encapsulated-Key must be the request's X25519 encapsulated key in 64 lowercase hexadecimal characters."}
+	ErrInvalidKey    = &e2ee.Error{Type: "e2ee_invalid_public_key", Message: "Ehbp-Encapsulated-Key must be the request's encapsulated key in 64 (X25519) or 2240 (X-Wing) lowercase hexadecimal characters."}
 	ErrInvalidLimit  = &e2ee.Error{Type: "e2ee_output_limit_required", Message: "X-Tinfoil-Max-Output-Tokens must be a positive integer, because the proxy can't read the sealed body's limit."}
 	ErrNotFramed     = &e2ee.Error{Type: "e2ee_content_not_encrypted", Message: "The body must be the whole request sealed in EHBP frames: each a 4-byte big-endian length and then that many bytes of ciphertext, from 16 bytes to 1 MiB, with the body ending where a frame ends."}
 	ErrNotApplied    = fmt.Errorf("%w: no %s of %d bytes", e2ee.ErrNotApplied, HeaderResponseNonce, NonceLen)
@@ -41,7 +41,7 @@ var (
 var Scheme = &chat.Scheme{Name: Protocol, Version: Version, Headers: RequestHeaders[:], Parse: parse, ErrHeaderMissing: ErrHeaderMissing, SealsBody: true}
 
 type Params struct {
-	Encapsulated [KeyLen]byte
+	Encapsulated []byte
 	Model        string
 	Limit        int
 }
@@ -56,8 +56,11 @@ func parse(get func(name string) string) (chat.E2EE, bool, error) {
 		return nil, true, ErrHeaderMissing
 	}
 	var p Params
-	if key, ok := LowerHex(get(HeaderEncapsulatedKey), KeyLen); ok {
-		copy(p.Encapsulated[:], key)
+	rawKey := get(HeaderEncapsulatedKey)
+	if key, ok := LowerHex(rawKey, KeyLen); ok {
+		p.Encapsulated = key
+	} else if key, ok := LowerHex(rawKey, XWingEncLen); ok {
+		p.Encapsulated = key
 	} else {
 		return nil, true, ErrInvalidKey
 	}
@@ -77,7 +80,7 @@ func LowerHex(text string, n int) ([]byte, bool) {
 // Forward passes the encapsulated key, which the enclave opens the body with. The route names the model and
 // the limit itself, from what it admitted.
 func (p Params) Forward(set func(name, value string)) {
-	set(HeaderEncapsulatedKey, hex.EncodeToString(p.Encapsulated[:]))
+	set(HeaderEncapsulatedKey, hex.EncodeToString(p.Encapsulated))
 }
 
 // Confirm requires the response nonce every sealed reply carries: without it the reply is not sealed to the

@@ -88,7 +88,7 @@ func (Dev) Peer(document []byte, expect verify.Expectation) ([]byte, verify.Key,
 	if err := verify.Fresh(s.IssuedAt, expect.Now); err != nil {
 		return nil, verify.Key{}, err
 	}
-	if err := verify.P256(s.TLS); err != nil {
+	if err := verify.ECDSASPKI(s.TLS); err != nil {
 		return nil, verify.Key{}, err
 	}
 	return s.TLS, verify.Key{PublicKey: s.PublicKey, XWingSHA256: s.XWingSHA256, TLS: s.TLS, Nonce: s.Nonce, IssuedAt: s.IssuedAt}, nil

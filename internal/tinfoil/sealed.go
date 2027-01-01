@@ -10,18 +10,8 @@ import (
 	"morse/backend/internal/upstream"
 )
 
-func postSealed(ctx context.Context, endpoint upstream.Endpoint, key [32]byte, path string, header http.Header, body []byte, limit int64) (upstream.Reply, []byte, error) {
-	sealed, wire, err := ehbpclient.SealRequest(key[:], body)
-	if err != nil {
-		return upstream.Reply{}, nil, err
-	}
-	header = header.Clone()
-	if header == nil {
-		header = http.Header{}
-	}
-	header.Set(ehbp.HeaderEncapsulatedKey, sealed.EncapsulatedHex())
-	header.Set("Content-Type", "application/json")
-	endpoint.OpenRefusal = func(r upstream.Reply) []byte {
+func openSealedRefusal(sealed ehbpclient.Request) func(upstream.Reply) []byte {
+	return func(r upstream.Reply) []byte {
 		opener, err := sealed.Reply(r.Header.Get(ehbp.HeaderResponseNonce))
 		if err != nil {
 			// why: a refusal before the enclave opens the request, such as a 401, 402, 422 key-config or 429 key cap, arrives in the clear.
@@ -33,6 +23,20 @@ func postSealed(ctx context.Context, endpoint upstream.Endpoint, key [32]byte, p
 		}
 		return plain
 	}
+}
+
+func postSealed(ctx context.Context, endpoint upstream.Endpoint, key []byte, path string, header http.Header, body []byte, limit int64) (upstream.Reply, []byte, error) {
+	sealed, wire, err := ehbpclient.SealRequest(key, body)
+	if err != nil {
+		return upstream.Reply{}, nil, err
+	}
+	header = header.Clone()
+	if header == nil {
+		header = http.Header{}
+	}
+	header.Set(ehbp.HeaderEncapsulatedKey, sealed.EncapsulatedHex())
+	header.Set("Content-Type", "application/json")
+	endpoint.OpenRefusal = openSealedRefusal(sealed)
 	reply, err := endpoint.Call(ctx, upstream.Request{Method: http.MethodPost, Path: path, Header: header, Body: wire}, limit)
 	switch {
 	case err != nil:

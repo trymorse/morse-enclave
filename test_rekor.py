@@ -517,6 +517,131 @@ class RekorTest(unittest.TestCase):
                     got = {"reason": e.reason}
                 self.assertEqual(got, case["want"])
 
+    def test_p384_hashed_rekord_and_door_record_verify_while_mismatches_are_refused(self):
+        fixed_spki = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        want_d384 = "8e6c58dab5f887ea476b0edcee4b0c1ed0d573ca0b6a05449096bb4e240e5b1f96eaab10834c04fee7e8eae9b28b9240"
+        self.assertEqual(check_door.records.record_digest_384(fixed_spki).hex(), want_d384)
+
+        p384_key = ec.generate_private_key(ec.SECP384R1())
+        p384_spki_hex = spki_hex(p384_key)
+        d384 = check_door.records.record_digest_384(p384_spki_hex)
+        rec = Door.record(None, document(self.hpke, p384_key), None, 7)
+        cert = record_certificate(rec)
+        body_p384 = json.dumps({
+            "apiVersion": "0.0.2",
+            "kind": "hashedrekord",
+            "spec": {"hashedRekordV002": {
+                "data": {"algorithm": "SHA2_384", "digest": b64(d384)},
+                "signature": {"content": b64(b"0\x06\x02\x01\x01\x02\x01\x01"), "verifier": {"keyDetails": "PKIX_ECDSA_P384_SHA_384", "x509Certificate": {"rawBytes": b64(cert)}}},
+            }},
+        }).encode()
+        idx = self.log.add(body_p384)
+        logged = rekor.verify_logged(self.log.entry(idx), self.shards(), self.policy)
+        self.assertEqual(logged.body.algorithm, "SHA2_384")
+        self.assertEqual(logged.body.key_details, "PKIX_ECDSA_P384_SHA_384")
+        self.assertEqual(logged.body.digest, d384)
+        verified = self.verify(self.log.entry(idx))
+        self.assertEqual(verified.spki_sha256, p384_spki_hex)
+
+        for alg, dlen, kd in (
+            ("SHA2_256", 32, "PKIX_ECDSA_P384_SHA_384"),
+            ("SHA2_384", 48, "PKIX_ECDSA_P256_SHA_256"),
+            ("SHA2_384", 32, "PKIX_ECDSA_P384_SHA_384"),
+            ("SHA2_256", 48, "PKIX_ECDSA_P256_SHA_256"),
+            ("SHA2_512", 64, "PKIX_ECDSA_P384_SHA_384"),
+        ):
+            bad = json.dumps({
+                "apiVersion": "0.0.2",
+                "kind": "hashedrekord",
+                "spec": {"hashedRekordV002": {
+                    "data": {"algorithm": alg, "digest": b64(b"\xab" * dlen)},
+                    "signature": {"content": b64(b"\x01"), "verifier": {"keyDetails": kd, "x509Certificate": {"rawBytes": b64(cert)}}},
+                }},
+            }).encode()
+            with self.assertRaises(ValueError):
+                rekor.parse_hashed_rekord(bad)
+
+        idx_bad = self.log.add(hashed_rekord(check_door.records.record_digest(p384_spki_hex), cert))
+        self.refused(self.log.entry(idx_bad), "digest")
+
+    def test_c2sp_0x06_mldsa44_witnesses_verify_and_adverse_cases_fail(self):
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+
+        def subtree_bytes(cosigner: str, ts: int, origin: str, tree_size: int, root_hash: bytes) -> bytes:
+            cb, ob = cosigner.encode(), origin.encode()
+            return (
+                b"subtree/v1\n\x00"
+                + bytes([len(cb)]) + cb
+                + ts.to_bytes(8, "big")
+                + bytes([len(ob)]) + ob
+                + (0).to_bytes(8, "big")
+                + tree_size.to_bytes(8, "big")
+                + root_hash
+            )
+
+        priv = mldsa.MLDSA44PrivateKey.generate()
+        pub = priv.public_key().public_bytes_raw()
+        name = "pq.witness.example"
+        kh = rekor.key_hash(name, rekor.COSIGNATURE_MLDSA44_ALG, pub)
+        vkey = f"{name}+{kh.hex()}+{b64(bytes([0x06]) + pub)}"
+        pol = rekor.make_policy(2, [(vkey, "PQ Operator"), (WITNESSES[0].vkey, WITNESSES[0].operator)])
+
+        seconds = int(NOW.timestamp())
+        root = mth([rekor.leaf_hash(b) for b in self.log.bodies])
+        size = len(self.log.bodies)
+        msg = subtree_bytes(name, seconds, self.log.origin, size, root)
+        sig = priv.sign(msg)
+        pq_line = f"— {name} {b64(kh + seconds.to_bytes(8, 'big') + sig)}\n"
+
+        note_base = self.log.checkpoint(witnesses=[WITNESSES[0]], when=NOW)
+        head, _ = note_base.split("\n\n", 1)
+        head_ext = head + "\next=ignored\n"
+        log_sig = self.log.key.sign(head_ext.encode())
+        log_kh = rekor.key_hash(self.log.origin, rekor.LOG_SIGNATURE_ALG, self.shards()[self.log.log_id].key)
+        ed_msg = f"cosignature/v1\ntime {seconds}\n".encode() + head_ext.encode()
+        ed_sig = WITNESSES[0].key.sign(ed_msg)
+        ed_kh = rekor.key_hash(WITNESSES[0].name, rekor.COSIGNATURE_ALG, rekor.parse_witness(WITNESSES[0].vkey, WITNESSES[0].operator).key)
+        note_ext = (
+            head_ext
+            + "\n"
+            + f"— {self.log.origin} {b64(log_kh + log_sig)}\n"
+            + f"— {WITNESSES[0].name} {b64(ed_kh + seconds.to_bytes(8, 'big') + ed_sig)}\n"
+        )
+        cp = rekor.verify_note(note_ext + pq_line, self.shards()[self.log.log_id], pol, size, root)
+        self.assertEqual([c.operator for c in cp.cosigners], sorted(["PQ Operator", WITNESSES[0].operator]))
+
+        bad_msg = subtree_bytes(name, seconds, self.log.origin, size + 1, root)
+        bad_line = f"— {name} {b64(kh + seconds.to_bytes(8, 'big') + priv.sign(bad_msg))}\n"
+        with self.assertRaises(rekor.Refusal) as ctx:
+            rekor.verify_note(note_ext + bad_line, self.shards()[self.log.log_id], pol, size, root)
+        self.assertEqual(ctx.exception.reason, "witnesses")
+
+        zero_msg = subtree_bytes(name, 0, self.log.origin, size, root)
+        zero_line = f"— {name} {b64(kh + (0).to_bytes(8, 'big') + priv.sign(zero_msg))}\n"
+        with self.assertRaises(rekor.Refusal) as ctx:
+            rekor.verify_note(note_ext + zero_line, self.shards()[self.log.log_id], pol, size, root)
+        self.assertEqual(ctx.exception.reason, "witnesses")
+
+        short_raw = bytes([0x06]) + pub[:1311]
+        short_kh = rekor.key_hash(name, 0x06, pub[:1311])
+        with self.assertRaises(ValueError):
+            rekor.parse_witness(f"{name}+{short_kh.hex()}+{b64(short_raw)}", "PQ Operator")
+
+        vec_path = Path(__file__).resolve().parents[3] / "internal" / "sigstore" / "rekorv2" / "testdata" / "c2sp_0x06_vector.json"
+        if vec_path.is_file():
+            vec = json.loads(vec_path.read_text())
+            v_shards, _ = rekor.read_shards(vec["trusted_root"])
+            v_shard = next(iter(v_shards.values()))
+            v_pol = rekor.make_policy(1, [(vec["vkey"], vec["operator"])])
+            v_root = base64.b64decode(vec["root_b64"])
+            v_cp = rekor.verify_note(vec["note"], v_shard, v_pol, vec["size"], v_root)
+            self.assertEqual(len(v_cp.cosigners), 1)
+            self.assertEqual(v_cp.cosigners[0].operator, vec["operator"])
+            self.assertEqual(int(v_cp.cosigners[0].time.timestamp()), vec["seconds"])
+            with self.assertRaises(rekor.Refusal) as ctx:
+                rekor.verify_note(vec["zero_ts_note"], v_shard, v_pol, vec["size"], v_root)
+            self.assertEqual(ctx.exception.reason, "witnesses")
+
 
 if __name__ == "__main__":
     unittest.main()

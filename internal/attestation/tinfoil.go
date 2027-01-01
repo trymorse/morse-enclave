@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-sev-guest/verify/trust"
 
 	"morse/backend/internal/aci"
+	"morse/backend/internal/e2ee/ehbp"
 )
 
 const (
@@ -59,6 +60,7 @@ type TinfoilReport struct {
 	Measurement string
 	TLS         aci.SPKI
 	HPKE        [32]byte
+	HPKEPQ      *[ehbp.XWingPublicKeyLen]byte
 	ChipID      string
 	TCB         SNPTCB
 	FMC         *uint8
@@ -67,6 +69,13 @@ type TinfoilReport struct {
 	TDX         *TinfoilTDX
 	Endpoint    Endpoint[aci.SPKI]
 	Provenance  Provenance
+}
+
+func (r TinfoilReport) SealKey() []byte {
+	if r.HPKEPQ != nil {
+		return bytes.Clone(r.HPKEPQ[:])
+	}
+	return bytes.Clone(r.HPKE[:])
 }
 
 func (r TinfoilReport) Facts() []any {
@@ -161,17 +170,18 @@ func vcekNamesReport(report *spb.Report, vcek *x509.Certificate) error {
 	return nil
 }
 
-func tinfoilReport(host string, report *spb.Report, tls aci.SPKI, hpke [32]byte, notAfter time.Time) TinfoilReport {
+func tinfoilReport(host string, report *spb.Report, keys tinfoilKeySet, notAfter time.Time) TinfoilReport {
 	r := TinfoilReport{
 		Host:        host,
 		Measurement: hex.EncodeToString(report.GetMeasurement()),
-		TLS:         tls,
-		HPKE:        hpke,
+		TLS:         keys.tls,
+		HPKE:        keys.hpke,
+		HPKEPQ:      keys.hpkePQ,
 		ChipID:      hex.EncodeToString(report.GetChipId()),
 		TCB:         snpTCB(report.GetReportedTcb()),
 		Policy:      report.GetPolicy(),
 		VMPL:        report.GetVmpl(),
-		Endpoint:    Endpoint[aci.SPKI]{ID: host, NotAfter: notAfter, Keys: []aci.SPKI{tls}},
+		Endpoint:    Endpoint[aci.SPKI]{ID: host, NotAfter: notAfter, Keys: []aci.SPKI{keys.tls}},
 	}
 	if turin, _ := isTurin(report); turin {
 		t := readTurinTCB(report.GetReportedTcb())

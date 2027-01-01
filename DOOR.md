@@ -10,7 +10,7 @@ For each entry the watcher checks:
 
 - the entry's inclusion in a checkpoint that the shard signed, with the shard's key from Sigstore's TUF repository, walked forward from the root the door's image embeds (`TUF_ROOT_SHA256`);
 - that at least `WITNESS_K` operators of the witnesses in `WITNESSES` cosigned that checkpoint;
-- the record in the entry's certificate. The watcher does not check the certificate's signature, which proves nothing. The record's Nitro document must verify under AWS's root at the document's own time, carry the PCRs of an image that `enclave_pins.json` in morse-pins listed unrevoked for prod at that time, attest the P-256 TLS key that the record and the entry's digest name, and carry a nonce that attests the record's origin.
+- the record in the entry's certificate. The watcher does not check the certificate's signature, which proves nothing. The record's Nitro document must verify under AWS's root at the document's own time, carry the PCRs of an image that `enclave_pins.json` in morse-pins listed unrevoked for prod at that time, attest the P-256 or P-384 TLS key that the record and the entry's digest name, and carry a nonce that attests the record's origin.
 
 `CHECKS` in the script lists what it then checks:
 

@@ -279,7 +279,7 @@ class RecordsTest(Fixture):
     def test_a_rsa_public_key_fails(self):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         index = self.door.add(self.door.record(document(self.door.hpke[2], key), None, 8))
-        self.assertIn(self.ignored(index, "document: the document's public_key is not a P-256 key"), self.door.run()[1])
+        self.assertIn(self.ignored(index, "document: the document's public_key is not a P-256 or P-384 key"), self.door.run()[1])
 
     def test_a_dev_document_fails(self):
         tls = self.door.needed(ec.generate_private_key(ec.SECP256R1()))

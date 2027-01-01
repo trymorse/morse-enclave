@@ -428,9 +428,10 @@ type tinfoilVendor struct{ vendor }
 func (v tinfoilVendor) NewGate(up attester.Upstream, d Deps) Gate {
 	gateway := tinfoil.NewGateway(up.BaseURL, up.Host, d.Unpinned).WithIntelPCS(d.Policy)
 	var list *tinfoil.List
+	hpke := new(atomic.Pointer[[]byte])
 	g := attested.NewTLSGate(attested.Config[aci.SPKI]{
 		Scope:    v.Scope(up).String(),
-		Verifier: tinfoilVerifier(d.Policy, up.Host, attestation.TinfoilPins),
+		Verifier: checkerVerifier(d.Policy, up.Host, attestation.TinfoilPins, storeSealKey(hpke)),
 		Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
 			return gateway.Nonced(ctx, nonce.String())
 		},
@@ -445,7 +446,7 @@ func (v tinfoilVendor) NewGate(up attester.Upstream, d Deps) Gate {
 		},
 	}, up.Host, d.Base)
 	list = newRouterList(up, g, d.Lists)
-	return tinfoilGate{TLSGate: g, policy: d.Policy, list: list}
+	return tinfoilGate{TLSGate: g, policy: d.Policy, list: list, hpke: hpke}
 }
 
 func newRouterList(up attester.Upstream, g *attested.TLSGate, observe func(tinfoil.ListEvent)) *tinfoil.List {
@@ -460,6 +461,10 @@ func TinfoilGate(g *attested.TLSGate, up attester.Upstream, observe func(tinfoil
 
 // It reads the active pins on each verification, so a runtime swap reaches the gate.
 func tinfoilVerifier(policy attestation.Policy, host string, active func() attestation.RouterPins) attested.Verifier[aci.SPKI] {
+	return checkerVerifier(policy, host, active, nil)
+}
+
+func checkerVerifier(policy attestation.Policy, host string, active func() attestation.RouterPins, admitted func(attestation.TinfoilReport)) attested.Verifier[aci.SPKI] {
 	return func(ctx context.Context, doc []byte, nonce attestation.Nonce) (attestation.Verdicts[aci.SPKI], error) {
 		r, err := policy.VerifyTinfoilNonced(ctx, doc, nonce, host)
 		if err != nil {
@@ -468,6 +473,9 @@ func tinfoilVerifier(policy attestation.Policy, host string, active func() attes
 		v, err := active().Judge(r)
 		if err != nil {
 			return attestation.Verdicts[aci.SPKI]{}, err
+		}
+		if len(v.Endpoints) > 0 && admitted != nil {
+			admitted(r)
 		}
 		v.Serve = func(func(string) bool) json.RawMessage { return doc }
 		return v, nil
@@ -505,6 +513,16 @@ type tinfoilGate struct {
 	*attested.TLSGate
 	policy attestation.Policy
 	list   *tinfoil.List
+	hpke   *atomic.Pointer[[]byte]
+}
+
+func (g tinfoilGate) sealKey() ([]byte, bool) {
+	if g.hpke != nil && g.Ready() {
+		if k := g.hpke.Load(); k != nil {
+			return *k, true
+		}
+	}
+	return nil, false
 }
 
 func (g tinfoilGate) Run(ctx context.Context) {
@@ -521,7 +539,11 @@ func (g tinfoilGate) Route(up attester.Upstream) chat.VerbatimRoute {
 }
 
 func (g tinfoilGate) Plain(up attester.Upstream) Plain {
-	return tinfoil.NewPlain(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g).WithList(g.list)
+	p := tinfoil.NewPlain(up.BaseURL, up.Host, up.Model, up.APIKey, g.Client(), g).WithList(g.list)
+	if g.hpke != nil {
+		return p.WithSeal(g.sealKey)
+	}
+	return p
 }
 
 // PrivacyFilter is the Privacy Veil's filter: Tinfoil's privacy filter enclave, verified against its own pins, which
@@ -530,15 +552,22 @@ type PrivacyFilter struct {
 	*attested.TLSGate
 	*tinfoil.Filter
 	scope string
-	// hpke is the X25519 key of the latest report that verified, which each request's body is sealed to.
-	hpke atomic.Pointer[[32]byte]
+	// why: each request's body is sealed to the attested HPKE key (X-Wing when hpke-pq is attested, X25519 otherwise).
+	hpke atomic.Pointer[[]byte]
 }
 
-func (f *PrivacyFilter) sealKey() ([32]byte, bool) {
+func (f *PrivacyFilter) sealKey() ([]byte, bool) {
 	if k := f.hpke.Load(); k != nil && f.Ready() {
 		return *k, true
 	}
-	return [32]byte{}, false
+	return nil, false
+}
+
+func storeSealKey(dst *atomic.Pointer[[]byte]) func(attestation.TinfoilReport) {
+	return func(r attestation.TinfoilReport) {
+		key := r.SealKey()
+		dst.Store(&key)
+	}
 }
 
 func NewPrivacyFilter(apiKey string, d Deps) *PrivacyFilter {
@@ -548,7 +577,7 @@ func NewPrivacyFilter(apiKey string, d Deps) *PrivacyFilter {
 	pf := &PrivacyFilter{scope: attester.Tinfoil.Name + "/" + host}
 	pf.TLSGate = attested.NewTLSGate(attested.Config[aci.SPKI]{
 		Scope:    pf.scope,
-		Verifier: filterVerifier(d.Policy, host, attestation.TinfoilFilterPins, func(r attestation.TinfoilReport) { pf.hpke.Store(&r.HPKE) }),
+		Verifier: filterVerifier(d.Policy, host, attestation.TinfoilFilterPins, storeSealKey(&pf.hpke)),
 		Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
 			return gateway.Nonced(ctx, nonce.String())
 		},
@@ -565,14 +594,14 @@ type PromptChecker struct {
 	*attested.TLSGate
 	*tinfoil.PromptChecker
 	scope string
-	hpke  atomic.Pointer[[32]byte]
+	hpke  atomic.Pointer[[]byte]
 }
 
-func (c *PromptChecker) sealKey() ([32]byte, bool) {
+func (c *PromptChecker) sealKey() ([]byte, bool) {
 	if k := c.hpke.Load(); k != nil && c.Ready() {
 		return *k, true
 	}
-	return [32]byte{}, false
+	return nil, false
 }
 
 func NewPromptChecker(apiKey, model string, d Deps) *PromptChecker {
@@ -582,7 +611,7 @@ func NewPromptChecker(apiKey, model string, d Deps) *PromptChecker {
 	pc := &PromptChecker{scope: attester.Tinfoil.Name + "/" + host + "/" + model}
 	pc.TLSGate = attested.NewTLSGate(attested.Config[aci.SPKI]{
 		Scope:    pc.scope,
-		Verifier: checkerVerifier(d.Policy, host, attestation.TinfoilPins, func(r attestation.TinfoilReport) { pc.hpke.Store(&r.HPKE) }),
+		Verifier: checkerVerifier(d.Policy, host, attestation.TinfoilPins, storeSealKey(&pc.hpke)),
 		Fetch: func(ctx context.Context, nonce attestation.Nonce) ([]byte, error) {
 			return gateway.Nonced(ctx, nonce.String())
 		},
@@ -593,21 +622,3 @@ func NewPromptChecker(apiKey, model string, d Deps) *PromptChecker {
 }
 
 func (c *PromptChecker) Scope() string { return c.scope }
-
-func checkerVerifier(policy attestation.Policy, host string, active func() attestation.RouterPins, admitted func(attestation.TinfoilReport)) attested.Verifier[aci.SPKI] {
-	return func(ctx context.Context, doc []byte, nonce attestation.Nonce) (attestation.Verdicts[aci.SPKI], error) {
-		r, err := policy.VerifyTinfoilNonced(ctx, doc, nonce, host)
-		if err != nil {
-			return attestation.Verdicts[aci.SPKI]{}, err
-		}
-		v, err := active().Judge(r)
-		if err != nil {
-			return attestation.Verdicts[aci.SPKI]{}, err
-		}
-		if len(v.Endpoints) > 0 {
-			admitted(r)
-		}
-		v.Serve = func(func(string) bool) json.RawMessage { return doc }
-		return v, nil
-	}
-}

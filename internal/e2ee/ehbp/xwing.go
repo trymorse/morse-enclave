@@ -16,9 +16,10 @@ const (
 	HeaderXWingMaxOutput = "X-Morse-Max-Output-Tokens"
 	XWingProtocol        = "morse-ehbp-xwing-v1"
 	XWingEncLen          = 1120
+	XWingPublicKeyLen    = 1216
 )
 
-// why: names of their own keep a post-quantum exchange from ever parsing as the X25519 one, or the other way round.
+// why: names of their own keep a Morse GPU host exchange from ever parsing as Tinfoil's EHBP scheme, or the other way round.
 var XWingRequestHeaders = [...]string{HeaderXWingKey, HeaderXWingHost, HeaderXWingModel, HeaderXWingMaxOutput}
 
 var (

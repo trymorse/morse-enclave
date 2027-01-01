@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -41,10 +43,25 @@ type Receipt struct {
 
 func (r Receipt) logged() Logged { return Logged{Log: r.log, Index: r.index} }
 
-// RecordDigest is H, the digest K signs for every entry of its record, and
-// the digest a watcher requires of every entry it counts.
 func RecordDigest(spkiSHA256 string) [32]byte {
 	return sha256.Sum256([]byte(RecordType + "\n" + spkiSHA256 + "\n"))
+}
+
+func RecordDigest384(spkiSHA256 string) [48]byte {
+	return sha512.Sum384([]byte(RecordType + "\n" + spkiSHA256 + "\n"))
+}
+
+func recordDigestForCurve(curve elliptic.Curve, spkiSHA256 string) ([]byte, string, error) {
+	switch curve {
+	case elliptic.P256():
+		d := RecordDigest(spkiSHA256)
+		return d[:], rekorv2.KeyDetailsECDSAP256SHA256, nil
+	case elliptic.P384():
+		d := RecordDigest384(spkiSHA256)
+		return d[:], rekorv2.KeyDetailsECDSAP384SHA384, nil
+	default:
+		return nil, "", errors.New("unsupported door key curve")
+	}
 }
 
 func recordCertificate(key held, r Record, start time.Time) ([]byte, error) {
@@ -115,20 +132,23 @@ func (d *Door) entry() (Entry, *Refusal) {
 	if _, unrecorded := c.state.(Unrecorded); !unrecorded {
 		return Entry{}, refuse(http.StatusConflict, "recorded", "this door's record is already proven")
 	}
-	digest := RecordDigest(c.key.spkiSHA256())
-	signature, err := ecdsa.SignASN1(rand.Reader, c.key.private, digest[:])
+	digest, _, err := recordDigestForCurve(c.key.private.Curve, c.key.spkiSHA256())
 	if err != nil {
 		return Entry{}, refuse(http.StatusInternalServerError, "unsigned", "%v", err)
 	}
-	return Entry{Certificate: c.record, Digest: digest[:], Signature: signature}, nil
+	signature, err := ecdsa.SignASN1(rand.Reader, c.key.private, digest)
+	if err != nil {
+		return Entry{}, refuse(http.StatusInternalServerError, "unsigned", "%v", err)
+	}
+	return Entry{Certificate: c.record, Digest: digest, Signature: signature}, nil
 }
 
 // prove is step 8 of PUT /door/record: the verified entry carries this
 // custody's record certificate and a signature by its key over H.
 func prove(c *custody, e rekorv2.Entry) (Receipt, *Refusal) {
 	body := e.Body()
-	digest := RecordDigest(c.key.spkiSHA256())
-	if body.Digest != digest || !bytes.Equal(body.Certificate, c.record) || !ecdsa.VerifyASN1(&c.key.private.PublicKey, digest[:], body.Signature) {
+	digest, keyDetails, err := recordDigestForCurve(c.key.private.Curve, c.key.spkiSHA256())
+	if err != nil || body.KeyDetails != keyDetails || !bytes.Equal(body.Digest, digest) || !bytes.Equal(body.Certificate, c.record) || !ecdsa.VerifyASN1(&c.key.private.PublicKey, digest, body.Signature) {
 		return Receipt{}, refuse(http.StatusUnprocessableEntity, string(rekorv2.NotThisRecord), "the entry does not carry this custody's record and a signature by its key")
 	}
 	return Receipt{log: e.Origin(), index: e.Index()}, nil

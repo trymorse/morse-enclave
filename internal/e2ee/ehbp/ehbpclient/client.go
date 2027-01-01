@@ -1,6 +1,5 @@
-// Package ehbpclient is the client's end of an EHBP exchange: it seals a request to an enclave's attested X25519 key
-// and opens the reply. It holds no way to open a request, so a process that links it, the enclave worker sealing its
-// own calls to Tinfoil's privacy filter among them, can read only the replies to what it sent.
+// why: ehbpclient holds no way to open a request, so an enclave worker sealing calls to an attested HPKE key
+// (X-Wing or X25519) can read only the replies to what it sent.
 package ehbpclient
 
 import (
@@ -43,8 +42,14 @@ type Request struct {
 
 func (r Request) EncapsulatedHex() string { return hex.EncodeToString(r.Encapsulated) }
 
-// SealRequest seals plaintext to the enclave's X25519 key as framed ciphertext.
 func SealRequest(recipient, plaintext []byte) (Request, []byte, error) {
+	if len(recipient) == ehbp.XWingPublicKeyLen {
+		pk, err := hpke.MLKEM768X25519().NewPublicKey(recipient)
+		if err != nil {
+			return Request{}, nil, err
+		}
+		return SealRequestTo(pk, plaintext)
+	}
 	pub, err := ecdh.X25519().NewPublicKey(recipient)
 	if err != nil {
 		return Request{}, nil, err

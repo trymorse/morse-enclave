@@ -1,6 +1,6 @@
 """Rekor v2 entries, verified offline, for check_door.py. It is not a script.
 
-It checks the logs of Sigstore's trusted_root.json, signed notes and their cosignature/v1 cosignatures, RFC 9162
+It checks the logs of Sigstore's trusted_root.json, signed notes and their 0x04 Ed25519 and 0x06 ML-DSA-44 checkpoint cosignatures, RFC 9162
 inclusion and consistency proofs, C2SP tlog-tiles, and the strict hashedrekord v0.0.2 body. The door's enclave runs
 the same checks before it serves.
 """
@@ -17,10 +17,14 @@ from datetime import datetime, timezone
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives.asymmetric import ed25519, mldsa
 
 LOG_SIGNATURE_ALG = 0x01
 COSIGNATURE_ALG = 0x04
+COSIGNATURE_MLDSA44_ALG = 0x06
+MLDSA44_PUBLIC_KEY_SIZE = 1312
+MLDSA44_SIGNATURE_SIZE = 2420
+COSIGNED_SUBTREE_LABEL = b"subtree/v1\n\x00"
 MAX_NOTE_SIGNATURES = 100
 TILE_HEIGHT = 8
 TILE_WIDTH = 1 << TILE_HEIGHT
@@ -104,8 +108,39 @@ def ed25519_verifies(key, signature, message):
         return False
 
 
+def mldsa44_verifies(key, signature, message):
+    try:
+        mldsa.MLDSA44PublicKey.from_public_bytes(key).verify(signature, message)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
 def valid_name(name):
     return name != "" and not any(c in name for c in " +\n\t")
+
+
+def valid_cosigner_name(name):
+    encoded = name.encode("utf-8")
+    return 1 <= len(encoded) <= 255 and all(b >= 0x20 for b in encoded)
+
+
+def cosigned_subtree_message(cosigner_name, seconds, origin, size, root):
+    if not valid_cosigner_name(cosigner_name) or not valid_cosigner_name(origin):
+        return None
+    name_bytes = cosigner_name.encode("utf-8")
+    origin_bytes = origin.encode("utf-8")
+    return (
+        COSIGNED_SUBTREE_LABEL
+        + bytes([len(name_bytes)])
+        + name_bytes
+        + seconds.to_bytes(8, "big")
+        + bytes([len(origin_bytes)])
+        + origin_bytes
+        + (0).to_bytes(8, "big")
+        + size.to_bytes(8, "big")
+        + root
+    )
 
 
 @dataclass(frozen=True)
@@ -113,10 +148,11 @@ class Witness:
     name: str
     operator: str
     key: bytes
+    alg: int = COSIGNATURE_ALG
 
     @property
     def hash(self):
-        return key_hash(self.name, COSIGNATURE_ALG, self.key)
+        return key_hash(self.name, self.alg, self.key)
 
 
 def parse_witness(vkey, operator):
@@ -126,9 +162,22 @@ def parse_witness(vkey, operator):
         raw = base64.b64decode(key_b64, validate=True)
     except (binascii.Error, ValueError):
         raw = b""
-    if not valid_name(name) or not operator or len(raw) != 33 or raw[0] != COSIGNATURE_ALG:
-        raise ValueError(f"{vkey!r} is not a cosignature/v1 Ed25519 verifier key with an operator")
-    w = Witness(name, operator, raw[1:])
+    if not valid_name(name) or not operator or len(raw) < 2:
+        raise ValueError(f"{vkey!r} is not a cosignature/v1 Ed25519 or ML-DSA-44 verifier key with an operator")
+    alg, key_bytes = raw[0], raw[1:]
+    if alg == COSIGNATURE_ALG:
+        if len(key_bytes) != 32:
+            raise ValueError(f"{vkey!r} is not a cosignature/v1 Ed25519 or ML-DSA-44 verifier key with an operator")
+    elif alg == COSIGNATURE_MLDSA44_ALG:
+        if len(key_bytes) != MLDSA44_PUBLIC_KEY_SIZE or not valid_cosigner_name(name):
+            raise ValueError(f"{vkey!r} is not a cosignature/v1 Ed25519 or ML-DSA-44 verifier key with an operator")
+        try:
+            mldsa.MLDSA44PublicKey.from_public_bytes(key_bytes)
+        except ValueError as e:
+            raise ValueError(f"{vkey!r} is not a valid ML-DSA-44 verifier key") from e
+    else:
+        raise ValueError(f"{vkey!r} is not a cosignature/v1 Ed25519 or ML-DSA-44 verifier key with an operator")
+    w = Witness(name, operator, key_bytes, alg)
     if w.hash.hex() != hash_hex:
         raise ValueError(f"the key hash of {name} is not its key's")
     return w
@@ -149,15 +198,40 @@ class Policy:
     def names(self):
         return {w.name for w in self.witnesses}
 
-    def count(self, text, signatures):
+    def count(self, text, signatures, origin=None, size=None, root=None):
+        parsed = None
         earliest = {}
         for name, hash_, sig in signatures:
+            if len(sig) < 8:
+                continue
+            seconds = int.from_bytes(sig[:8], "big")
+            # 253402300799 is the last second of year 9999, as far as a Python datetime goes.
+            if seconds > 253402300799:
+                continue
             for w in self.witnesses:
-                if w.name != name or w.hash != hash_ or len(sig) != 8 + 64:
+                if w.name != name or w.hash != hash_:
                     continue
-                seconds = int.from_bytes(sig[:8], "big")
-                # 253402300799 is the last second of year 9999, as far as a Python datetime goes.
-                if seconds > 253402300799 or not ed25519_verifies(w.key, sig[8:], b"cosignature/v1\ntime %d\n" % seconds + text):
+                if w.alg == COSIGNATURE_ALG:
+                    if len(sig) != 8 + 64:
+                        continue
+                    if not ed25519_verifies(w.key, sig[8:], b"cosignature/v1\ntime %d\n" % seconds + text):
+                        continue
+                elif w.alg == COSIGNATURE_MLDSA44_ALG:
+                    if seconds == 0 or len(sig) != 8 + MLDSA44_SIGNATURE_SIZE:
+                        continue
+                    if origin is None or size is None or root is None:
+                        if parsed is None:
+                            try:
+                                parsed = parse_checkpoint_text(text)
+                            except (ValueError, UnicodeDecodeError):
+                                parsed = False
+                        if not parsed:
+                            continue
+                        origin, size, root = parsed
+                    msg = cosigned_subtree_message(w.name, seconds, origin, size, root)
+                    if msg is None or not mldsa44_verifies(w.key, sig[8:], msg):
+                        continue
+                else:
                     continue
                 t = datetime.fromtimestamp(seconds, timezone.utc)
                 if w.operator not in earliest or t < earliest[w.operator].time:
@@ -171,7 +245,7 @@ def make_policy(k, listed):
     for i, w in enumerate(witnesses):
         if operator_of.setdefault(w.name, w.operator) != w.operator:
             raise ValueError(f"{w.name} is listed under {operator_of[w.name]} and {w.operator}")
-        if any(v.key == w.key for v in witnesses[:i]):
+        if any(v.alg == w.alg and v.key == w.key for v in witnesses[:i]):
             raise ValueError(f"a key of {w.name} is listed twice")
     if k < 1 or k > len(set(operator_of.values())):
         raise ValueError(f"k is {k} and {len(set(operator_of.values()))} operators are listed")
@@ -296,7 +370,7 @@ def verify_note(note, shard, policy, size=None, root=None):
     log_hash = key_hash(shard.origin, LOG_SIGNATURE_ALG, shard.key)
     if not any(name == shard.origin and h == log_hash and len(sig) == 64 and ed25519_verifies(shard.key, sig, text) for name, h, sig in signatures):
         raise Refusal("log_signature", f"no signature line by {shard.origin} verifies under its key")
-    counted = policy.count(text, signatures)
+    counted = policy.count(text, signatures, origin=origin, size=note_size, root=note_root)
     if len(counted) < policy.k:
         raise Refusal("witnesses", f"{len(counted)} of the {policy.k} cosignatures needed")
     when = counted[policy.k - 1].time
@@ -488,6 +562,8 @@ class HashedRekord:
     digest: bytes
     signature: bytes
     certificate: bytes
+    algorithm: str = "SHA2_256"
+    key_details: str = "PKIX_ECDSA_P256_SHA_256"
 
 
 def parse_hashed_rekord(raw):
@@ -503,18 +579,24 @@ def parse_hashed_rekord(raw):
     string(top["kind"], "hashedrekord", "kind")
     v002 = exact(exact(top["spec"], "hashedRekordV002")["hashedRekordV002"], "data", "signature")
     data = exact(v002["data"], "algorithm", "digest")
-    string(data["algorithm"], "SHA2_256", "algorithm")
+    alg = data["algorithm"]
+    if alg == "SHA2_256":
+        want_digest_len, want_key_details = 32, "PKIX_ECDSA_P256_SHA_256"
+    elif alg == "SHA2_384":
+        want_digest_len, want_key_details = 48, "PKIX_ECDSA_P384_SHA_384"
+    else:
+        raise ValueError(f"algorithm is {json.dumps(alg)}, not 'SHA2_256' or 'SHA2_384'")
     digest = b64(data["digest"], "the digest")
-    if len(digest) != 32:
-        raise ValueError("the digest is not 32 bytes")
+    if len(digest) != want_digest_len:
+        raise ValueError(f"the digest is not {want_digest_len} bytes")
     signature = exact(v002["signature"], "content", "verifier")
     content = b64(signature["content"], "the signature")
     verifier = exact(signature["verifier"], "keyDetails", "x509Certificate")
-    string(verifier["keyDetails"], "PKIX_ECDSA_P256_SHA_256", "keyDetails")
+    string(verifier["keyDetails"], want_key_details, "keyDetails")
     der = b64(exact(verifier["x509Certificate"], "rawBytes")["rawBytes"], "the certificate")
     if not content or not der:
         raise ValueError("the signature or the certificate is empty")
-    return HashedRekord(digest, content, der)
+    return HashedRekord(digest, content, der, alg, want_key_details)
 
 
 @dataclass(frozen=True)

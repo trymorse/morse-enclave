@@ -29,7 +29,7 @@ type PromptChecker struct {
 	endpoint upstream.Endpoint
 	gate     Gate
 	model    string
-	sealTo   func() ([32]byte, bool)
+	sealTo   func() ([]byte, bool)
 }
 
 var (
@@ -37,7 +37,7 @@ var (
 	_ charactercheck.Scorer = (*PromptChecker)(nil)
 )
 
-func NewPromptChecker(baseURL, apiKey, model string, pinned *http.Client, gate Gate, sealTo func() ([32]byte, bool)) *PromptChecker {
+func NewPromptChecker(baseURL, apiKey, model string, pinned *http.Client, gate Gate, sealTo func() ([]byte, bool)) *PromptChecker {
 	return &PromptChecker{endpoint: upstream.Endpoint{BaseURL: baseURL, Auth: upstream.Bearer(apiKey), HTTP: pinned, Refuse: refuseDecision}, gate: gate, model: model, sealTo: sealTo}
 }
 

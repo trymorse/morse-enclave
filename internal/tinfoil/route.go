@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -30,10 +29,20 @@ const (
 	busyRetries = 2
 )
 
+type keyStaleError struct{}
+
+func (keyStaleError) Error() string {
+	return apierr.ErrUnattested.Error() + ": the Tinfoil router no longer holds the key the request was sealed to"
+}
+
+func (keyStaleError) Unwrap() error { return apierr.ErrUnattested }
+
+func (keyStaleError) KeyChanged() bool { return true }
+
 var (
-	errKeyStale     = fmt.Errorf("%w: the Tinfoil router no longer holds the key the request was sealed to", apierr.ErrUnattested)
-	errNoPrompt     = errors.New("tinfoil: a request sealed whole takes no prompt from the proxy")
-	errInvalidNonce = &chat.InvalidNonce{Form: "64 lowercase hexadecimal characters, the 32 bytes Tinfoil's v3 document binds"}
+	errKeyStale     error = keyStaleError{}
+	errNoPrompt           = errors.New("tinfoil: a request sealed whole takes no prompt from the proxy")
+	errInvalidNonce       = &chat.InvalidNonce{Form: "64 lowercase hexadecimal characters, the 32 bytes Tinfoil's v3 document binds"}
 )
 
 // Gate is the attestation gate the route's client is pinned through: whether it holds a verified report, and a

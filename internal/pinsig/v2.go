@@ -71,7 +71,7 @@ func VerifyBundleV2(blob, bundle []byte, root TrustRoot, id Identity, witnesses 
 	}
 	body := logged.Body()
 	switch {
-	case body.Digest != digest:
+	case body.KeyDetails != rekorv2.KeyDetailsECDSAP256SHA256 || !bytes.Equal(body.Digest, digest[:]):
 		return Record{}, fmt.Errorf("%w: names another digest", ErrBody)
 	case !bytes.Equal(body.Signature, b.signature):
 		return Record{}, fmt.Errorf("%w: names another signature", ErrBody)
