@@ -6817,8 +6817,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Fable 5.2",
@@ -6864,8 +6863,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Fable 5.1",
@@ -6911,8 +6909,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Opus 5.6",
@@ -6965,8 +6962,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Opus 5.5",
@@ -7012,8 +7008,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Sonnet 5.6",
@@ -7066,8 +7061,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Sonnet 5.5",
@@ -7116,8 +7110,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Haiku 5.5",
@@ -7174,8 +7167,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Fable 5",
@@ -7221,8 +7213,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Opus 5",
@@ -7268,8 +7259,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Sonnet 5",
@@ -7315,8 +7305,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Opus 4.8",
@@ -7362,8 +7351,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Opus 4.7",
@@ -7409,8 +7397,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Opus 4.6",
@@ -7455,8 +7442,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Sonnet 4.6",
@@ -7500,8 +7486,7 @@
       "id": "anthropic/claude-haiku-4.5",
       "app_only": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Haiku 4.5",
@@ -7538,8 +7523,7 @@
       "app_only": true,
       "hides_reasoning": true,
       "input_modalities": [
-        "text",
-        "image"
+        "text"
       ],
       "lab": "Anthropic",
       "label": "Claude Opus 4.5",
