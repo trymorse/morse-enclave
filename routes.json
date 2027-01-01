@@ -1033,6 +1033,39 @@
           "upstream_model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"
         },
         {
+          "id": "wafer",
+          "unnamed": true,
+          "api_key_env": "WAFER_API_KEY",
+          "base_url": "https://pass.wafer.ai",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "free",
+            "quota": "messages"
+          },
+          "max_output_tokens": 943718,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
+          "provider": "wafer",
+          "provider_name": "wafer",
+          "quantization": "mxfp4",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+            "top_k"
+          ],
+          "tier": "private",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "DeepSeek-V4.1-Flash-1214"
+        },
+        {
           "id": "morph",
           "unnamed": true,
           "api_key_env": "MORPH_API_KEY",
