@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"morse/backend/internal/enum"
 )
@@ -96,6 +97,51 @@ func (t Type) key(surface string) string {
 		return onlyDigits(surface)
 	}
 	return surface
+}
+
+type reach uint8
+
+const (
+	asAWord reach = iota
+	asItWasFound
+	insideWords
+)
+
+func (t Type) reach(detail string) reach {
+	switch {
+	case t.toldFromALongerWord(detail):
+		return insideWords
+	case short(detail):
+		return asItWasFound
+	}
+	return asAWord
+}
+
+const (
+	minSecretToldFromALongerWord = 7
+	// why: few words have more than fifteen letters, so a longer run of them is a key or a passphrase.
+	longestWord = 15
+)
+
+// why: a reply can write a letter right against a placeholder, and the detail then comes back inside a longer word. A
+// key or an email is told from the word there, but Mark is not in mark_done, nor the password postgres in postgresql.
+func (t Type) toldFromALongerWord(detail string) bool {
+	switch t {
+	case Email:
+		return strings.Contains(detail, "@")
+	case Secret:
+		length := utf8.RuneCountInString(detail)
+		return length > longestWord || length >= minSecretToldFromALongerWord && !readsAsWords(detail)
+	case Name, Address, Phone, URL, Date, SSN, Card, Account, PII:
+		return false
+	}
+	return false
+}
+
+func readsAsWords(detail string) bool {
+	return !strings.ContainsFunc(detail, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsMark(r) && !strings.ContainsRune(" _-", r)
+	})
 }
 
 func (t Type) identity(surface string) string { return fmt.Sprint(t.keying(), ":", t.key(surface)) }

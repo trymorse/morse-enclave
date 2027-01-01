@@ -284,13 +284,7 @@ func (w *InProcess) TakeMorseHostEvents(_ context.Context, req MorseHostEventsRe
 func (w *InProcess) Poll(ctx context.Context, route, vendorID string) (jobs.Poll, error) {
 	if videos, known := w.videos[route]; known {
 		p, err := videos.PollVideo(ctx, vendorID)
-		if err == nil && p.Why != "" {
-			w.reports.VideoRefused(route, p.Why)
-		}
-		if err == nil && p.Why == health.RefusedUntrustedLink {
-			w.reports.LinkRefused(route, p.Link)
-		}
-		return p, err
+		return w.pollEgress(route).projectPoll(w.reports, route, p, err)
 	}
 	if vendor, known := w.researchers[route]; known {
 		return vendor.Check(ctx, vendorID)

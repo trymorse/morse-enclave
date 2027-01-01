@@ -9,7 +9,7 @@ For a quick check, run `npx @askmorse/verify`. It checks the enclaves serving Mo
 
 Each commit here is one image Morse pinned for production. [`VERIFY.md`](VERIFY.md) says how releases are tagged and published.
 
-The relay, accounts, and payments are not here and do not run in the enclave. The enclave counts the tokens each request uses. The relay prices them from `relay.json`, which only it holds, and the enclave holds no balances or prices. `routes.json` lists the vendors and models the worker may call and carries no cost.
+The relay, accounts, and payments are not here and do not run in the enclave. The enclave counts the tokens each request uses. The relay charges for them, and the enclave holds no balances. `routes.json` lists the vendors and models the worker may call, with the public list prices a customer pays. What each vendor charges Morse is in `relay.json`, which only the relay holds and which is not here.
 
 This repository does not take pull requests. To report a bug, open an issue. To report a security problem, follow `SECURITY.md`. `CONTRIBUTING.md` says more.
 
@@ -35,7 +35,7 @@ This repository does not take pull requests. To report a bug, open an issue. To 
 - `cmd/worker` is the worker. `cmd/enclave` starts it with the credentials the host passes in, and drops every other setting. `internal/` holds their packages and the tests that need nothing outside this repo.
 - `internal/attestation/*_pins.json` pins the vendor enclaves the worker checks, as part of the image.
 - `check-enclave.py` checks the running enclaves, and `check-door.py` watches the door. Each is an entry point that declares its dependencies for `uv run` and calls `check_enclave.py` or `check_door.py`, which import `door_records.py`, `door_checks.py`, `door_git.py`, `github_read.py`, `rekor.py`, `revocation.py`, `signer_watch.py` and `signer.py` as ordinary modules. Their tests, and `check_door_fixtures.py`, sit beside them. `door_watch.py` runs it on a schedule and decides its alerts.
-- `deploy/enclave/build.sh` builds the image, from `prod.env` or `dev.env`. `deploy/enclave/veil-commit` names the version of [veil](https://github.com/Amnesic-Systems/veil) that serves the attestation document. The image holds veil-daemon as that version builds it. `deploy/enclave/veil-proxy.patch` changes only veil-proxy, the host side of the tunnel, which moves the same frames in fewer system calls and is not part of the image.
+- `deploy/enclave/build.sh` builds the image, from `prod.env`. `deploy/enclave/veil-commit` names the version of [veil](https://github.com/Amnesic-Systems/veil) that serves the attestation document. The image holds veil-daemon as that version builds it. `deploy/enclave/veil-proxy.patch` changes only veil-proxy, the host side of the tunnel, which moves the same frames in fewer system calls and is not part of the image.
 - [`SERVICES.md`](SERVICES.md) lists every service the worker calls.
 
 ## Rebuild the image
@@ -50,7 +50,7 @@ jq .Measurements /tmp/out/measurements.json
 
 The PCRs must equal the `pcr0`, `pcr1`, and `pcr2` of the tag's entry in morse-pins' `enclave_pins.json`, and the app refuses an enclave whose PCRs that file does not list. The tag's commit message lists the same three. If they match, this source builds the image Morse runs.
 
-[`VERIFY.md`](VERIFY.md) has notes on dev images, x86_64 builds, and the rootfs hash.
+[`VERIFY.md`](VERIFY.md) has notes on x86_64 builds and the rootfs hash.
 
 ## Check the running enclave
 

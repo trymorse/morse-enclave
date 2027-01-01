@@ -11,7 +11,6 @@ import (
 
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
-	"morse/backend/internal/billing/money"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/frameconsent"
@@ -20,7 +19,6 @@ import (
 	"morse/backend/internal/media"
 	"morse/backend/internal/promptcheck"
 	"morse/backend/internal/strictjson"
-	"morse/backend/internal/upstream"
 	"morse/backend/internal/web"
 )
 
@@ -31,7 +29,7 @@ type openedImages struct {
 	screened  Screened
 	req       *media.ImageRequest
 	successor string
-	inEnclave bool
+	egress    relayEgress
 }
 
 func (w *InProcess) openImages(o Opening) (Admission, error) {
@@ -54,7 +52,7 @@ func (w *InProcess) openImages(o Opening) (Admission, error) {
 	if err := generator.CheckImages(req); err != nil {
 		return nil, apierr.InvalidParameter(err.Error())
 	}
-	oi := &openedImages{cuts: newCuts(), endpoint: w.endpoints[req.Model], generator: generator, screened: w.screened[req.Model], req: req, successor: successor, inEnclave: o.inEnclave()}
+	oi := &openedImages{cuts: newCuts(), endpoint: w.endpoints[req.Model], generator: generator, screened: w.screened[req.Model], req: req, successor: successor, egress: o.egress()}
 	return MediaAdmission{admitted: admitted{w.keep(o, oi)}, Route: req.Model, Units: req.N, References: len(req.References()), Resolution: req.Size.Resolution, Frames: req.ReferenceDigests(), PromptAsk: req.AsksPromptCheck()}, nil
 }
 
@@ -137,47 +135,13 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	}
 	m.Measurement.Outcome, m.Cut, m.Refusal = end.outcome(), end.cut(), end.refusal(err)
 	m.Health = rw.observed(ctx, err, cutForCaller, opened, returned)
-	if o.inEnclave {
-		m.hideWhyNothingWasDrawn(imgs, err)
-	}
-	o.reportVendorRefusal(w, m.Health.Outcome, err, usedKey())
+	m = o.egress.projectPictureMeasured(m, imgs, err)
+	o.egress.reportVendorRefusal(w.reports, refusalEvent{model: o.req.Model, outcome: m.Health.Outcome, err: err, keyEnv: usedKey()})
 	w.reportLinkRefused(o.req.Model, err)
 	if rw.unsent(err) {
 		refuse(ctx, rw, err)
 	}
 	return m
-}
-
-// why: the relay bills from these facts, and a sealed or direct reply hides from it that a vendor blocked the prompt. A try
-// that drew nothing would name the block by its cost, so it is not billed, and every 4xx reads the same.
-func (m *Measured) hideWhyNothingWasDrawn(imgs media.Images, err error) {
-	m.Cost = imgs.Cost.Less(imgs.Undrawn)
-	if err != nil {
-		m.Cost = money.Reported{}
-	}
-	if turnedDown(err) {
-		m.Outcome, m.Cut, m.ResultRefused, m.Health.Outcome = measure.Rejected, measure.NotCut, "", health.ClientError
-	}
-}
-
-func turnedDown(err error) bool {
-	refusal, ok := errors.AsType[apierr.Error](err)
-	return ok && refusal.Status/100 == 4
-}
-
-// why: an image vendor's 4xx is mostly its own judgment of a request Morse built, such as FLUX 3's refusals that reached
-// apps as invalid_request, so a plain call logs its code too. The relay reads the log, so a sealed or direct call logs no 4xx
-// and no block.
-func (o *openedImages) reportVendorRefusal(w *InProcess, outcome health.Outcome, err error, keyEnv string) {
-	if o.inEnclave && turnedDown(err) {
-		return
-	}
-	if refused, isRefusal := errors.AsType[upstream.Refused](err); isRefusal && (vendorFaults[outcome] || outcome == health.ClientError) {
-		w.reports.VendorRefused(VendorRefusal{Model: o.req.Model, Host: refused.Host, Status: refused.Status, Code: refused.PlainCode, Sentence: refused.Sentence, KeyEnv: keyEnv})
-	}
-	if empty, ok := errors.AsType[media.EmptyReply](err); ok && (!empty.NamesBlock || !o.inEnclave) {
-		w.reports.VendorRefused(VendorRefusal{Model: o.req.Model, Host: empty.Host, Status: http.StatusOK, Code: upstream.PlainCode(empty.Reason), KeyEnv: keyEnv})
-	}
 }
 
 func (o *openedImages) screen(ctx context.Context, w *InProcess, g MediaGrant) error {

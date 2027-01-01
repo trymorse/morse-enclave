@@ -2,7 +2,6 @@ package worker
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,13 +18,11 @@ import (
 	"morse/backend/internal/affinity"
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/audio"
-	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
 	"morse/backend/internal/clip"
 	"morse/backend/internal/dialect"
 	"morse/backend/internal/e2ee"
-	"morse/backend/internal/health"
 	"morse/backend/internal/lookup"
 	"morse/backend/internal/morsereceipt"
 	"morse/backend/internal/nitro/verify"
@@ -465,17 +462,7 @@ func (s *sealedReply) finish(m *Measured) {
 	status, err := s.close()
 	// why: the seal batches its frames, so a 429 the worker wrote reaches the caller only once the stream closes.
 	m.Answered = m.Answered && err == nil
-	m.SealedStatusClass = status / 100
-	if status >= http.StatusInternalServerError {
-		m.SealedStatus, m.SealedCode = status, cmp.Or(s.code, sealedCodeOther)
-	}
-	m.Refusal = measure.NoRefusal
-	if m.Health.Outcome == health.ContentFilter {
-		m.Health.Outcome = health.ClientError
-	}
-	if m.ResultRefused == health.RefusedContentRejected {
-		m.ResultRefused = ""
-	}
+	egressSealed.finishMeasured(m, status, s.code)
 }
 
 const sealedCodeOther = "other"

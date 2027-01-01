@@ -160,7 +160,7 @@ func (b *Brave) classify(path string, query url.Values) queryPlan {
 	if mode == "e2ee" && consent != "tap" {
 		return localPlan{reply: Enrichment{Source: "open", ZDR: b.zdr, Photos: []Photo{}}}
 	}
-	if mode == "private" && !b.zdr && consent != "tap" {
+	if mode == "private" && !b.zdr && consent != "tap" && consent != "setting" {
 		return localPlan{reply: Enrichment{Source: "open", ZDR: false, RequiresZDR: true, Photos: []Photo{}}}
 	}
 	if b.apiKey == "" {

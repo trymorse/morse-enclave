@@ -56,7 +56,7 @@ func checkSuccessions(rts []Route) error {
 }
 
 func checkSuccession(id catalog.ModelID, s Succession, named map[catalog.ModelID][]Route, claimed map[succeedsAt]catalog.ModelID) error {
-	older, served := named[s.Model]
+	_, served := named[s.Model]
 	switch {
 	case s.At.IsZero():
 		return fmt.Errorf("model %q succeeds %s with no at; at is the RFC 3339 time it replaced it, by which the apps carry Settings > Models edits to it once", id, s.Model)
@@ -64,8 +64,6 @@ func checkSuccession(id catalog.ModelID, s Succession, named map[catalog.ModelID
 		return fmt.Errorf("model %q succeeds itself", id)
 	case !served:
 		return fmt.Errorf("model %q succeeds %s, which this file does not serve; a model that is gone is retired to its successor instead", id, s.Model)
-	case named[id][0].Flag != "" && named[id][0].Flag != older[0].Flag:
-		return fmt.Errorf("model %q succeeds %s and sets flag %s, which %s does not; the older model would leave the menu of everyone the flag leaves out", id, s.Model, named[id][0].Flag, s.Model)
 	}
 	shared, err := claimShared(id, s.Model, named, claimed)
 	if err != nil {

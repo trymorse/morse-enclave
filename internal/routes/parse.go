@@ -38,7 +38,6 @@ func parseRetention(raw string) (catalog.Retention, error) {
 }
 
 var tierInLabel = regexp.MustCompile(`(?i)\b(tee|e2ee)\b`)
-var flagName = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 
 func Load(path string, defaultMarkup money.Markup) ([]Route, error) {
 	rts, _, err := Read(path, defaultMarkup)
@@ -248,9 +247,6 @@ func (c common) route(serves Serves) (Route, error) {
 	if err := c.checkBaseModel(); err != nil {
 		return Route{}, err
 	}
-	if c.Flag != "" && !flagName.MatchString(c.Flag) {
-		return Route{}, fmt.Errorf("flag %q is no runtime flag name, which is lowercase words joined by _; leave it out to serve the model to everyone", c.Flag)
-	}
 	rt := Route{
 		Model:         c.Model,
 		Tier:          tier,
@@ -276,7 +272,6 @@ func (c common) route(serves Serves) (Route, error) {
 		RequiresPlan:  requires,
 		AppOnly:       c.AppOnly,
 		Pick:          slices.Contains(c.Picks, tier.String()),
-		Flag:          c.Flag,
 		Succeeds:      c.Succeeds,
 	}
 	if err := up.check(rt); err != nil {

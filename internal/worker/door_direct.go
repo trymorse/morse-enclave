@@ -2,7 +2,6 @@ package worker
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"morse/backend/internal/apierr"
-	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/health"
 	"morse/backend/internal/seal"
@@ -268,18 +266,8 @@ func (d *directReply) finish(m *Measured) {
 	status, code := d.sink.finishStatus()
 	d.sink.MarkComplete()
 	d.notifyOuter()
-	m.SealedStatusClass = status / 100
 	m.Health.UpstreamWait, m.Health.CallerWait = d.waits.Upstream, d.waits.Caller
-	if status >= http.StatusInternalServerError {
-		m.SealedStatus, m.SealedCode = status, cmp.Or(code, sealedCodeOther)
-	}
-	m.Refusal = measure.NoRefusal
-	if m.Health.Outcome == health.ContentFilter {
-		m.Health.Outcome = health.ClientError
-	}
-	if m.ResultRefused == health.RefusedContentRejected {
-		m.ResultRefused = ""
-	}
+	egressSealed.finishMeasured(m, status, code)
 }
 
 // why: the proxy compares what the door opened with the hop it chose before serving that handle; the Veil is named by

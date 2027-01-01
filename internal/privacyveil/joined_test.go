@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestVeilHidesANameWrittenStraightIntoANumber(t *testing.T) {
@@ -29,10 +30,10 @@ func TestVeilHidesANameWrittenStraightIntoANumber(t *testing.T) {
 	}
 }
 
-func details(numbers bool) []string {
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(heldDetails)), func(d string) bool {
-		return (heldDetails[d].keying() == byDigits) != numbers
-	})
+// why: a word or a short number is told from the letters or digits it touches only where another detail's placeholder
+// parts them, so every second detail of a run is one of these.
+var foundAgainstAnything = []string{
+	"(415) 555-0199", "512-44-7810", "4111 1111 1111 1111", "000123456789", "tr0ub4dor&3 x", "jane.doe+x@example.com",
 }
 
 func drawWriting(r *rand.Rand, spelled []string, detail string) writing {
@@ -46,9 +47,12 @@ func drawWriting(r *rand.Rand, spelled []string, detail string) writing {
 const joinedChats = 3000
 
 func TestVeilHidesEveryDetailOfARunOfWordsAndNumbers(t *testing.T) {
-	t.Logf("intent: however many details and numbers a chat runs together, each is replaced, the chat is sent, and a reply that repeats it reads as the chat wrote it, in %d seeded chats", joinedChats)
-	v := seededVeilOf(slices.Sorted(maps.Keys(heldDetails)), heldDetails)
-	of, kinds, spelled := placeholdersOf(v), [][]string{details(false), details(true)}, slices.Sorted(maps.Keys(writings))
+	t.Logf("intent: however many names, numbers, keys and other details a chat runs together, each is replaced, the chat is sent, and a reply that repeats it reads as the chat wrote it, in %d seeded chats", joinedChats)
+	typed := maps.Clone(heldDetails)
+	typed["2046"] = Account
+	all := slices.Sorted(maps.Keys(typed))
+	v := seededVeilOf(all, typed)
+	of, kinds, spelled := placeholdersOf(v), [][]string{all, foundAgainstAnything}, slices.Sorted(maps.Keys(writings))
 	gaps := append([]string{" ", ", ", "\n", "="}, escapesBefore...)
 	for seed := range uint64(joinedChats) {
 		r := rand.New(rand.NewPCG(seed, 10106))
@@ -122,6 +126,75 @@ func TestVeilHidesNumbersAReplyWroteAgainstEachOther(t *testing.T) {
 				said{text: restoreAll(v.Restorer(), reply), veiled: reply, details: 1}.check(t, v)
 			}
 		}
+	}
+}
+
+var keysAndEmails = map[string]Type{
+	"sk-aQ7xZ4mK9tRb": Secret, "Passw0rd!2024": Secret, "hunter2": Secret, "9f86d081884c7d65": Secret, "qmzxwvtrbnplkjhg": Secret,
+	"correct horse battery staple": Secret, "jane@doe.io": Email, "José.Núñez+7@example.com": Email,
+}
+
+func charactersBeside() []string {
+	all := []string{"", "_", "é", "я", "\u0301", "张", "ア", "김", "ก"}
+	for c := range rune(128) {
+		if unicode.IsLetter(c) || unicode.IsDigit(c) {
+			all = append(all, string(c))
+		}
+	}
+	return all
+}
+
+func TestVeilHidesAKeyOrEmailAReplyWroteACharacterAgainst(t *testing.T) {
+	t.Log("intent: a hidden key, passphrase or email that a reply wrote a letter, digit or underscore against, such as x[SECRET_1], is a placeholder again in the next request, and the last check refuses it as it was written, for every ASCII one and a few others on each side (the report of an API key sent back out)")
+	details, beside := slices.Sorted(maps.Keys(keysAndEmails)), charactersBeside()
+	v := seededVeilOf(details, keysAndEmails)
+	of, tried := placeholdersOf(v), 0
+	for _, detail := range details {
+		for _, before := range beside {
+			for _, after := range beside {
+				reply := "Use " + before + of[detail] + after + "."
+				said{text: restoreAll(v.Restorer(), reply), veiled: reply, details: 1}.check(t, v)
+				tried++
+			}
+		}
+	}
+	t.Logf("%d replies tried", tried)
+}
+
+func TestVeilHidesDetailsAReplyWroteAgainstAKeyOrEmail(t *testing.T) {
+	t.Log("intent: a name, a short number or any other hidden detail that a reply wrote against a hidden key or email, such as [NAME_1][SECRET_1], is a placeholder again in the next request instead of the last check refusing the chat")
+	typed := maps.Clone(keysAndEmails)
+	maps.Copy(typed, heldDetails)
+	typed["2046"], typed["731"], typed["postgres"] = Account, Secret, Secret
+	details := slices.Sorted(maps.Keys(typed))
+	v := seededVeilOf(details, typed)
+	of := placeholdersOf(v)
+	for _, key := range slices.Sorted(maps.Keys(keysAndEmails)) {
+		for _, other := range details {
+			for _, reply := range []string{of[key] + of[other], of[other] + of[key], of[other] + of[key] + of[other]} {
+				said{text: restoreAll(v.Restorer(), reply), veiled: reply, details: 1}.check(t, v)
+			}
+		}
+	}
+}
+
+func TestVeilLeavesAWordInsideALongerOne(t *testing.T) {
+	t.Log("intent: a person called Mark never rewrites mark_done, and neither does a secret that is a word or shorter than seven characters rewrite a longer word it is part of, while a secret of seven characters with a digit in it, or of sixteen letters, is hidden there too, and an email with no @ in it is a word as well")
+	v := seededVeilOf([]string{"Mark (admin): postgres, my_password, s3cr3t, s3cr3t7, abcdefghijklmno, zbcdefghijklmnop"}, map[string]Type{
+		"Mark": Name, "admin": Email, "postgres": Secret, "my_password": Secret, "s3cr3t": Secret, "s3cr3t7": Secret, "abcdefghijklmno": Secret,
+		"zbcdefghijklmnop": Secret,
+	})
+	for text, want := range map[string]string{
+		"Mark called mark_done and Markdown":  "[NAME_1] called mark_done and Markdown",
+		"administrator told admin":            "administrator told [EMAIL_1]",
+		"postgresql://postgres@db":            "postgresql://[SECRET_1]@db",
+		"my_password_hash is my_password":     "my_password_hash is [SECRET_2]",
+		"s3cr3ts and s3cr3t":                  "s3cr3ts and [SECRET_3]",
+		"s3cr3t7s and s3cr3t7":                "[SECRET_4]s and [SECRET_4]",
+		"abcdefghijklmnos, abcdefghijklmno":   "abcdefghijklmnos, [SECRET_5]",
+		"zbcdefghijklmnops, zbcdefghijklmnop": "[SECRET_6]s, [SECRET_6]",
+	} {
+		said{text: text, veiled: want, details: 1}.check(t, v)
 	}
 }
 

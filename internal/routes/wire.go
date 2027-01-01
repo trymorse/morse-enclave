@@ -33,7 +33,6 @@ type common struct {
 	RequiresPlan  string       `json:"requires_plan"`
 	AppOnly       bool         `json:"app_only"`
 	Picks         []string     `json:"picks"`
-	Flag          string       `json:"flag"`
 	Succeeds      *Succession  `json:"succeeds"`
 }
 

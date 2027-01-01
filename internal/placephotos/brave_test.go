@@ -74,16 +74,23 @@ func checkPrivacyCase(t *testing.T, mode, consent, key string, zdr bool) {
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	shouldCall := key != "" && (mode == "anonymous" || (mode == "private" && (zdr || consent == "tap")) || (mode == "e2ee" && consent == "tap"))
+	shouldCall := key != "" && (mode == "anonymous" || (mode == "private" && (zdr || consent == "tap" || consent == "setting")) || (mode == "e2ee" && consent == "tap"))
 	if shouldCall != (calls.Load() > 0) {
 		t.Fatalf("calls=%d wantCall=%v for mode=%q zdr=%v consent=%q key=%q", calls.Load(), shouldCall, mode, zdr, consent, key)
+	}
+	wantRequiresZDR := mode == "private" && !zdr && consent != "tap" && consent != "setting"
+	if got.RequiresZDR != wantRequiresZDR {
+		t.Fatalf("requires_zdr=%v want=%v for mode=%q zdr=%v consent=%q key=%q", got.RequiresZDR, wantRequiresZDR, mode, zdr, consent, key)
+	}
+	if !shouldCall && got.Source != "open" {
+		t.Fatalf("source=%q want=open for mode=%q zdr=%v consent=%q key=%q", got.Source, mode, zdr, consent, key)
 	}
 }
 
 func TestPrivacyModeMatrixNeverLeaksToBrave(t *testing.T) {
 	for _, mode := range []string{"", "e2ee", "private", "anonymous", "unknown"} {
 		for _, zdr := range []bool{false, true} {
-			for _, consent := range []string{"", "auto", "tap"} {
+			for _, consent := range []string{"", "auto", "setting", "tap", "junk"} {
 				for _, key := range []string{"", "test-key"} {
 					checkPrivacyCase(t, mode, consent, key, zdr)
 				}
@@ -311,7 +318,7 @@ func expectedMatrixKey(mode, consent, key, detail string, zdr, validPlace bool) 
 	if !validMode || !validPlace {
 		return lookup.QueryInvalid{}
 	}
-	allowed := mode == "anonymous" || (mode == "private" && (zdr || consent == "tap")) || (mode == "e2ee" && consent == "tap")
+	allowed := mode == "anonymous" || (mode == "private" && (zdr || consent == "tap" || consent == "setting")) || (mode == "e2ee" && consent == "tap")
 	if !allowed || key == "" {
 		return lookup.QueryBypass{}
 	}
@@ -365,7 +372,7 @@ func TestCanonicalKeyBoundedMatrix(t *testing.T) {
 func checkCanonicalMatrixForBrave(t *testing.T, b *Brave, key string, zdr bool, places []matrixPlace) {
 	t.Helper()
 	for _, mode := range []string{"", "anonymous", "private", "e2ee", "unknown"} {
-		for _, consent := range []string{"", "auto", "tap", "junk"} {
+		for _, consent := range []string{"", "auto", "setting", "tap", "junk"} {
 			for _, detail := range []string{"", "thumb", "full"} {
 				for _, p := range places {
 					checkCanonicalMatrixCase(t, b, mode, consent, key, detail, zdr, p)
@@ -405,6 +412,8 @@ func mutateValidQuery(rng *rand.Rand, name string, lat, lon float64, detail stri
 		{"ANONYMOUS", "junk-" + fmt.Sprintf("%d", rng.IntN(9999))},
 		{"private", "tap"},
 		{" Private ", " TAP "},
+		{"private", "setting"},
+		{" Private ", " SETTING "},
 		{"e2ee", "tap"},
 		{"E2EE", "Tap"},
 	}

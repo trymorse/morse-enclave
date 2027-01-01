@@ -109,21 +109,22 @@ func New(segments []Segment, spans [][]Span) *Veil {
 			target = index[owner]
 		}
 		for _, s := range e.spellings() {
-			keys = append(keys, key{text: e.Type.key(s), how: e.Type.keying(), entity: target})
+			reach := e.Type.reach(s)
+			keys = append(keys, key{text: e.Type.key(s), how: e.Type.keying(), reach: reach, entity: target})
 			// why: a link's query writes a space as + (WHATWG URL, application/x-www-form-urlencoded).
 			if e.Type.keying() != byDigits && strings.Contains(s, " ") {
-				keys = append(keys, key{text: e.Type.key(strings.ReplaceAll(s, " ", "+")), how: e.Type.keying(), entity: target})
+				keys = append(keys, key{text: e.Type.key(strings.ReplaceAll(s, " ", "+")), how: e.Type.keying(), reach: reach, entity: target})
 			}
 		}
 		for n := range e.BesideWhereFound {
-			keys = append(keys, key{text: e.Type.key(e.Value), how: e.Type.keying(), entity: target, beside: n})
+			keys = append(keys, key{text: e.Type.key(e.Value), how: e.Type.keying(), reach: e.Type.reach(e.Value), entity: target, beside: n})
 		}
 	}
 	for _, w := range slices.Sorted(maps.Keys(parts)) {
-		keys = append(keys, key{text: w, how: byBytes, entity: index[parts[w]]})
+		keys = append(keys, key{text: w, how: byBytes, reach: Name.reach(w), entity: index[parts[w]]})
 	}
 	for _, w := range shared {
-		keys = append(keys, key{text: w, how: byBytes, entity: sharedIndex[w]})
+		keys = append(keys, key{text: w, how: byBytes, reach: Name.reach(w), entity: sharedIndex[w]})
 	}
 	// why: the first key of a number keeps it, so these come last and a number found by itself keeps its own placeholder.
 	for i, e := range found {

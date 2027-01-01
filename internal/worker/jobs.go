@@ -20,7 +20,6 @@ import (
 	"morse/backend/internal/media"
 	"morse/backend/internal/promptcheck"
 	"morse/backend/internal/research"
-	"morse/backend/internal/upstream"
 )
 
 type openedVideo struct {
@@ -31,7 +30,7 @@ type openedVideo struct {
 	screened  Screened
 	req       *media.VideoRequest
 	successor string
-	inEnclave bool
+	egress    relayEgress
 }
 
 func (w *InProcess) openVideo(o Opening) (Admission, error) {
@@ -55,7 +54,7 @@ func (w *InProcess) openVideo(o Opening) (Admission, error) {
 	if err != nil {
 		return nil, contentRefusal(err)
 	}
-	ov := &openedVideo{cuts: newCuts(), endpoint: w.endpoints[req.Model], route: req.Model, generator: generator, screened: w.screened[req.Model], req: &resolved, successor: successor, inEnclave: o.inEnclave()}
+	ov := &openedVideo{cuts: newCuts(), endpoint: w.endpoints[req.Model], route: req.Model, generator: generator, screened: w.screened[req.Model], req: &resolved, successor: successor, egress: o.egress()}
 	return MediaAdmission{admitted: admitted{w.keep(o, ov)}, Route: req.Model, Units: resolved.Seconds, References: len(resolved.ReferenceImages()), Resolution: resolved.Resolution, Frames: resolved.FrameDigests()}, nil
 }
 
@@ -73,7 +72,7 @@ func (o *openedVideo) submit(w *InProcess, g JobGrant, reply http.ResponseWriter
 		failed = err
 		return sub, err
 	})
-	o.reportVendorRefusal(w, m.Health.Outcome, failed, usedKey())
+	o.egress.reportVendorRefusal(w.reports, refusalEvent{model: o.route, outcome: m.Health.Outcome, err: failed, keyEnv: usedKey()})
 	return m
 }
 
@@ -124,15 +123,6 @@ func (o *openedVideo) start(ctx context.Context, w *InProcess, g JobGrant, queue
 		queued.ClipKey = pullTicket.Key.Encode()
 	}
 	return sub, nil
-}
-
-// why: the relay reads the worker's log, and a sealed or direct reply hides from it that a vendor turned the request down.
-func (o *openedVideo) reportVendorRefusal(w *InProcess, outcome health.Outcome, err error, keyEnv string) {
-	refused, isRefusal := errors.AsType[upstream.Refused](err)
-	if !isRefusal || !vendorFaults[outcome] && (o.inEnclave || outcome != health.ClientError) {
-		return
-	}
-	w.reports.VendorRefused(VendorRefusal{Model: o.route, Host: refused.Host, Status: refused.Status, Code: refused.PlainCode, Sentence: refused.Sentence, KeyEnv: keyEnv})
 }
 
 func (o *openedVideo) screen(ctx context.Context, w *InProcess, g JobGrant) error {

@@ -76,13 +76,18 @@ func reportMidstreamBreak(reports Reporter, a attempt, outcome health.Outcome, e
 	}
 }
 
-func reportUpstreamErrorChunk(reports Reporter, a attempt, chunk chat.ErrorChunk) {
+func (e relayEgress) reportUpstreamErrorChunk(reports Reporter, a attempt, chunk chat.ErrorChunk) {
 	var shape *chat.RefusedShape
 	if chunk.RefusesRequest() {
 		s := a.call.RefusedShape()
 		shape = &s
 	}
-	reports.UpstreamErrorChunk(a.call.Model, cmp.Or(a.route.host, string(a.route.endpoint)), chunk.Code, shape)
+	e.reportChatErrorChunk(reports, chatErrorChunkEvent{
+		model: a.call.Model,
+		host:  cmp.Or(a.route.host, string(a.route.endpoint)),
+		code:  chunk.Code,
+		shape: shape,
+	})
 }
 
 func isUnreadableChunk(err error) bool {

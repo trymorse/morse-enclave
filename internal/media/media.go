@@ -460,7 +460,6 @@ var ErrNoImages = errors.New("media: the generation finished without an image")
 
 type EmptyReply struct {
 	Host, Reason string
-	NamesBlock   bool
 	Err          error
 }
 

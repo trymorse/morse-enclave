@@ -178,7 +178,6 @@
     {
       "id": "amazon/ergo-1.0-uncensored",
       "base_model": "amazon/ergo-1.0",
-      "flag": "lyber_models",
       "input_modalities": [
         "text"
       ],
@@ -1636,7 +1635,6 @@
     {
       "id": "moonshotai/kimi-k3.1-pro-uncensored",
       "base_model": "moonshotai/kimi-k3.1-pro",
-      "flag": "lyber_models",
       "input_modalities": [
         "text",
         "image"
@@ -6781,7 +6779,6 @@
     {
       "id": "anthropic/claude-fable-5.2",
       "app_only": true,
-      "flag": "fable_models",
       "hides_reasoning": true,
       "input_modalities": [
         "text",
@@ -6829,7 +6826,6 @@
     {
       "id": "anthropic/claude-fable-5.1",
       "app_only": true,
-      "flag": "fable_models",
       "hides_reasoning": true,
       "input_modalities": [
         "text",
@@ -7140,7 +7136,6 @@
     {
       "id": "anthropic/claude-fable-5",
       "app_only": true,
-      "flag": "fable_models",
       "hides_reasoning": true,
       "input_modalities": [
         "text",
@@ -9846,7 +9841,6 @@
     {
       "id": "parallel/shopping",
       "app_only": true,
-      "flag": "shopping_search",
       "kind": "search",
       "lab": "Parallel",
       "label": "Parallel Shopping",
@@ -10064,7 +10058,6 @@
       "id": "thinkingmachines/inkling-2-mini-uncensored",
       "lab": "nokeepai",
       "label": "Inkling 2 Mini Uncensored",
-      "flag": "inkling_model",
       "input_modalities": [
         "text"
       ],
@@ -10121,7 +10114,6 @@
       "id": "prism-ml/ternary-bonsai-2.5-27b-uncensored",
       "lab": "Morse-AI",
       "label": "Ternary Bonsai 2.5 27B Uncensored",
-      "flag": "ternary_bonsai_model",
       "input_modalities": [
         "text"
       ],

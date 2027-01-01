@@ -20,7 +20,7 @@ var (
 	endpointIDPattern = regexp.MustCompile(catalog.EndpointIDPattern)
 )
 
-var ModelFields = []string{"label", "lab", "open_weights", "uncensored", "base_model", "method", "adult", "kind", "reasoning_efforts", "always_reasons", "input_modalities", "hides_reasoning", "answers_in_reasoning", "tools", "characters", "markup", "app_only", "picks", "flag", "succeeds", "prices"}
+var ModelFields = []string{"label", "lab", "open_weights", "uncensored", "base_model", "method", "adult", "kind", "reasoning_efforts", "always_reasons", "input_modalities", "hides_reasoning", "answers_in_reasoning", "tools", "characters", "markup", "app_only", "picks", "succeeds", "prices"}
 
 var EndpointModelFields = []string{"app_only", "input_modalities", "reasoning_efforts"}
 
@@ -29,7 +29,7 @@ var EndpointModelFields = []string{"app_only", "input_modalities", "reasoning_ef
 var FallbackFields = []string{"attester", "base_url", "api_key_env", "provider_name", "quantization", "native_tools"}
 
 // RelayFields are the keys that live in relay.json, which routes.json refuses.
-var RelayFields = []string{"cost", "role", "spread_bps"}
+var RelayFields = []string{"cost", "flag", "role", "spread_bps"}
 
 func relayField(f fields) (string, bool) {
 	for _, k := range RelayFields {
@@ -40,7 +40,7 @@ func relayField(f fields) (string, bool) {
 	return "", false
 }
 
-const relayFieldHome = "which lives in relay.json: routes.json is public and says what the worker may call, and relay.json says how the relay uses those hosts"
+const relayFieldHome = "which lives in relay.json: routes.json is public and says what the worker may call, and relay.json says how the relay uses those hosts and which models it holds back"
 
 type Alias struct {
 	Name     string             `json:"name"`
@@ -262,9 +262,6 @@ func parseModel(raw json.RawMessage) (model, error) {
 		m.endpoints = append(m.endpoints, e)
 	}
 	if err := m.checkEndpointModelFields(); err != nil {
-		return model{}, err
-	}
-	if err := m.checkFlag(); err != nil {
 		return model{}, err
 	}
 	if err := m.checkPicks(); err != nil {

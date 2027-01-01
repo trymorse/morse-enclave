@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,8 +108,7 @@ func (p *Images) generate(ctx context.Context, body []byte) (media.Images, error
 	})
 	out, err := d.result(p.rates, err)
 	if len(out.List) == 0 && err != nil {
-		reason, namesBlock := d.why(err)
-		err = media.EmptyReply{Host: p.vendor.Host(), Reason: reason, NamesBlock: namesBlock, Err: err}
+		err = media.EmptyReply{Host: p.vendor.Host(), Reason: d.why(err), Err: err}
 	}
 	return out, err
 }
@@ -172,32 +170,24 @@ func (d *drawing) result(r rates, err error) (media.Images, error) {
 	return d.out, err
 }
 
-// why: Google adds finish reasons that name a block, so one missing here counts as a block. PUP_LIMITED_DISABLED is about
-// the account that holds the key, not the prompt (https://ai.google.dev/api/generate-content#FinishReason).
-var finishesNamingNoBlock = []string{
-	"STOP", "MAX_TOKENS", "OTHER", "IMAGE_OTHER", "NO_IMAGE", "CONTINUATION", "MALFORMED_RESPONSE",
-	"MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MISSING_THOUGHT_SIGNATURE",
-	"PUP_LIMITED_DISABLED",
-}
-
-func (d *drawing) why(err error) (reason string, namesBlock bool) {
+func (d *drawing) why(err error) string {
 	switch {
 	case d.errored != nil && d.errored.Status != "":
-		return "stream_error_" + upstream.PlainCode(strings.ToLower(d.errored.Status)), false
+		return "stream_error_" + upstream.PlainCode(strings.ToLower(d.errored.Status))
 	case d.errored != nil:
-		return "stream_error_" + strconv.Itoa(d.errored.Code), false
+		return "stream_error_" + strconv.Itoa(d.errored.Code)
 	case d.block != "":
-		return "blocked_" + upstream.PlainCode(strings.ToLower(d.block)), true
+		return "blocked_" + upstream.PlainCode(strings.ToLower(d.block))
 	case d.finish != "":
-		return "finish_" + upstream.PlainCode(strings.ToLower(d.finish)), !slices.Contains(finishesNamingNoBlock, d.finish)
+		return "finish_" + upstream.PlainCode(strings.ToLower(d.finish))
 	case errors.Is(err, sse.ErrTruncated):
-		return "stream_truncated", false
+		return "stream_truncated"
 	case errors.Is(err, upstream.ErrMalformed):
-		return "chunk_unreadable", false
+		return "chunk_unreadable"
 	case errors.Is(err, media.ErrNoImages):
-		return "stream_ended_no_finish", false
+		return "stream_ended_no_finish"
 	}
-	return "other", false
+	return "other"
 }
 
 func (r rates) cost(u *usageWire) money.Reported {

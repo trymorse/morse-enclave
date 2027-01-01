@@ -8,8 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-// A matcher finds the values of a veil in text: names, addresses, emails and URLs in any case, numbers in any
-// punctuation, and anything else byte for byte, each where it stands as its own word.
 type matcher struct {
 	folded, exact *automaton
 	digits        *digitTrie
@@ -23,8 +21,8 @@ type match struct {
 type key struct {
 	text   string
 	how    keying
+	reach  reach
 	entity int
-	short  bool
 	beside neighbours
 }
 
@@ -33,7 +31,6 @@ func (k *key) textWithNeighbours() string { return k.beside.before + k.text + k.
 func newMatcher(keys []key) *matcher {
 	m := &matcher{folded: &automaton{}, exact: &automaton{}, digits: &digitTrie{}}
 	for _, k := range keys {
-		k.short = short(k.text)
 		switch {
 		case k.text == "":
 		case k.how == byFold:
@@ -53,56 +50,75 @@ func newMatcher(keys []key) *matcher {
 func (m *matcher) find(text string) []match {
 	views := viewsOf(text)
 	var found []match
-	for _, r := range views {
-		found = append(found, m.digits.search(r)...)
-	}
-	numbers := edgesOf(found)
-	for _, r := range views {
-		folded, at := foldWithOffsets(r.text)
-		for _, h := range m.folded.search(folded) {
-			found = appendBounded(found, r, numbers, hit{start: at[h.start], end: at[h.end], key: h.key})
+	hits := make([][]hit, len(views))
+	for i, r := range views {
+		hits[i] = m.words(r)
+		for _, h := range hits[i] {
+			if h.key.reach == insideWords {
+				found = append(found, h.in(r))
+			}
 		}
-		for _, h := range m.exact.search([]byte(r.text)) {
-			found = appendBounded(found, r, numbers, h)
+	}
+	found = append(found, m.digits.search(views, found)...)
+	cuts := edgesOf(found)
+	for i, r := range views {
+		for _, h := range hits[i] {
+			if h.key.reach != insideWords && cuts.endWord(r, h) {
+				found = append(found, h.in(r))
+			}
 		}
 	}
 	return choose(found)
 }
 
-// why: a number is replaced whatever letters touch it, and its placeholder then ends the word beside it, so Jane in
-// Jane4155550199 has to be replaced with it or the last check refuses the chat. The edges are places in the text itself,
-// since one reading of it can show the number and another the name, as in %4155550199J%61ne.
+func (m *matcher) words(r *view) []hit {
+	folded, at := foldWithOffsets(r.text)
+	found := m.folded.search(folded)
+	for i, h := range found {
+		found[i].start, found[i].end = at[h.start], at[h.end]
+	}
+	return append(found, m.exact.search([]byte(r.text))...)
+}
+
+// why: a number or a key is replaced whatever letters touch it, and its placeholder then ends the word or number beside
+// it, so Jane in Jane4155550199 has to be replaced with it or the last check refuses the chat. The edges are places in
+// the text itself, since one reading of it can show the number and another the name, as in %4155550199J%61ne.
 type edges struct{ starts, ends map[int]bool }
 
-func edgesOf(numbers []match) edges {
+func edgesOf(found []match) edges {
 	e := edges{starts: map[int]bool{}, ends: map[int]bool{}}
-	for _, n := range numbers {
-		e.starts[n.start], e.ends[n.end] = true, true
+	for _, f := range found {
+		e.starts[f.start], e.ends[f.end] = true, true
 	}
 	return e
 }
 
 func (e edges) at(place int) bool { return e.starts[place] || e.ends[place] }
 
-func (e edges) opensNumber(r *view, at int) bool { return r.opensNumber(at) || e.at(at) }
-
-func (e edges) standsAlone(r *view, start, end int) bool {
-	return e.opensNumber(r, start) && (r.closesNumber(end) || e.at(end))
+func (e edges) opensNumber(r *view, at int) bool {
+	if r.opensNumber(at) {
+		return true
+	}
+	start, _ := r.source(at, at)
+	return e.at(start)
 }
 
-func appendBounded(found []match, r *view, numbers edges, h hit) []match {
+func (e edges) closesNumber(r *view, at int) bool {
+	if r.closesNumber(at) {
+		return true
+	}
+	_, end := r.source(at, at)
+	return e.at(end)
+}
+
+func (e edges) endWord(r *view, h hit) bool {
 	start, end := r.source(h.start, h.end)
-	if !h.key.endsAt(r.edgeAt(h.start), h.key.beside.before) && !r.partedBefore(h.start) && !numbers.ends[start] {
-		return found
-	}
-	if !h.key.endsAt(r.edgeAt(h.end), h.key.beside.after) && !r.partedAfter(h.end) && !numbers.starts[end] {
-		return found
-	}
-	return append(found, match{start: start, end: end, entity: h.key.entity, short: h.key.short})
+	opens := h.key.endsAt(r.edgeAt(h.start), h.key.beside.before) || r.partedBefore(h.start) || e.ends[start]
+	return opens && (h.key.endsAt(r.edgeAt(h.end), h.key.beside.after) || r.partedAfter(h.end) || e.starts[end])
 }
 
 func (k *key) endsAt(e edge, beside string) bool {
-	return e == wordEnds || e == wordMayEnd && (!k.short || beside != "")
+	return e == wordEnds || e == wordMayEnd && (k.reach != asItWasFound || beside != "")
 }
 
 func wordRune(r rune) bool {
@@ -151,6 +167,11 @@ type automaton struct {
 type hit struct {
 	start, end int
 	key        *key
+}
+
+func (h hit) in(r *view) match {
+	start, end := r.source(h.start, h.end)
+	return match{start: start, end: end, entity: h.key.entity, short: h.key.reach == asItWasFound}
 }
 
 func (a *automaton) add(k key) {
@@ -267,30 +288,32 @@ func (t *digitTrie) add(digits string, entity int) {
 	}
 }
 
-func (t *digitTrie) search(r *view) []match {
-	found := t.numbers(r, edges{})
+func (t *digitTrie) search(views []*view, beside []match) []match {
+	found, joined := t.numbers(views, edgesOf(beside))
 	// why: a placeholder ends the number beside it, so a short number written against a long one has to be replaced with
 	// it or the last check refuses the chat.
-	if slices.ContainsFunc(found, func(n match) bool { return !r.opensNumber(n.start) || !r.closesNumber(n.end) }) {
-		found = t.numbers(r, edgesOf(found))
-	}
-	for i := range found {
-		found[i].start, found[i].end = r.source(found[i].start, found[i].end)
+	if joined {
+		found, _ = t.numbers(views, edgesOf(slices.Concat(beside, found)))
 	}
 	return found
 }
 
-func (t *digitTrie) numbers(r *view, cuts edges) []match {
-	var found []match
-	for start := range len(r.text) {
-		if !isDigit(rune(r.text[start])) {
-			continue
-		}
-		if best, ok := t.longest(r, start, cuts); ok {
+func (t *digitTrie) numbers(views []*view, cuts edges) (found []match, joined bool) {
+	for _, r := range views {
+		for start := range len(r.text) {
+			if !isDigit(rune(r.text[start])) {
+				continue
+			}
+			best, ok := t.longest(r, start, cuts)
+			if !ok {
+				continue
+			}
+			joined = joined || !r.opensNumber(best.start) || !r.closesNumber(best.end)
+			best.start, best.end = r.source(best.start, best.end)
 			found = append(found, best)
 		}
 	}
-	return found
+	return found, joined
 }
 
 func mostDigitsFrom(r *view, start int, cuts edges) int {
@@ -315,7 +338,7 @@ func (t *digitTrie) longest(r *view, start int, cuts edges) (match, bool) {
 			break
 		}
 		run, digits = 0, digits+1
-		if n.ends && (digits >= minDigitsToldFromALongerNumber || cuts.standsAlone(r, start, i+1)) {
+		if n.ends && (digits >= minDigitsToldFromALongerNumber || cuts.opensNumber(r, start) && cuts.closesNumber(r, i+1)) {
 			best = match{start: start, end: i + 1, entity: n.entity}
 		}
 	}
