@@ -1,3 +1,5 @@
+// test-kind: Rules about the project's own files
+
 package main
 
 import (

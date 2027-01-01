@@ -17,17 +17,18 @@ var replyFields = []string{"content", "reasoning_content", "reasoning", "refusal
 // replyVeil restores one attempt's reply: each text field of each choice through its own restorer, and each tool
 // call's arguments through one that releases only what the chat's ask grants.
 type replyVeil struct {
-	veil      *privacyveil.Veil
-	ask       privacyveil.Ask
-	unveiled  []string
-	prose     map[string]*privacyveil.Restorer
-	calls     map[string]*heldCall
-	current   map[string]string
-	order     []string
-	envelope  map[string]json.RawMessage
-	content   map[int]*strings.Builder
-	kept      int
-	keepLimit int
+	veil         *privacyveil.Veil
+	ask          privacyveil.Ask
+	unveiled     []string
+	prose        map[string]*privacyveil.Restorer
+	calls        map[string]*heldCall
+	current      map[string]string
+	order        []string
+	envelope     map[string]json.RawMessage
+	content      map[int]*strings.Builder
+	kept         int
+	keepLimit    int
+	sentEntities bool
 }
 
 type heldCall struct {
@@ -85,10 +86,18 @@ func (rv *replyVeil) chunk(c chat.Chunk) chat.Chunk {
 	}
 	rv.remember(object)
 	choices, ok := rv.choices(object, "delta", false)
-	if !ok {
+	// why: client-side restore (restore: "none" with report: true) needs entities on the first chunk to restore live.
+	attachOpening := rv.ask.Report && rv.ask.Restore == privacyveil.RestoreNone && !rv.sentEntities
+	if !ok && !attachOpening {
 		return c
 	}
-	object["choices"] = choices
+	if ok {
+		object["choices"] = choices
+	}
+	if attachOpening {
+		rv.sentEntities = true
+		object["privacy_veil"] = rv.report().FullJSON()
+	}
 	out, _ := json.Marshal(object)
 	return chat.NewChunk(out)
 }
@@ -105,7 +114,7 @@ func (rv *replyVeil) complete(c chat.Chunk) chat.Chunk {
 	if choices, ok := rv.choices(object, "message", true); ok {
 		object["choices"] = choices
 	}
-	object["privacy_veil"] = rv.report().JSON()
+	object["privacy_veil"] = rv.reportJSON()
 	out, _ := json.Marshal(object)
 	return chat.NewChunk(out)
 }
@@ -307,7 +316,7 @@ func (rv *replyVeil) closing() []chat.Chunk {
 		}
 		out = append(out, rv.envelopeChunk(choices, nil))
 	}
-	return append(out, rv.envelopeChunk([]map[string]json.RawMessage{}, rv.report().JSON()))
+	return append(out, rv.envelopeChunk([]map[string]json.RawMessage{}, rv.reportJSON()))
 }
 
 func (rv *replyVeil) envelopeChunk(choices []map[string]json.RawMessage, report []byte) chat.Chunk {
@@ -324,6 +333,13 @@ func (rv *replyVeil) envelopeChunk(choices []map[string]json.RawMessage, report 
 	}
 	out, _ := json.Marshal(object)
 	return chat.NewChunk(out)
+}
+
+func (rv *replyVeil) reportJSON() []byte {
+	if rv.ask.Restore == privacyveil.RestoreNone {
+		return rv.report().FullJSON()
+	}
+	return rv.report().JSON()
 }
 
 func (rv *replyVeil) report() privacyveil.Report {

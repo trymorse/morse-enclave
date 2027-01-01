@@ -2,7 +2,6 @@ package privacyveil
 
 import "encoding/json"
 
-// MaxReport is the largest report a reply carries. Past it, entities are dropped from the end and Truncated says so.
 const MaxReport = 32 << 10
 
 // Report is what the Veil did to one request, for its client: the parts it sent as written, the placeholders it left
@@ -34,6 +33,11 @@ func (r Report) JSON() []byte {
 			r.Held = r.Held[:len(r.Held)/2]
 		}
 	}
+}
+
+func (r Report) FullJSON() []byte {
+	out, _ := json.Marshal(r)
+	return out
 }
 
 func (r Report) String() string   { return "privacyveil.Report" }

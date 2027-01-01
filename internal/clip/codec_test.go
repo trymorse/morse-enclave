@@ -1,3 +1,5 @@
+// test-kind: Seeded input run for a parser or codec
+
 package clip
 
 import (

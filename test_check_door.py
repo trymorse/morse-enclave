@@ -1,3 +1,4 @@
+# test-kind: Recorded data and cross-app parity checks
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["cbor2==6.1.5", "cryptography==50.0.2", "tuf==7.0.1", "securesystemslib==1.6.0", "urllib3==2.8.0"]
