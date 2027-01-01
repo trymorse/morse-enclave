@@ -614,37 +614,6 @@
       "uncensored": false,
       "endpoints": [
         {
-          "id": "isoquant",
-          "api_key_env": "ISOQUANT_API_KEY",
-          "base_url": "https://api.isoquant.ai",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "free",
-            "quota": "messages",
-            "characters": true
-          },
-          "max_output_tokens": 1048575,
-          "openrouter_id": "z-ai/glm-5.3-flash",
-          "provider": "isoquant",
-          "provider_name": "isoquant",
-          "quantization": "unknown",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "sampling": [
-            "frequency_penalty",
-            "presence_penalty",
-            "repetition_penalty"
-          ],
-          "tier": "private",
-          "tokenizer": "glm-5",
-          "upstream_model": "glm-5.3-flash"
-        },
-        {
           "id": "wafer",
           "unnamed": true,
           "api_key_env": "WAFER_API_KEY",
@@ -674,6 +643,37 @@
           "tier": "private",
           "tokenizer": "glm-5",
           "upstream_model": "GLM-5.3-Flash"
+        },
+        {
+          "id": "isoquant",
+          "api_key_env": "ISOQUANT_API_KEY",
+          "base_url": "https://api.isoquant.ai",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "free",
+            "quota": "messages",
+            "characters": true
+          },
+          "max_output_tokens": 1048575,
+          "openrouter_id": "z-ai/glm-5.3-flash",
+          "provider": "isoquant",
+          "provider_name": "isoquant",
+          "quantization": "unknown",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "sampling": [
+            "frequency_penalty",
+            "presence_penalty",
+            "repetition_penalty"
+          ],
+          "tier": "private",
+          "tokenizer": "glm-5",
+          "upstream_model": "glm-5.3-flash"
         },
         {
           "id": "deepinfra",
@@ -877,6 +877,31 @@
       "uncensored": false,
       "endpoints": [
         {
+          "id": "deepinfra",
+          "api_key_env": "DEEPINFRA_API_KEY",
+          "base_url": "https://api.deepinfra.com",
+          "context_tokens": 1048576,
+          "default_max_tokens": 128000,
+          "default_reasoning_effort": "high",
+          "included": {
+            "from": "free",
+            "quota": "messages"
+          },
+          "max_output_tokens": 943718,
+          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
+          "provider": "deepinfra",
+          "provider_name": "deepinfra",
+          "quantization": "fp8",
+          "response_formats": [
+            "json_object",
+            "json_schema"
+          ],
+          "retention": "zdr",
+          "tier": "private",
+          "tokenizer": "deepseek-v4",
+          "upstream_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+        },
+        {
           "id": "novita",
           "unnamed": true,
           "api_key_env": "NOVITA_API_KEY",
@@ -904,31 +929,6 @@
           "tier": "private",
           "tokenizer": "deepseek-v4",
           "upstream_model": "deepseek/deepseek-v4.1-flash-1017"
-        },
-        {
-          "id": "deepinfra",
-          "api_key_env": "DEEPINFRA_API_KEY",
-          "base_url": "https://api.deepinfra.com",
-          "context_tokens": 1048576,
-          "default_max_tokens": 128000,
-          "default_reasoning_effort": "high",
-          "included": {
-            "from": "free",
-            "quota": "messages"
-          },
-          "max_output_tokens": 943718,
-          "openrouter_id": "deepseek/deepseek-v4.1-flash-1017",
-          "provider": "deepinfra",
-          "provider_name": "deepinfra",
-          "quantization": "fp8",
-          "response_formats": [
-            "json_object",
-            "json_schema"
-          ],
-          "retention": "zdr",
-          "tier": "private",
-          "tokenizer": "deepseek-v4",
-          "upstream_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
         },
         {
           "id": "wafer",
@@ -1008,7 +1008,8 @@
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
           "included": {
-            "from": "pro"
+            "from": "free",
+            "quota": "messages"
           },
           "max_output_tokens": 1048576,
           "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
@@ -1040,7 +1041,8 @@
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
           "included": {
-            "from": "pro"
+            "from": "free",
+            "quota": "messages"
           },
           "max_output_tokens": 943718,
           "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
@@ -1065,7 +1067,8 @@
           "default_max_tokens": 128000,
           "default_reasoning_effort": "high",
           "included": {
-            "from": "pro"
+            "from": "free",
+            "quota": "messages"
           },
           "max_output_tokens": 393216,
           "openrouter_id": "deepseek/deepseek-v4.1-flash-1214",
