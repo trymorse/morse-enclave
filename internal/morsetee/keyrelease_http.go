@@ -17,12 +17,17 @@ import (
 	"morse/backend/internal/strictjson"
 )
 
-const maxKeyReleaseBody = 1 << 20
+const (
+	KeyReleaseChallengePath = "/v1/internal/morse-tee/challenge"
+	KeyReleasePath          = "/v1/internal/morse-tee/release"
+
+	maxKeyReleaseBody = 1 << 20
+)
 
 func (s *KeyReleaseService) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/internal/morse-tee/challenge", s.authenticated(s.handleChallenge))
-	mux.HandleFunc("POST /v1/internal/morse-tee/release", s.authenticated(s.handleRelease))
+	mux.HandleFunc("POST "+KeyReleaseChallengePath, s.authenticated(s.handleChallenge))
+	mux.HandleFunc("POST "+KeyReleasePath, s.authenticated(s.handleRelease))
 	return mux
 }
 

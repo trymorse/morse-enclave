@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/hpke"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -23,13 +24,15 @@ import (
 )
 
 const (
-	MorseAttestVersion       = "morse/modelhost-attest/v2"
-	morseGPUNonceSuffix      = "NVIDIA-GPU-EAT-v1"
-	morseExpectedGPUArch     = "BLACKWELL"
-	confosWorkloadPrefix     = "# confos-oci-workload/v1 "
-	confosUserDataKeyPrefix  = "# confos-user-data-key/v1 "
-	confosGPUMetricsMarker   = "confos-gpu-metrics"
-	morseXWingPublicKeyBytes = 1216
+	MorseAttestVersion        = "morse/modelhost-attest/v2"
+	MorseAttestVersionV3      = "morse/modelhost-attest/v3"
+	morseUsageMLDSA65KeyBytes = 1952
+	morseGPUNonceSuffix       = "NVIDIA-GPU-EAT-v1"
+	morseExpectedGPUArch      = "BLACKWELL"
+	confosWorkloadPrefix      = "# confos-oci-workload/v1 "
+	confosUserDataKeyPrefix   = "# confos-user-data-key/v1 "
+	confosGPUMetricsMarker    = "confos-gpu-metrics"
+	morseXWingPublicKeyBytes  = 1216
 )
 
 // why: NRAS v3 refuses evidence from NVIDIA driver 595.112.13 and later with error 4024; v4 with claims 4.0 takes it.
@@ -119,13 +122,27 @@ func (k MorseXWingKey) String() string { return hex.EncodeToString(k[:]) }
 
 func (k MorseXWingKey) Digest() [sha256.Size]byte { return sha256.Sum256(k[:]) }
 
-type MorseUsageKey [ed25519.PublicKeySize]byte
-
-func MorseUsageKeyOf(signer ed25519.PrivateKey) MorseUsageKey {
-	return MorseUsageKey(signer[ed25519.PrivateKeySize-ed25519.PublicKeySize:])
+type MorseUsageKey struct {
+	raw []byte
 }
 
-func (k MorseUsageKey) Public() ed25519.PublicKey { return ed25519.PublicKey(k[:]) }
+func MorseUsageKeyOf(signer ed25519.PrivateKey) MorseUsageKey {
+	return MorseUsageKey{raw: bytes.Clone(signer[ed25519.PrivateKeySize-ed25519.PublicKeySize:])}
+}
+
+func MorseUsageKeyFromEd25519(pub [ed25519.PublicKeySize]byte) MorseUsageKey {
+	return MorseUsageKey{raw: bytes.Clone(pub[:])}
+}
+
+func MorseUsageKeyFromMLDSA65(pub []byte) MorseUsageKey {
+	return MorseUsageKey{raw: bytes.Clone(pub)}
+}
+
+func (k MorseUsageKey) Public() []byte { return k.raw }
+
+func (k MorseUsageKey) IsMLDSA65() bool { return len(k.raw) == morseUsageMLDSA65KeyBytes }
+
+func (k MorseUsageKey) Equal(other MorseUsageKey) bool { return bytes.Equal(k.raw, other.raw) }
 
 type MorseBinding struct {
 	PubKey      []byte
@@ -244,7 +261,11 @@ type nrasEvidenceItem struct {
 }
 
 func MorseReportData(b MorseBinding, nonce [sha256.Size]byte) [quoteReportDataLen]byte {
-	return morseCommitment(MorseAttestVersion, nil, b, nonce)
+	ver := MorseAttestVersion
+	if b.UsageKey.IsMLDSA65() {
+		ver = MorseAttestVersionV3
+	}
+	return morseCommitment(ver, nil, b, nonce)
 }
 
 func morseCommitment(version string, host []byte, b MorseBinding, nonce [sha256.Size]byte) [quoteReportDataLen]byte {
@@ -253,7 +274,7 @@ func morseCommitment(version string, host []byte, b MorseBinding, nonce [sha256.
 	h.Write([]byte{0})
 	h.Write(host)
 	h.Write(b.PubKey)
-	h.Write(b.UsageKey[:])
+	h.Write(b.UsageKey.Public())
 	h.Write(b.BootDigest[:])
 	h.Write(b.ModelDigest[:])
 	var out [quoteReportDataLen]byte
@@ -477,7 +498,7 @@ func parseMorseWire(raw []byte, want morseExpected) (morseWireReport, MorseBindi
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return wire, MorseBinding{}, fmt.Errorf("%w: %w", ErrMorseReport, err)
 	}
-	if wire.Version != want.purpose.version() {
+	if !want.purpose.acceptsVersion(wire.Version) {
 		return wire, MorseBinding{}, fmt.Errorf("%w: version %q", ErrUnreadable, wire.Version)
 	}
 	if err := want.purpose.checkHostID(wire.HostID); err != nil {
@@ -540,9 +561,22 @@ func (w morseWireReport) binding() (MorseBinding, error) {
 	if _, err := hpke.MLKEM768X25519().NewPublicKey(pubKey); err != nil {
 		return MorseBinding{}, fmt.Errorf("%w: %w", ErrMorseKey, err)
 	}
-	usage, ok := ehbp.LowerHex(w.UsageKey, ed25519.PublicKeySize)
-	if !ok {
-		return MorseBinding{}, fmt.Errorf("%w: invalid usage_public_key", ErrMorseReport)
+	var usageKey MorseUsageKey
+	if w.Version == MorseAttestVersionV3 {
+		usage, err := base64.RawURLEncoding.Strict().DecodeString(w.UsageKey)
+		if err != nil || len(usage) != morseUsageMLDSA65KeyBytes {
+			return MorseBinding{}, fmt.Errorf("%w: invalid ML-DSA-65 usage_public_key", ErrMorseReport)
+		}
+		if _, err := mldsa.NewPublicKey(mldsa.MLDSA65(), usage); err != nil {
+			return MorseBinding{}, fmt.Errorf("%w: invalid ML-DSA-65 usage_public_key", ErrMorseReport)
+		}
+		usageKey = MorseUsageKeyFromMLDSA65(usage)
+	} else {
+		usage, ok := ehbp.LowerHex(w.UsageKey, ed25519.PublicKeySize)
+		if !ok {
+			return MorseBinding{}, fmt.Errorf("%w: invalid usage_public_key", ErrMorseReport)
+		}
+		usageKey = MorseUsageKeyFromEd25519([ed25519.PublicKeySize]byte(usage))
 	}
 	boot, ok := ehbp.LowerHex(w.BootDigest, sha256.Size)
 	if !ok {
@@ -552,7 +586,7 @@ func (w morseWireReport) binding() (MorseBinding, error) {
 	if !ok {
 		return MorseBinding{}, fmt.Errorf("%w: invalid model_digest", ErrMorseReport)
 	}
-	return MorseBinding{PubKey: pubKey, UsageKey: MorseUsageKey(usage), BootDigest: [sha256.Size]byte(boot), ModelDigest: [sha256.Size]byte(model)}, nil
+	return MorseBinding{PubKey: pubKey, UsageKey: usageKey, BootDigest: [sha256.Size]byte(boot), ModelDigest: [sha256.Size]byte(model)}, nil
 }
 
 func checkMorseDigestPins(bootDigest, modelDigest [sha256.Size]byte, pins MorsePins) error {

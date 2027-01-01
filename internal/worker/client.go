@@ -348,14 +348,14 @@ func (c *Client) Attestation(ctx context.Context) (Attested, error) {
 	var receiptKey *morsereceipt.KeyAttestation
 	if pubText, docText := header.Get(headerReceiptKey), header.Get(headerReceiptDoc); pubText != "" && docText != "" {
 		pubBytes, err := base64.StdEncoding.DecodeString(pubText)
-		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-			return Attested{}, fmt.Errorf("worker: /attestation's receipt key is not a valid Ed25519 key")
+		if err != nil || (len(pubBytes) != ed25519.PublicKeySize && len(pubBytes) != morsereceipt.MLDSA65PublicKeySize) {
+			return Attested{}, fmt.Errorf("worker: /attestation's receipt key is not a valid Ed25519 or ML-DSA-65 key")
 		}
 		if _, err := base64.StdEncoding.DecodeString(docText); err != nil {
 			return Attested{}, fmt.Errorf("worker: /attestation's receipt document: %w", err)
 		}
 		receiptKey = &morsereceipt.KeyAttestation{
-			KeyID:     morsereceipt.KeyID(ed25519.PublicKey(pubBytes)),
+			KeyID:     morsereceipt.KeyID(pubBytes),
 			PublicKey: pubText,
 			Document:  docText,
 		}

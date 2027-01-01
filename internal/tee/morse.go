@@ -14,17 +14,8 @@ import (
 type morseVendor struct{ vendor }
 
 func (v morseVendor) NewGate(up attester.Upstream, d Deps) Gate {
-	hosts := d.MorseHosts
-	if len(hosts) == 0 && up.BaseURL != "" {
-		hosts = []morsetee.HostConfig{{
-			ID:      up.Host,
-			BaseURL: up.BaseURL,
-			APIKey:  up.APIKey,
-			Tier:    morsetee.HostTierAttestedTEE,
-		}}
-	}
 	pool, err := morsetee.NewPool(morsetee.PoolConfig{
-		Hosts:   hosts,
+		Hosts:   d.MorseHosts,
 		Enabled: d.MorseEnabled,
 		HTTP:    d.Unpinned,
 		Policy:  d.Policy,

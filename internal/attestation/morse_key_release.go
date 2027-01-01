@@ -5,11 +5,15 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 const MorseKeyReleaseVersion = "morse/modelhost-key-release/v1"
 
-var ErrMorseReportHost = errors.New("attestation: the Morse key release report names another host")
+var (
+	ErrMorseReportHost      = errors.New("attestation: the Morse key release report names another host")
+	ErrMorseLaunchNotListed = errors.New("attestation: the shared approved list does not carry this Morse host's launch")
+)
 
 type MorseHostIdentity interface {
 	MorseHostKind
@@ -30,6 +34,32 @@ func (h MeasuredRTMR3Host) LaunchRTMR3() (Register, error) {
 	return h.ExpectedRTMR3, nil
 }
 
+func (p MorsePins) CheckLaunchListed(identity MorseHostIdentity) error {
+	if identity == nil {
+		return fmt.Errorf("%w: the host has no measured identity", ErrPins)
+	}
+	launch, err := identity.LaunchRTMR3()
+	if err != nil {
+		return err
+	}
+	shared, ok := p.HostKind.(PinnedConfOSHosts)
+	if !ok {
+		return fmt.Errorf("%w: a host's launch is checked against the shared list, not %T", ErrPins, p.HostKind)
+	}
+	if !slices.ContainsFunc(shared.LaunchFiles, func(pin MorseLaunchPin) bool { return ConfOSLaunchRTMR3([]byte(pin.Content)) == launch }) {
+		return fmt.Errorf("%w: rtmr3 %s", ErrMorseLaunchNotListed, launch)
+	}
+	return nil
+}
+
+func (p MorsePins) ForHost(identity MorseHostIdentity) (MorsePins, error) {
+	if err := p.CheckLaunchListed(identity); err != nil {
+		return MorsePins{}, err
+	}
+	p.HostKind = identity
+	return p, nil
+}
+
 type MorseKeyReleaseClaim struct {
 	HostID   string
 	Identity MorseHostIdentity
@@ -45,19 +75,24 @@ func (p Policy) VerifyMorseKeyRelease(ctx context.Context, raw []byte, claim Mor
 	if claim.HostID == "" || claim.Identity == nil {
 		return MorseReport{}, fmt.Errorf("%w: a key release names one host and its measured identity", ErrPins)
 	}
-	pins.HostKind = claim.Identity
+	pins, err := pins.ForHost(claim.Identity)
+	if err != nil {
+		return MorseReport{}, err
+	}
 	return p.verifyMorseReport(ctx, raw, morseExpected{purpose: morseKeyRelease{hostID: claim.HostID}, nonce: claim.Nonce, pins: pins})
 }
 
 type morsePurpose interface {
-	version() string
+	acceptsVersion(v string) bool
 	checkHostID(reported string) error
 	reportData(b MorseBinding, nonce [sha256.Size]byte) [quoteReportDataLen]byte
 }
 
 type morseClientReport struct{}
 
-func (morseClientReport) version() string          { return MorseAttestVersion }
+func (morseClientReport) acceptsVersion(v string) bool {
+	return v == MorseAttestVersion || v == MorseAttestVersionV3
+}
 func (morseClientReport) checkHostID(string) error { return nil }
 
 func (morseClientReport) reportData(b MorseBinding, nonce [sha256.Size]byte) [quoteReportDataLen]byte {
@@ -66,7 +101,7 @@ func (morseClientReport) reportData(b MorseBinding, nonce [sha256.Size]byte) [qu
 
 type morseKeyRelease struct{ hostID string }
 
-func (morseKeyRelease) version() string { return MorseKeyReleaseVersion }
+func (morseKeyRelease) acceptsVersion(v string) bool { return v == MorseKeyReleaseVersion }
 
 func (k morseKeyRelease) checkHostID(reported string) error {
 	if reported != k.hostID {

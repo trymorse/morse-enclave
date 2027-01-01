@@ -73,7 +73,7 @@ func routesDataChecker(mode routesdata.Mode, boot bootRoutes, trust door.Trust, 
 			Floor:       boot.floor,
 			MaxAge:      routesdata.MaxAge,
 			Trust:       routesdata.Trust{Root: trust.Root, Identity: trust.Identity, Witnesses: trust.Witnesses},
-			Load:        workerLoads(getenv),
+			Load:        workerLoads(boot.environment, getenv),
 		},
 		Fetch:   func(ctx context.Context) (routesdata.Offer, error) { return routesdata.Fetch(ctx, host, url) },
 		Now:     now,
@@ -81,7 +81,7 @@ func routesDataChecker(mode routesdata.Mode, boot bootRoutes, trust door.Trust, 
 	}
 }
 
-func workerLoads(getenv func(string) string) func([]byte) error {
+func workerLoads(environment string, getenv func(string) string) func([]byte) error {
 	return func(file []byte) error {
 		parsed, err := routes.ParseFile(file, money.ListPrice)
 		if err != nil {
@@ -91,8 +91,12 @@ func workerLoads(getenv func(string) string) func([]byte) error {
 		if err != nil {
 			return err
 		}
+		morseHosts, err := vendors.ReadMorseHosts(parsed.Routes, environment, getenv)
+		if err != nil {
+			return err
+		}
 		transport, client := vendors.NewClient()
-		gates := vendors.NewGates(transport, client, attestation.NVIDIAPolicy(), func(attested.Event) {})
+		gates := vendors.NewGates(transport, client, attestation.NVIDIAPolicy(), func(attested.Event) {}).WithMorseHosts(morseHosts)
 		_, err = vendors.Models(parsed.Routes, keys, vendors.Deps{Client: client, Gates: gates, OnResearchUnwrapped: func() {}})
 		return err
 	}

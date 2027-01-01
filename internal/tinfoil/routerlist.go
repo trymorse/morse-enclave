@@ -244,6 +244,8 @@ func (l *List) Client(pinned *http.Client, model string) *http.Client {
 	return &c
 }
 
+var _ upstream.Patient = guarded{}
+
 type guarded struct {
 	list  *List
 	next  http.RoundTripper
@@ -263,6 +265,21 @@ func (g guarded) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	g.list.heard(g.model, resp)
 	return resp, nil
+}
+
+func (g guarded) HeaderWait() time.Duration {
+	p, ok := upstream.PatienceOf(g.next)
+	if !ok {
+		return 0
+	}
+	return p.HeaderWait()
+}
+
+func (g guarded) WithoutHeaderWait() http.RoundTripper {
+	if p, ok := upstream.PatienceOf(g.next); ok {
+		g.next = p.WithoutHeaderWait()
+	}
+	return g
 }
 
 func (l *List) heard(model string, resp *http.Response) {

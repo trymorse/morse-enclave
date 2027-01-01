@@ -186,44 +186,28 @@ func NewKeyReleaseService(cfg KeyReleaseConfig) (*KeyReleaseService, error) {
 
 func enrollHosts(enrolled []EnrolledHost) (map[string]*releaseHost, error) {
 	hosts := make(map[string]*releaseHost, len(enrolled))
-	launches := make(map[attestation.Register]string, len(enrolled))
+	launches := make(launchOwners, len(enrolled))
 	callerKeys := make(map[[sha256.Size]byte]string, len(enrolled))
 	for _, h := range enrolled {
-		launch, err := checkEnrolledHost(h)
-		if err != nil {
-			return nil, err
+		if strings.TrimSpace(h.HostID) == "" {
+			return nil, errors.New("morsetee: enrolled host id must not be empty")
+		}
+		if h.CallerKeySHA256 == ([sha256.Size]byte{}) {
+			return nil, fmt.Errorf("morsetee: enrolled host %q has no caller key", h.HostID)
 		}
 		if _, dup := hosts[h.HostID]; dup {
 			return nil, fmt.Errorf("morsetee: duplicate enrolled host %q", h.HostID)
 		}
-		if other, dup := launches[launch]; dup {
-			return nil, fmt.Errorf("morsetee: enrolled hosts %q and %q share one measured identity", other, h.HostID)
+		if err := launches.claim(h.HostID, h.Identity); err != nil {
+			return nil, err
 		}
 		if other, dup := callerKeys[h.CallerKeySHA256]; dup {
 			return nil, fmt.Errorf("morsetee: enrolled hosts %q and %q share one caller key", other, h.HostID)
 		}
 		hosts[h.HostID] = &releaseHost{EnrolledHost: h}
-		launches[launch] = h.HostID
 		callerKeys[h.CallerKeySHA256] = h.HostID
 	}
 	return hosts, nil
-}
-
-func checkEnrolledHost(h EnrolledHost) (attestation.Register, error) {
-	if strings.TrimSpace(h.HostID) == "" {
-		return attestation.Register{}, errors.New("morsetee: enrolled host id must not be empty")
-	}
-	if h.CallerKeySHA256 == ([sha256.Size]byte{}) {
-		return attestation.Register{}, fmt.Errorf("morsetee: enrolled host %q has no caller key", h.HostID)
-	}
-	if h.Identity == nil {
-		return attestation.Register{}, fmt.Errorf("morsetee: enrolled host %q has no measured identity", h.HostID)
-	}
-	launch, err := h.Identity.LaunchRTMR3()
-	if err != nil {
-		return attestation.Register{}, fmt.Errorf("morsetee: enrolled host %q: %w", h.HostID, err)
-	}
-	return launch, nil
 }
 
 func defaultVerifyKeyRelease(policy attestation.Policy, pinsFn func() attestation.MorsePins) VerifyKeyRelease {

@@ -28,7 +28,7 @@ func awaiting(client *http.Client, wait time.Duration) *http.Client {
 	if client == nil {
 		return nil
 	}
-	p, ok := patienceOf(client.Transport)
+	p, ok := PatienceOf(client.Transport)
 	if !ok || p.HeaderWait() <= 0 || wait <= p.HeaderWait() {
 		return client
 	}
@@ -39,16 +39,16 @@ func awaiting(client *http.Client, wait time.Duration) *http.Client {
 
 // why: a transport that keeps pools of its own, as an attested pin does, cannot be cloned here, so it hands over a
 // round tripper on its own pools that has no header wait.
-type patient interface {
+type Patient interface {
 	HeaderWait() time.Duration
 	WithoutHeaderWait() http.RoundTripper
 }
 
-func patienceOf(t http.RoundTripper) (patient, bool) {
+func PatienceOf(t http.RoundTripper) (Patient, bool) {
 	switch t := t.(type) {
 	case *http.Transport:
 		return plainTransport{t}, true
-	case patient:
+	case Patient:
 		return t, true
 	}
 	return nil, false

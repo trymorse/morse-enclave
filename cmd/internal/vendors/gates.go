@@ -42,6 +42,11 @@ func (gs *Gates) WithLists(observe func(tinfoil.ListEvent)) *Gates {
 	return gs
 }
 
+func (gs *Gates) WithMorseHosts(hosts []morsetee.HostConfig) *Gates {
+	gs.deps.MorseHosts = hosts
+	return gs
+}
+
 func (gs *Gates) CheckPhalaServers(s tee.PhalaServers) {
 	gs.deps.PhalaServers = &s
 }

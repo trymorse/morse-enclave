@@ -25,7 +25,8 @@ const (
 	MaxKeyAge   = wire.MaxKeyAge
 	payloadType = "morse-door-key-v1"
 	keyPath     = "/door/key"
-	maxHandoff  = 256 << 10
+	// why: a handoff carries an image statement in base64, 598 KiB at pinsbranch.MaxImageStatement.
+	maxHandoff = 1 << 20
 )
 
 type Pins = wire.Pins

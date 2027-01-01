@@ -36,6 +36,10 @@ const (
 	Main = "refs/heads/main"
 	// MaxCandidates is how many index entries a reader walks.
 	MaxCandidates = 10
+	// why: an image statement lists every build still named, at some 336 bytes each, and grew from 23 builds on Nov 1,
+	// 2026 to 234 (79 KB) two months later. The apps read a receipt's bundle up to 512 KiB, and it holds this statement
+	// whole beside some 20 KB more, so a longer statement would reach no app.
+	MaxImageStatement = 448 << 10
 
 	maxRefs  = 4 << 20
 	maxIndex = 64 << 10

@@ -28,7 +28,7 @@ type HostConfig struct {
 	ID       string
 	BaseURL  string
 	APIKey   string
-	HostKind attestation.MorseHostKind
+	Identity attestation.MorseHostIdentity
 	Tier     HostTier
 }
 

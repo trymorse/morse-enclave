@@ -125,7 +125,6 @@ func (e Entry) Checkpoint() Checkpoint { return e.checkpoint }
 //  5. The checkpoint names the shard's origin, treeSize and that root.
 //  6. The shard's key signed the checkpoint.
 //  7. At least k cosignatures under p, one per name and per operator.
-//  8. The body is a strict hashedrekord v0.0.2 with a P-256 certificate.
 //
 // With Witnessed, step 3's validity check runs after step 7, at the k-th
 // earliest counted cosignature time.

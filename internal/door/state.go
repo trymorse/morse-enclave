@@ -144,7 +144,7 @@ func New(environment string, enclave Enclave, trust Trust, floor uint64) (*Door,
 		}
 		roots = pool
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}

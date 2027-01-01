@@ -193,7 +193,11 @@ func buildOnWithEnviron(attester nitro.Attester, getenv func(string) string, env
 	if err := standIns(getenv, environment, attester, transport); err != nil {
 		return built{}, err
 	}
-	gates := vendors.NewGates(transport, client, attestation.NVIDIAPolicy(), log.attestation).WithLists(log.tinfoilList)
+	morseHosts, err := vendors.ReadMorseHosts(rts, environment, getenv)
+	if err != nil {
+		return built{}, err
+	}
+	gates := vendors.NewGates(transport, client, attestation.NVIDIAPolicy(), log.attestation).WithLists(log.tinfoilList).WithMorseHosts(morseHosts)
 	gates.CheckPhalaServers(tee.PhalaServers{Mode: serverCheck, OnJudged: log.phalaServerJudged, OnUnserved: log.phalaServersUnserved})
 	var checker *tee.PromptChecker
 	pins := vendorpins.New(vendorpins.Config{

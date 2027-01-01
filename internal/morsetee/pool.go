@@ -69,6 +69,7 @@ type Pool struct {
 	now           func() time.Time
 	fetch         FetchReport
 	verify        VerifyReport
+	checkListed   func(attestation.MorseHostIdentity) error
 	observe       func(Event)
 	reportTTL     time.Duration
 	pollEvery     time.Duration
@@ -100,23 +101,29 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 	if fetchFn == nil {
 		fetchFn = defaultFetchReport(cfg.HTTP)
 	}
-	verifyFn := cfg.Verify
+	verifyFn, checkListed := cfg.Verify, func(attestation.MorseHostIdentity) error { return nil }
 	if verifyFn == nil {
-		verifyFn = defaultVerifyReport(cfg.Policy, cfg.Pins)
+		pins := cfg.Pins
+		if pins == nil {
+			pins = func() attestation.MorsePins { return attestation.ActiveMorsePins().Pins }
+		}
+		verifyFn = defaultVerifyReport(cfg.Policy, pins)
+		checkListed = func(identity attestation.MorseHostIdentity) error { return pins().CheckLaunchListed(identity) }
 	}
 	p := &Pool{
-		order:     make([]string, 0, len(cfg.Hosts)),
-		hosts:     make(map[string]*hostEntry, len(cfg.Hosts)),
-		byKey:     make(map[[sha256.Size]byte]string, len(cfg.Hosts)),
-		replies:   make(map[[sha256.Size]byte]string),
-		enabled:   enabledFn,
-		now:       nowFn,
-		fetch:     fetchFn,
-		verify:    verifyFn,
-		observe:   cfg.Observe,
-		reportTTL: ttl,
-		pollEvery: poll,
-		wake:      make(chan struct{}, 1),
+		order:       make([]string, 0, len(cfg.Hosts)),
+		hosts:       make(map[string]*hostEntry, len(cfg.Hosts)),
+		byKey:       make(map[[sha256.Size]byte]string, len(cfg.Hosts)),
+		replies:     make(map[[sha256.Size]byte]string),
+		enabled:     enabledFn,
+		now:         nowFn,
+		fetch:       fetchFn,
+		verify:      verifyFn,
+		checkListed: checkListed,
+		observe:     cfg.Observe,
+		reportTTL:   ttl,
+		pollEvery:   poll,
+		wake:        make(chan struct{}, 1),
 	}
 	for _, h := range cfg.Hosts {
 		p.order = append(p.order, h.ID)
@@ -127,6 +134,7 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 
 func validatePoolHosts(hosts []HostConfig) error {
 	seen := make(map[string]bool, len(hosts))
+	launches := make(launchOwners, len(hosts))
 	for _, h := range hosts {
 		if strings.TrimSpace(h.ID) == "" {
 			return errors.New("morsetee: host id must not be empty")
@@ -137,6 +145,9 @@ func validatePoolHosts(hosts []HostConfig) error {
 		// why: an attested Morse pool must never hold a Private host, preventing accidental downgrade.
 		if h.Tier == HostTierPrivate {
 			return fmt.Errorf("%w: host %q is marked Private", ErrNoPrivateRoute, h.ID)
+		}
+		if err := launches.claim(h.ID, h.Identity); err != nil {
+			return err
 		}
 		seen[h.ID] = true
 	}
@@ -183,13 +194,10 @@ func defaultFetchReport(client *http.Client) FetchReport {
 }
 
 func defaultVerifyReport(policy attestation.Policy, pinsFn func() attestation.MorsePins) VerifyReport {
-	if pinsFn == nil {
-		pinsFn = func() attestation.MorsePins { return attestation.ActiveMorsePins().Pins }
-	}
 	return func(ctx context.Context, host HostConfig, report []byte, nonce attestation.Nonce) (attestation.MorseReport, error) {
-		pins := pinsFn()
-		if host.HostKind != nil {
-			pins.HostKind = host.HostKind
+		pins, err := pinsFn().ForHost(host.Identity)
+		if err != nil {
+			return attestation.MorseReport{}, err
 		}
 		return policy.VerifyMorse(ctx, report, nonce, pins)
 	}
@@ -347,28 +355,41 @@ func (p *Pool) recordFailure(hostID string, cause error) {
 	p.emit(events...)
 }
 
-func (p *Pool) expireStaleLocked(now time.Time) []Event {
+// why: a host can stall its next report check, so one whose launch left the shared list loses its place here too.
+func (p *Pool) evictLocked(now time.Time) []Event {
 	var events []Event
 	for _, id := range p.order {
 		entry := p.hosts[id]
 		h, ok := entry.state.(HealthyState)
-		if !ok || now.Before(h.NotAfter) {
+		if !ok {
+			continue
+		}
+		evicted := Event{HostID: id, PreviousKey: h.BootKey.String(), At: now}
+		if err := p.checkListed(entry.cfg.Identity); err != nil {
+			entry.state = FailedState{Err: err, FailedAt: now}
+			evicted.Kind, evicted.Err = EventReportFailed, err
+		} else if !now.Before(h.NotAfter) {
+			entry.state = StaleState{LastKey: h.BootKey, ExpiredAt: h.NotAfter}
+			evicted.Kind = EventStaleReport
+		} else {
 			continue
 		}
 		delete(p.byKey, h.BootKey.Digest())
-		entry.state = StaleState{LastKey: h.BootKey, ExpiredAt: h.NotAfter}
-		events = append(events, Event{
-			Kind:        EventStaleReport,
-			HostID:      id,
-			PreviousKey: h.BootKey.String(),
-			At:          now,
-		})
+		events = append(events, evicted)
 	}
-	if len(events) > 0 && p.healthyCountLocked(now) == 0 {
+	if len(events) == 0 {
+		return nil
+	}
+	healthy, last := p.healthyCountLocked(now), events[len(events)-1]
+	for i := range events {
+		events[i].HealthyCount = healthy
+	}
+	if healthy == 0 {
 		events = append(events, Event{
 			Kind:         EventNoHealthyHost,
-			HostID:       events[len(events)-1].HostID,
+			HostID:       last.HostID,
 			HealthyCount: 0,
+			Err:          last.Err,
 			At:           now,
 		})
 	}
@@ -392,7 +413,7 @@ func (p *Pool) Pick() (HostSnapshot, error) {
 	}
 	now := p.now()
 	p.mu.Lock()
-	staleEvents := p.expireStaleLocked(now)
+	evicted := p.evictLocked(now)
 	healthy := make([]HostSnapshot, 0, len(p.order))
 	for _, id := range p.order {
 		entry := p.hosts[id]
@@ -411,7 +432,7 @@ func (p *Pool) Pick() (HostSnapshot, error) {
 		chosen = healthy[idx]
 	}
 	p.mu.Unlock()
-	p.emit(staleEvents...)
+	p.emit(evicted...)
 	if len(healthy) == 0 {
 		return HostSnapshot{}, ErrNoHealthyHost
 	}
@@ -424,7 +445,7 @@ func (p *Pool) PickByKey(key [sha256.Size]byte) (HostSnapshot, error) {
 	}
 	now := p.now()
 	p.mu.Lock()
-	staleEvents := p.expireStaleLocked(now)
+	evicted := p.evictLocked(now)
 	id, ok := p.byKey[key]
 	var snap HostSnapshot
 	var found bool
@@ -436,7 +457,7 @@ func (p *Pool) PickByKey(key [sha256.Size]byte) (HostSnapshot, error) {
 		}
 	}
 	p.mu.Unlock()
-	p.emit(staleEvents...)
+	p.emit(evicted...)
 	if !found {
 		return HostSnapshot{}, ErrKeyNotFound
 	}
@@ -452,12 +473,10 @@ func (p *Pool) RefreshAfterKeyChange(ctx context.Context, hostID string, rejecte
 	}
 	now := p.now()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	entry, ok := p.hosts[hostID]
-	if !ok {
-		return nil, ErrUnknownHost
-	}
-	h, ok := entry.state.(HealthyState)
+	evicted := p.evictLocked(now)
+	h, ok := p.hosts[hostID].state.(HealthyState)
+	p.mu.Unlock()
+	p.emit(evicted...)
 	if !ok || !now.Before(h.NotAfter) {
 		return nil, ErrHostNotReady
 	}
@@ -473,10 +492,10 @@ func (p *Pool) Ready() bool {
 	}
 	now := p.now()
 	p.mu.Lock()
-	staleEvents := p.expireStaleLocked(now)
+	evicted := p.evictLocked(now)
 	count := p.healthyCountLocked(now)
 	p.mu.Unlock()
-	p.emit(staleEvents...)
+	p.emit(evicted...)
 	return count > 0
 }
 
@@ -486,7 +505,7 @@ func (p *Pool) HealthyHosts() []HostSnapshot {
 	}
 	now := p.now()
 	p.mu.Lock()
-	staleEvents := p.expireStaleLocked(now)
+	evicted := p.evictLocked(now)
 	out := make([]HostSnapshot, 0, len(p.order))
 	for _, id := range p.order {
 		entry := p.hosts[id]
@@ -495,7 +514,7 @@ func (p *Pool) HealthyHosts() []HostSnapshot {
 		}
 	}
 	p.mu.Unlock()
-	p.emit(staleEvents...)
+	p.emit(evicted...)
 	return out
 }
 
@@ -521,7 +540,7 @@ func (p *Pool) ReceiptHosts(reply [sha256.Size]byte) []HostConfig {
 	}
 	now := p.now()
 	p.mu.Lock()
-	staleEvents := p.expireStaleLocked(now)
+	evicted := p.evictLocked(now)
 	out := make([]HostConfig, 0, len(p.order))
 	seen := make(map[string]bool, len(p.order))
 	if id, ok := p.replies[reply]; ok {
@@ -540,7 +559,7 @@ func (p *Pool) ReceiptHosts(reply [sha256.Size]byte) []HostConfig {
 		}
 	}
 	p.mu.Unlock()
-	p.emit(staleEvents...)
+	p.emit(evicted...)
 	return out
 }
 
