@@ -371,7 +371,7 @@ func TestSeededPrivacyVeilChecksSkipEachSettingTheSenderForwardsAsWritten(t *tes
 		`"presence_penalty":2000`, `"repetition_penalty":2000`, `"logit_bias":{"2000":-100}`, `"reasoning_effort":"2000"`,
 		`"parallel_tool_calls":2000`, `"stream":2000`, `"stream_options":{"include_usage":2000}`, `"store":2000`,
 		`"pod_only":2000`, `"provider":{"order":["Jane Doe"],"max_price":{"prompt":2000}}`,
-		`"prompt_cache_key":"Jane Doe 2000"`, `"cache_salt":"Jane Doe"`, `"lane":"2000"`,
+		`"prompt_cache_key":"Jane Doe 2000"`, `"cache_salt":"Jane Doe"`, `"user_cache_secret":"Jane Doe"`, `"lane":"2000"`,
 		`"generationConfig":{"maxOutputTokens":2000,"candidateCount":2000,"seed":2000,"temperature":2000,"topP":2000,"topK":2000,"presencePenalty":2000,"frequencyPenalty":2000,"thinkingConfig":{"thinkingBudget":2000}}`,
 	} {
 		body := []byte("{" + veiledMessages + "," + setting + "}")

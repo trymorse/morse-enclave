@@ -34,6 +34,7 @@ const (
 
 var (
 	ErrTicket      = errors.New("clip: not an upload ticket")
+	ErrSealTicket  = errors.New("clip: not a seal ticket")
 	ErrRefTicket   = errors.New("clip: not a reference ticket")
 	ErrTicketEpoch = errors.New("clip: the upload ticket is sealed under another fleet key")
 )
@@ -43,6 +44,12 @@ type Ticket struct {
 	Clip     string
 	Store    string
 	Deadline time.Time
+}
+
+// why: the relay keeps a seal ticket while the vendor works, so the public upload address must refuse one: a clip put
+// there would stand in for the vendor's.
+type SealTicket struct {
+	Upload   Ticket
 	VendorID string
 }
 
@@ -51,7 +58,11 @@ type ticketWire struct {
 	Clip     string `json:"c"`
 	Store    string `json:"s"`
 	Deadline int64  `json:"d"`
-	VendorID string `json:"v,omitempty"`
+}
+
+type sealTicketWire struct {
+	ticketWire
+	VendorID string `json:"v"`
 }
 
 type RefTicket struct {
@@ -122,7 +133,16 @@ func openTicketBytes(k *TicketKey, version byte, s string, errInvalid error) ([]
 }
 
 func (t Ticket) Seal(k *TicketKey) string {
-	plain, _ := json.Marshal(ticketWire{Key: t.Key[:], Clip: t.Clip, Store: t.Store, Deadline: t.Deadline.Unix(), VendorID: t.VendorID})
+	plain, _ := json.Marshal(t.wire())
+	return sealTicketBytes(k, ticketVersion, plain)
+}
+
+func (t Ticket) wire() ticketWire {
+	return ticketWire{Key: t.Key[:], Clip: t.Clip, Store: t.Store, Deadline: t.Deadline.Unix()}
+}
+
+func (t SealTicket) Seal(k *TicketKey) string {
+	plain, _ := json.Marshal(sealTicketWire{ticketWire: t.Upload.wire(), VendorID: t.VendorID})
 	return sealTicketBytes(k, ticketVersion, plain)
 }
 
@@ -135,13 +155,44 @@ func ParseTicket(k *TicketKey, s string) (Ticket, error) {
 	if err != nil {
 		return Ticket{}, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(plain))
-	dec.DisallowUnknownFields()
 	var w ticketWire
-	if dec.Decode(&w) != nil || dec.More() || len(w.Key) != KeySize || w.Clip == "" || w.Store == "" || w.Deadline <= 0 {
+	if !decodeTicket(plain, &w) {
 		return Ticket{}, ErrTicket
 	}
-	return Ticket{Key: Key(w.Key), Clip: w.Clip, Store: w.Store, Deadline: time.Unix(w.Deadline, 0), VendorID: w.VendorID}, nil
+	t, whole := w.ticket()
+	if !whole {
+		return Ticket{}, ErrTicket
+	}
+	return t, nil
+}
+
+func ParseSealTicket(k *TicketKey, s string) (SealTicket, error) {
+	plain, err := openTicketBytes(k, ticketVersion, s, ErrSealTicket)
+	if err != nil {
+		return SealTicket{}, err
+	}
+	var w sealTicketWire
+	if !decodeTicket(plain, &w) || w.VendorID == "" {
+		return SealTicket{}, ErrSealTicket
+	}
+	t, whole := w.ticket()
+	if !whole {
+		return SealTicket{}, ErrSealTicket
+	}
+	return SealTicket{Upload: t, VendorID: w.VendorID}, nil
+}
+
+func decodeTicket(plain []byte, into any) bool {
+	dec := json.NewDecoder(bytes.NewReader(plain))
+	dec.DisallowUnknownFields()
+	return dec.Decode(into) == nil && !dec.More()
+}
+
+func (w ticketWire) ticket() (Ticket, bool) {
+	if len(w.Key) != KeySize || w.Clip == "" || w.Store == "" || w.Deadline <= 0 {
+		return Ticket{}, false
+	}
+	return Ticket{Key: Key(w.Key), Clip: w.Clip, Store: w.Store, Deadline: time.Unix(w.Deadline, 0)}, true
 }
 
 func allowedRefMediaType(s string) bool {
@@ -163,10 +214,8 @@ func ParseRefTicket(k *TicketKey, s string) (RefTicket, error) {
 	if err != nil {
 		return RefTicket{}, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(plain))
-	dec.DisallowUnknownFields()
 	var w refTicketWire
-	if dec.Decode(&w) != nil || dec.More() || len(w.Key) != KeySize || w.Ref == "" || w.Store == "" || !allowedRefMediaType(w.MediaType) || w.Deadline <= 0 {
+	if !decodeTicket(plain, &w) || len(w.Key) != KeySize || w.Ref == "" || w.Store == "" || !allowedRefMediaType(w.MediaType) || w.Deadline <= 0 {
 		return RefTicket{}, ErrRefTicket
 	}
 	return RefTicket{Key: Key(w.Key), Ref: w.Ref, Store: w.Store, MediaType: w.MediaType, Deadline: time.Unix(w.Deadline, 0)}, nil

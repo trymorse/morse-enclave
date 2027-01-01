@@ -91,17 +91,20 @@ type Provider struct {
 	// why: SGLang puts cache_salt at the front of every prefix-cache key, so calls with different salts share no
 	// cached prompt tokens (MORS-5262).
 	SendsCacheSalt bool
-	SendsPodOnly   bool
-	SendsLane      bool
-	SendsYields    bool
-	Admit          func(chat.Call) error
-	StreamsOnly    bool
-	NoSeed         bool
-	NoParallel     bool
-	RespellsTools  bool
-	Headers        func(chat.Call) http.Header
-	ChargeFields   []string
-	Bill           func(usage json.RawMessage) (json.RawMessage, error)
+	// why: Tinfoil and Morse's attested GPU hosts read the same salt as user_cache_secret, which goes only inside the
+	// sealed body, since whoever reads it can test guesses at the account's prompts.
+	SendsCacheSecret bool
+	SendsPodOnly     bool
+	SendsLane        bool
+	SendsYields      bool
+	Admit            func(chat.Call) error
+	StreamsOnly      bool
+	NoSeed           bool
+	NoParallel       bool
+	RespellsTools    bool
+	Headers          func(chat.Call) http.Header
+	ChargeFields     []string
+	Bill             func(usage json.RawMessage) (json.RawMessage, error)
 }
 
 var _ chat.Provider = (*Provider)(nil)
@@ -708,6 +711,9 @@ func (p *Provider) encode(c chat.Call, stream bool) ([]byte, error) {
 	}
 	if p.SendsCacheSalt && c.CacheSalt != "" {
 		set["cache_salt"], _ = json.Marshal(c.CacheSalt)
+	}
+	if p.SendsCacheSecret && c.CacheSalt != "" {
+		set["user_cache_secret"], _ = json.Marshal(c.CacheSalt)
 	}
 	if stream {
 		set["stream"] = json.RawMessage("true")

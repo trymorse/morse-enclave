@@ -129,19 +129,19 @@ func (s *SealedClips) uploadURL(g JobGrant) (string, clip.Key, error) {
 	return t.URL(s.Origin, tickets), t.Key, nil
 }
 
-func (s *SealedClips) openSealTicket(ticketStr string) (clip.Ticket, error) {
+func (s *SealedClips) openSealTicket(ticketStr string) (clip.SealTicket, error) {
 	tickets, held := s.Tickets()
 	if !held {
-		return clip.Ticket{}, errClipTicketsHeld
+		return clip.SealTicket{}, errClipTicketsHeld
 	}
-	t, err := clip.ParseTicket(tickets, ticketStr)
+	t, err := clip.ParseSealTicket(tickets, ticketStr)
 	switch {
 	case errors.Is(err, clip.ErrTicketEpoch):
-		return clip.Ticket{}, errClipTicketsHeld
-	case err != nil, !s.Store.Holds(t.Store), t.VendorID == "":
-		return clip.Ticket{}, apierr.ErrInvalidRequest
-	case !s.now().Before(t.Deadline.Add(media.VideoUploadGrace)):
-		return clip.Ticket{}, ErrVideoExpired
+		return clip.SealTicket{}, errClipTicketsHeld
+	case err != nil, !s.Store.Holds(t.Upload.Store):
+		return clip.SealTicket{}, apierr.ErrInvalidRequest
+	case !s.now().Before(t.Upload.Deadline.Add(media.VideoUploadGrace)):
+		return clip.SealTicket{}, ErrVideoExpired
 	}
 	return t, nil
 }
@@ -164,13 +164,6 @@ func (s *SealedClips) storeTicket(ctx context.Context, t clip.Ticket, plain io.R
 		return errClipSealFailed
 	}
 	return nil
-}
-
-func (s *SealedClips) openFromStore(ctx context.Context, storeURL string) (io.ReadCloser, int64, error) {
-	if !s.Store.Holds(storeURL) {
-		return nil, 0, errClipStoreRefused
-	}
-	return media.Stream(ctx, s.client(), storeURL, missingSealedObject)
 }
 
 func (s *SealedClips) open(id, sentKey string, sealed io.Reader, size int64) (io.Reader, int64, error) {

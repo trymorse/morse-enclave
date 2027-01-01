@@ -10,8 +10,8 @@ import (
 	"morse/backend/internal/chat"
 )
 
-// readingImages keeps the routes whose model reads images when a key's chat sends one, and refuses the chat, naming
-// what the model reads, when none does: its host would refuse the image in words that name neither, or drop it.
+// why: a chat that sends an image keeps to the routes whose model reads images: any other host would refuse the image in
+// words that name neither, or drop it.
 func readingImages(req *chat.Request) narrowing {
 	return keeping("images", sendsImage(req), func(r chatRoute) bool { return r.Inputs.Reads(catalog.ModalityImage) }, func(routes []chatRoute) error {
 		return apierr.Invalid(http.StatusBadRequest, "unsupported_input",

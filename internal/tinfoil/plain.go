@@ -37,7 +37,7 @@ func NewPlain(baseURL, host, upstreamModel, apiKey string, pinned *http.Client, 
 	// (2026-11-29); a client that reads the finish reason would end its turn and never run the tool.
 	fixes := catalog.Fixes{ToolCallsFinishStop: true}
 	return &Plain{
-		Provider: openaicompat.Provider{Sender: openaicompat.HTTPSender{Endpoint: endpoint}, Model: upstreamModel, LimitField: openaicompat.MaxTokens, ContinuousUsage: true, ReasoningKeys: []string{"reasoning"}, Fixes: fixes},
+		Provider: openaicompat.Provider{Sender: openaicompat.HTTPSender{Endpoint: endpoint}, Model: upstreamModel, LimitField: openaicompat.MaxTokens, ContinuousUsage: true, ReasoningKeys: []string{"reasoning"}, Fixes: fixes, SendsCacheSecret: true},
 		route:    route,
 		endpoint: endpoint,
 	}

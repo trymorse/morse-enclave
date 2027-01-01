@@ -18,6 +18,9 @@ func (o *openedChat) attempt(r chatRoute, g ChatGrant, last, hedgesInPlace bool)
 	}
 	c.RouteEffort, c.Efforts, c.OutputLimit = r.DefaultReasoningEffort, r.ReasoningEfforts, r.clamp(g.OutputLimit, o.asked)
 	c.CacheKey, c.CacheSalt, c.Pod = o.cacheKey(r, g), g.CacheSalt, g.Pods[r.endpoint]
+	if r.tier == catalog.TEE {
+		c.CacheSalt = g.CacheSecret
+	}
 	support, schedules := g.PodScheduling.supportFor(r.endpoint)
 	c.WaitOnPod = schedules && support.AcceptsWaitField && (last || g.PodScheduling.KeepOnPod)
 	c.PreAdmit = slices.Contains(g.PreAdmit, r.endpoint)

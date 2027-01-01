@@ -21,7 +21,7 @@ var settingKeys = map[string]bool{
 	"max_tokens": true, "max_completion_tokens": true, "max_output_tokens": true, "n": true, "seed": true,
 	"temperature": true, "top_p": true, "top_k": true, "min_p": true, "frequency_penalty": true, "presence_penalty": true,
 	"repetition_penalty": true, "logit_bias": true, "reasoning_effort": true, "parallel_tool_calls": true, "stream": true,
-	"stream_options": true, "store": true, "pod_only": true, "provider": true, "prompt_cache_key": true, "cache_salt": true,
+	"stream_options": true, "store": true, "pod_only": true, "provider": true, "prompt_cache_key": true, "cache_salt": true, "user_cache_secret": true,
 	"lane": true, "yields_slot": true,
 }
 

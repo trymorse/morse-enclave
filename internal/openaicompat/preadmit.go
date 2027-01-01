@@ -2,6 +2,7 @@ package openaicompat
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hpke"
 	"crypto/sha256"
@@ -23,7 +24,6 @@ const (
 	AdmitTicketHeader     = "X-Modelhost-Admit-Ticket"
 	maxAdmitReplyBytes    = 4 << 10
 	recentAdmitMarks      = 4
-	headerProxyCacheSalt  = "X-Morse-Cache-Salt"
 	headerProxyPodOnly    = "X-Morse-Pod-Only"
 	headerProxyLane       = "X-Morse-Lane"
 	headerProxyYieldsSlot = "X-Morse-Yields-Slot"
@@ -147,7 +147,7 @@ func buildAdmitPayload(body []byte, header http.Header) ([]byte, error) {
 	if model == "" {
 		return nil, errors.New("openaicompat: pre-admit missing model")
 	}
-	salt := admitStringField(fields, "cache_salt", header, headerProxyCacheSalt)
+	salt := cmp.Or(admitStringField(fields, "cache_salt", nil, ""), admitStringField(fields, "user_cache_secret", nil, ""))
 	binding := "flexible"
 	if admitBoolField(fields, "pod_only", header, headerProxyPodOnly) {
 		binding = "pod_only"

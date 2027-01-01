@@ -347,9 +347,9 @@ func plaintextNarrowings(name chatName, c candidateOpenCtx, req *chat.Request, o
 	steps = append(steps, admittingImages(req), readingVideo(name, req), admittingVideo(req))
 	if c.o.KeyCaller && !c.compaction {
 		steps = append(steps, settingsNarrowings(c, req, out)...)
-		steps = append(steps, takingTools(req), takingAForcedTool(req), readingImages(req))
+		steps = append(steps, takingTools(req), takingAForcedTool(req))
 	}
-	return steps
+	return append(steps, readingImages(req))
 }
 
 var anyJSONObject = json.RawMessage(`{"type":"json_schema","json_schema":{"name":"json_object","schema":{"type":"object"}}}`)

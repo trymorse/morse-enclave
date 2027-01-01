@@ -313,7 +313,7 @@ func (w *InProcess) SealClip(ctx context.Context, route, ticketStr string) error
 		return err
 	}
 	defer rc.Close()
-	return w.clips.storeTicket(ctx, t, rc, size)
+	return w.clips.storeTicket(ctx, t.Upload, rc, size)
 }
 
 func (w *InProcess) Discard(ctx context.Context, route, vendorID string) error {

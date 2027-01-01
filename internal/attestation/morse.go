@@ -562,7 +562,7 @@ func (w morseWireReport) binding() (MorseBinding, error) {
 		return MorseBinding{}, fmt.Errorf("%w: %w", ErrMorseKey, err)
 	}
 	var usageKey MorseUsageKey
-	if w.Version == MorseAttestVersionV3 {
+	if w.Version == MorseAttestVersionV3 || w.Version == MorseKeyReleaseVersionV2 {
 		usage, err := base64.RawURLEncoding.Strict().DecodeString(w.UsageKey)
 		if err != nil || len(usage) != morseUsageMLDSA65KeyBytes {
 			return MorseBinding{}, fmt.Errorf("%w: invalid ML-DSA-65 usage_public_key", ErrMorseReport)

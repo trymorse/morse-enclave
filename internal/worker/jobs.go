@@ -118,8 +118,7 @@ func (o *openedVideo) start(ctx context.Context, w *InProcess, g JobGrant, queue
 		return media.Submitted{}, err
 	}
 	if pullKey != nil {
-		pullTicket.VendorID = sub.VendorID
-		sub.SealTicket = pullTicket.Seal(pullKey)
+		sub.SealTicket = clip.SealTicket{Upload: pullTicket, VendorID: sub.VendorID}.Seal(pullKey)
 		queued.ClipKey = pullTicket.Key.Encode()
 	}
 	return sub, nil
@@ -252,16 +251,20 @@ func (w *InProcess) sendClip(ctx context.Context, rw *replyWriter, g VideoReadGr
 }
 
 func (w *InProcess) openClip(ctx context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) (openClip, *Measured) {
-	sealing := w.clipSealing[g.Route]
-	fromSealedStore := w.clips != nil && sealing == ClipEnclavePull && g.Output.URL != ""
+	sealed := w.sealsClipsOf(g.Route)
 	var (
 		rc   io.ReadCloser
 		size int64
 		err  error
 	)
-	if fromSealedStore {
-		rc, size, err = w.clips.openFromStore(ctx, g.Output.URL)
-	} else {
+	switch {
+	// why: the vendor's own copy is not sealed, so a relay that names no stored clip would be handed the plain video. The
+	// clip key a device sends cannot stand in for this check, because the relay can ask for the read itself and send none.
+	case sealed && !w.clips.Store.Holds(g.Output.URL):
+		err = errClipStoreRefused
+	case sealed && w.clipSealing[g.Route] == ClipEnclavePull:
+		rc, size, err = media.Stream(ctx, w.clips.client(), g.Output.URL, missingSealedObject)
+	default:
 		rc, size, err = w.videos[g.Route].OpenVideo(ctx, g.Output)
 		w.reportLinkRefused(g.Route, err)
 	}
@@ -274,7 +277,7 @@ func (w *InProcess) openClip(ctx context.Context, rw *replyWriter, g VideoReadGr
 		apierr.WriteError(rw, refusal)
 		return openClip{}, &Measured{Measurement: measure.Measurement{Outcome: measure.Failed}}
 	}
-	if !fromSealedStore && (w.clips == nil || sealing != ClipVendorUpload) {
+	if !sealed {
 		return openClip{rc, rc, size}, nil
 	}
 	body, size, err := w.clips.open(clip.id, clip.key, rc, size)

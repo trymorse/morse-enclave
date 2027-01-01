@@ -8,7 +8,10 @@ import (
 	"slices"
 )
 
-const MorseKeyReleaseVersion = "morse/modelhost-key-release/v1"
+const (
+	MorseKeyReleaseVersion   = "morse/modelhost-key-release/v1"
+	MorseKeyReleaseVersionV2 = "morse/modelhost-key-release/v2"
+)
 
 var (
 	ErrMorseReportHost      = errors.New("attestation: the Morse key release report names another host")
@@ -67,8 +70,12 @@ type MorseKeyReleaseClaim struct {
 }
 
 func MorseKeyReleaseReportData(b MorseBinding, hostID string, nonce [sha256.Size]byte) [quoteReportDataLen]byte {
+	version := MorseKeyReleaseVersion
+	if b.UsageKey.IsMLDSA65() {
+		version = MorseKeyReleaseVersionV2
+	}
 	host := sha256.Sum256([]byte(hostID))
-	return morseCommitment(MorseKeyReleaseVersion, host[:], b, nonce)
+	return morseCommitment(version, host[:], b, nonce)
 }
 
 func (p Policy) VerifyMorseKeyRelease(ctx context.Context, raw []byte, claim MorseKeyReleaseClaim, pins MorsePins) (MorseReport, error) {
@@ -101,7 +108,9 @@ func (morseClientReport) reportData(b MorseBinding, nonce [sha256.Size]byte) [qu
 
 type morseKeyRelease struct{ hostID string }
 
-func (morseKeyRelease) acceptsVersion(v string) bool { return v == MorseKeyReleaseVersion }
+func (morseKeyRelease) acceptsVersion(v string) bool {
+	return v == MorseKeyReleaseVersion || v == MorseKeyReleaseVersionV2
+}
 
 func (k morseKeyRelease) checkHostID(reported string) error {
 	if reported != k.hostID {

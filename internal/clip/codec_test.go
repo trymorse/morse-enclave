@@ -318,6 +318,22 @@ func TestRefTicketRoundTripAndCrossKindIsolation(t *testing.T) {
 	if _, err := ParseRefTicket(tk, upTok); !errors.Is(err, ErrRefTicket) {
 		t.Errorf("ref parser accepted upload ticket: %v, want ErrRefTicket", err)
 	}
+	seal := SealTicket{Upload: Ticket{Key: NewKey(), Clip: "v/1", Store: want.Store, Deadline: want.Deadline}, VendorID: "job_1"}
+	sealTok := seal.Seal(tk)
+	if got, err := ParseSealTicket(tk, sealTok); err != nil || got != seal {
+		t.Errorf("ParseSealTicket = %+v, %v; want %+v", got, err, seal)
+	}
+	if _, err := ParseTicket(tk, sealTok); !errors.Is(err, ErrTicket) {
+		t.Errorf("upload parser accepted seal ticket: %v, want ErrTicket", err)
+	}
+	if _, err := ParseRefTicket(tk, sealTok); !errors.Is(err, ErrRefTicket) {
+		t.Errorf("ref parser accepted seal ticket: %v, want ErrRefTicket", err)
+	}
+	for _, notSeal := range []string{tok, upTok, SealTicket{Upload: seal.Upload}.Seal(tk), SealTicket{VendorID: "job_1"}.Seal(tk)} {
+		if _, err := ParseSealTicket(tk, notSeal); !errors.Is(err, ErrSealTicket) {
+			t.Errorf("seal parser on a ticket that seals nothing: %v, want ErrSealTicket", err)
+		}
+	}
 	if _, err := ParseRefTicket(tkEpoch, tok); !errors.Is(err, ErrTicketEpoch) {
 		t.Errorf("other epoch: %v, want ErrTicketEpoch", err)
 	}

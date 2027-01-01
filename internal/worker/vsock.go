@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"morse/backend/internal/upstream"
 	"morse/backend/internal/vsock"
 )
 
@@ -67,5 +68,6 @@ func HTTPClientWithVsock(cid, port uint32) *http.Client {
 		DialContext:         dialer.DialContext,
 		MaxIdleConnsPerHost: 64,
 		IdleConnTimeout:     90 * time.Second,
+		ReadBufferSize:      upstream.TrailerRoom,
 	}}
 }

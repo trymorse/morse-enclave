@@ -11,6 +11,10 @@ import (
 
 const HeaderWait = 2 * time.Minute
 
+// why: Go's HTTP/1 client fails a reply whose trailer is longer than its read buffer, 4 KiB unless set. An ML-DSA-65
+// signature is 4,412 bytes of a Morse GPU host's usage trailer and of the worker's. The Rust servers' client reads 16 KiB.
+const TrailerRoom = 16 << 10
+
 // why: a vendor may send a whole reply's headers only once it has written all of it, as late as its stream would end.
 // In the week to Dec 12, 2026, 4 of some 79,000 Phala and Heabsy streams ran past 10 minutes, the longest silent wait.
 const WholeWait = 10 * time.Minute

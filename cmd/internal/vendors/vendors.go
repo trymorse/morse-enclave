@@ -53,6 +53,7 @@ func NewClient() (*http.Transport, *http.Client) {
 	transport.ResponseHeaderTimeout = upstream.HeaderWait
 	transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
 	transport.IdleConnTimeout = idleConnTimeout
+	transport.ReadBufferSize = upstream.TrailerRoom
 	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: sendPingTimeout, PingTimeout: pingTimeout}
 	return transport, &http.Client{Transport: transport}
 }

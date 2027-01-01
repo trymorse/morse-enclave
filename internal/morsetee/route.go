@@ -25,7 +25,6 @@ import (
 )
 
 const (
-	HeaderCacheSalt     = "X-Morse-Cache-Salt"
 	attestFormat        = "morse/v2"
 	maxHostReceiptBytes = 64 << 10
 )
@@ -33,6 +32,7 @@ const (
 var (
 	errInvalidNonce = &chat.InvalidNonce{Form: "64 lowercase hexadecimal characters"}
 	errNoPrompt     = errors.New("morsetee: a request sealed whole takes no prompt from the proxy")
+	errNoCacheSalt  = errors.New("morsetee: a chat sealed for an account needs its cache salt")
 )
 
 type Route struct {
@@ -112,9 +112,6 @@ func (r *Route) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 		ehbp.HeaderMaxOutput:       {strconv.Itoa(c.OutputLimit)},
 		ehbp.HeaderCompletionCount: {"1"},
 		ehbp.HeaderRequestUsage:    {"true"},
-	}
-	if c.CacheSalt != "" {
-		header.Set(HeaderCacheSalt, c.CacheSalt)
 	}
 	sealed.Forward(header.Set)
 	ep := r.endpointFor(snap.Config)
@@ -265,54 +262,30 @@ func (p *Plain) Complete(ctx context.Context, c chat.Call) (chat.Chunk, chat.Usa
 	return provider.Complete(ctx, c)
 }
 
-type cacheSaltSender struct {
-	inner openaicompat.Sender
-	salt  string
-}
-
-func (s cacheSaltSender) Stream(ctx context.Context, body []byte, header http.Header, each func(data []byte) (bool, error)) error {
-	return s.inner.Stream(ctx, body, s.withSalt(header), each)
-}
-
-func (s cacheSaltSender) Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error) {
-	return s.inner.Complete(ctx, body, s.withSalt(header))
-}
-
-func (s cacheSaltSender) withSalt(header http.Header) http.Header {
-	if s.salt == "" {
-		return header
-	}
-	cloned := header.Clone()
-	if cloned == nil {
-		cloned = http.Header{}
-	}
-	cloned.Set(HeaderCacheSalt, s.salt)
-	return cloned
-}
-
 func (p *Plain) providerFor(cacheSalt string) (openaicompat.Provider, error) {
 	snap, err := p.pool.Pick()
 	if err != nil {
 		return openaicompat.Provider{}, apierr.ErrUnattested
 	}
+	if cacheSalt == "" {
+		return openaicompat.Provider{}, errNoCacheSalt
+	}
 	ep := p.route.endpointFor(snap.Config)
-	var sender openaicompat.Sender = openaicompat.EHBPSender{
+	sender := openaicompat.EHBPSender{
 		Endpoint: ep,
 		To:       snap.State.BootKey[:],
 		RefreshKey: func(rctx context.Context, rejected []byte) ([]byte, error) {
 			return p.pool.RefreshAfterKeyChange(rctx, snap.Config.ID, rejected)
 		},
 	}
-	if cacheSalt != "" {
-		sender = cacheSaltSender{inner: sender, salt: cacheSalt}
-	}
 	return openaicompat.Provider{
-		Sender:          sender,
-		Model:           p.model,
-		LimitField:      openaicompat.MaxTokens,
-		ContinuousUsage: true,
-		ReasoningKeys:   []string{"reasoning", "reasoning_content"},
-		Fixes:           catalog.Fixes{},
+		Sender:           sender,
+		Model:            p.model,
+		LimitField:       openaicompat.MaxTokens,
+		ContinuousUsage:  true,
+		ReasoningKeys:    []string{"reasoning", "reasoning_content"},
+		Fixes:            catalog.Fixes{},
+		SendsCacheSecret: true,
 	}, nil
 }
 

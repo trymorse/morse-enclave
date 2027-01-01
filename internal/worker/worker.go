@@ -321,12 +321,15 @@ type ChatGrant struct {
 	Budgeted     bool
 	// why: AccountAlias is the same on every call of one account, and says nothing else of it. It keeps the wire name it
 	// had when it stood for one turn, so a relay and a worker of different releases still agree.
-	AccountAlias    string `json:"TurnKey,omitempty"`
-	RetryAlone      bool   `json:",omitempty"`
-	Figures         measure.RouteFigures
-	Sample          bool
-	CacheKeys       map[catalog.EndpointID]string `json:",omitempty"`
-	CacheSalt       string                        `json:",omitempty"`
+	AccountAlias string `json:"TurnKey,omitempty"`
+	RetryAlone   bool   `json:",omitempty"`
+	Figures      measure.RouteFigures
+	Sample       bool
+	CacheKeys    map[catalog.EndpointID]string `json:",omitempty"`
+	CacheSalt    string                        `json:",omitempty"`
+	// why: the salt of a TEE route, apart from a pod's, which waits for a switch. No WireVersion bump: with an older
+	// worker or relay the secret is missing, and a Morse GPU host refuses that chat.
+	CacheSecret     string                        `json:",omitempty"`
 	Pods            map[catalog.EndpointID]string `json:",omitempty"`
 	PodDefaults     bool                          `json:",omitempty"`
 	PodScheduling   PodGrant                      `json:",omitzero"`
