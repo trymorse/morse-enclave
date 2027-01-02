@@ -143,7 +143,14 @@ func (rv *replyVeil) choices(object map[string]json.RawMessage, key string, whol
 	return out, true
 }
 
+func says(fields map[string]json.RawMessage) bool {
+	return slices.ContainsFunc(append([]string{"tool_calls", "function_call"}, replyFields...), func(name string) bool {
+		return !slices.Contains([]string{"", "null", `""`, "[]"}, string(fields[name]))
+	})
+}
+
 func (rv *replyVeil) fields(choice int, fields map[string]json.RawMessage, flush, whole bool) {
+	goesOn := says(fields)
 	for _, name := range replyFields {
 		var text string
 		_, present := fields[name]
@@ -152,8 +159,11 @@ func (rv *replyVeil) fields(choice int, fields map[string]json.RawMessage, flush
 		}
 		r := rv.proseRestorer(choice, name)
 		restored := r.Next(text)
-		if flush {
+		switch {
+		case flush:
 			restored += r.Flush()
+		case text == "" && goesOn:
+			restored += r.Settle()
 		}
 		if name == "content" {
 			rv.keep(choice, restored)

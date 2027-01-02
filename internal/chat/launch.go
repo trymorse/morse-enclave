@@ -56,8 +56,13 @@ func (r *Request) UnderSystemPrompt(prompt string) (*Request, error) {
 
 // withFirstText is the request with its first message's content text, and every other message as it was.
 func (r *Request) withFirstText(msgs []Message, text string) *Request {
+	content, _ := json.Marshal(text)
+	return r.withFirstContent(msgs, content)
+}
+
+func (r *Request) withFirstContent(msgs []Message, content json.RawMessage) *Request {
 	first := maps.Clone(msgs[0].raw)
-	first["content"], _ = json.Marshal(text)
+	first["content"] = content
 	var list bytes.Buffer
 	list.WriteByte('[')
 	list.Write(encodeObject(first))

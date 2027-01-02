@@ -186,7 +186,7 @@ func TestVeilGivesBackEachWritingItWasGiven(t *testing.T) {
 	if strings.Contains(sent, "Jane") {
 		t.Fatalf("Substitute(%q) = %q, which still shows the name", text, sent)
 	}
-	if got := v.Restorer().Next(sent); got != text {
+	if got := restoreAll(v.Restorer(), sent); got != text {
 		t.Fatalf("restored %q, want %q", got, text)
 	}
 }

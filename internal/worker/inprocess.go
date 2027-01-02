@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"morse/backend/internal/aimark"
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/attested"
 	"morse/backend/internal/catalog"
@@ -66,6 +67,7 @@ type InProcess struct {
 	privacyVeil         *PrivacyVeil
 	promptCheck         *PromptCheck
 	clipPlaces          *clipPlaces
+	marks               *aimark.Signer
 	screened            map[string]Screened
 	instance            string
 	clips               *SealedClips
@@ -90,6 +92,7 @@ type Reporter interface {
 	VendorUsageMissing(model string)
 	VideoRefused(model, reason string)
 	LinkRefused(model string, at health.Link)
+	Unmarked(model string)
 }
 
 type VendorRefusal struct {
@@ -127,6 +130,7 @@ func (NopReporter) MidstreamBreak(string, string, health.MidstreamReason)       
 func (NopReporter) VendorUsageMissing(string)                                             {}
 func (NopReporter) VideoRefused(string, string)                                           {}
 func (NopReporter) LinkRefused(string, health.Link)                                       {}
+func (NopReporter) Unmarked(string)                                                       {}
 
 type Config struct {
 	Models              map[string]Model
@@ -176,7 +180,12 @@ func NewInProcess(cfg Config) (*InProcess, error) {
 			return nil, fmt.Errorf("worker: model %s %w", name, err)
 		}
 	}
+	marks, err := aimark.NewSigner()
+	if err != nil {
+		return nil, fmt.Errorf("worker: the AI mark's key: %w", err)
+	}
 	w := &InProcess{
+		marks: marks,
 		chats: indexChats(cfg.Models), retired: cfg.Retired, nonChats: map[string]nonChat{}, images: map[string]media.ImageGenerator{}, videos: map[string]media.VideoGenerator{}, clipSealing: map[string]ClipSealing{},
 		searches: map[string]web.Searcher{}, sealedSearches: map[string]bool{}, fetches: map[string]web.Fetcher{}, researchers: map[string]research.Researcher{}, transcribers: map[string]transcriber{},
 		speakers:  map[string]speech.Speaker{},

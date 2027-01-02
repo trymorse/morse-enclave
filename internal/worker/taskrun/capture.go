@@ -28,6 +28,8 @@ type capturedCall struct {
 	overflowed bool
 }
 
+const finishFiltered = "content_filter"
+
 const (
 	maxCapturedContent = 1 << 20
 	maxCapturedArgs    = 64 << 10

@@ -170,10 +170,10 @@ func (w *InProcess) sendCheckedClip(ctx context.Context, rw *replyWriter, g Vide
 	case clipTurnPlace:
 	}
 	defer w.clipPlaces.release(g.Holder)
-	return w.checkAndSendClip(checking, rw, g, clip)
+	return w.checkAndSendClip(ctx, checking, rw, g, clip)
 }
 
-func (w *InProcess) checkAndSendClip(checking context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) Measured {
+func (w *InProcess) checkAndSendClip(ctx, checking context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) Measured {
 	opened, failed := w.openClip(checking, rw, g, clip)
 	if failed != nil {
 		if checking.Err() != nil {
@@ -190,7 +190,7 @@ func (w *InProcess) checkAndSendClip(checking context.Context, rw *replyWriter, 
 	replies := http.NewResponseController(rw.outer)
 	_ = replies.SetWriteDeadline(time.Now().Add(clipSendTimeout))
 	defer func() { _ = replies.SetWriteDeadline(time.Time{}) }()
-	return copyClip(rw, bytes.NewReader(whole), int64(len(whole)))
+	return sendRead(rw, w.readToMark(ctx, g.Route, bytes.NewReader(whole)), bytes.NewReader(whole), int64(len(whole)))
 }
 
 func (w *InProcess) checkedClip(ctx context.Context, body io.Reader) ([]byte, error) {

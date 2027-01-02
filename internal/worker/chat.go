@@ -20,7 +20,6 @@ import (
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/catalog"
 	"morse/backend/internal/chat"
-	"morse/backend/internal/compaction"
 	"morse/backend/internal/dialect"
 	"morse/backend/internal/e2ee"
 	"morse/backend/internal/e2ee/ehbp"
@@ -117,6 +116,7 @@ type openedChat struct {
 	launch            *chat.Launch
 	own               *chat.OwnFrame
 	writing           *chat.Writing
+	baseRule          bool
 	promptComment     []byte
 	character         chat.Character
 	promptBytes       int
@@ -255,7 +255,7 @@ func (w *InProcess) openChat(o Opening, d dialect.Dialect, compaction bool) (Adm
 		return nil, errTagNotAllowed
 	}
 	reqTransport, reqNonce := receiptRequestMeta(o)
-	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, candidates: surviving, primaryModel: catalog.ModelID(primaryModel), activeRequested: firstCand.requested, activeRetiredJSON: firstCand.retiredJSONObject, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: firstCand.settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, dialect: d, reply: reply,
+	oc := &openedChat{cuts: newCuts(), routes: routes, first: route, candidates: surviving, primaryModel: catalog.ModelID(primaryModel), activeRequested: firstCand.requested, activeRetiredJSON: firstCand.retiredJSONObject, protocol: p, call: chat.Call{Request: req, RouteEffort: route.DefaultReasoningEffort, Efforts: route.ReasoningEfforts, Settings: firstCand.settings, CarryReasoning: !o.KeyCaller && p.scheme == nil && req.CarriesReasoning(), AdmitsE2EEV21: o.PhalaE2EEV21}, launch: o.Launch, own: o.Own, writing: o.Writing, baseRule: !o.KeyCaller && p.scheme == nil, dialect: d, reply: reply,
 		relayNamed: o.inTheClear(ask), ownCacheKey: firstCand.ownCacheKey, keySeed: firstCand.keySeed, hasKeySeed: firstCand.hasKeySeed, successor: firstCand.successor, droppedParameters: firstCand.droppedParameters,
 		setsSettings:       o.KeyCaller && !compaction && p.scheme == nil && openaicompat.SetsSetting(req),
 		podSamplingDiffers: slices.ContainsFunc(surviving, func(c openedCandidate) bool { return c.podSamplingDiffers }),
@@ -714,8 +714,10 @@ func (Plain) admit(o *openedChat, cast chat.Cast) error {
 		}
 	}
 	o.asked = askedOutput(o.call.Request)
-	o.promptBytes, err = o.call.PromptTextBytes()
-	return err
+	if o.promptBytes, err = o.call.PromptTextBytes(); err != nil {
+		return err
+	}
+	return o.underBaseRule()
 }
 
 // underLaunch opens a plaintext chat's system message with the launch's prompt, or puts the rules of the user's own
@@ -743,26 +745,6 @@ func (o *openedChat) underLaunch(cast chat.Cast) error {
 		return err
 	}
 	o.call.Request = req
-	return nil
-}
-
-func (o *openedChat) compact(cast chat.Cast) error {
-	if err := o.underLaunch(cast); err != nil {
-		return err
-	}
-	o.asked = askedOutput(o.call.Request)
-	compact, err := o.call.Request.AsCompaction(compaction.PromptWithin(o.asked))
-	switch {
-	case errors.Is(err, chat.ErrOpenToolCall):
-		return errOpenToolCall
-	case err != nil:
-		return err
-	}
-	o.character = o.played(cast)
-	if o.promptBytes, err = o.call.PromptTextBytes(); err != nil {
-		return err
-	}
-	o.call.Request = compact
 	return nil
 }
 

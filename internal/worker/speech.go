@@ -24,7 +24,10 @@ func (w *InProcess) openSpeech(o Opening) (Admission, error) {
 	}
 	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], contentType: speech.ContentType, headers: successorHeaders(successor), call: func(ctx context.Context) (func(io.Writer) error, error) {
 		audio, err := vendor.Speak(ctx, req)
-		return audio.Write, err
+		if err != nil {
+			return nil, err
+		}
+		return w.markSpeech(req.Model, audio).Write, nil
 	}}
 	return CallAdmission{admitted: admitted{w.keep(o, oc)}, Route: req.Model}, nil
 }

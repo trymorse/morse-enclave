@@ -47,6 +47,7 @@ const (
 	vendorUsageMissing
 	videoRefused
 	linkRefused
+	resultUnmarked
 	researchUnwrapped
 	upstreamAttested
 	upstreamDrifted
@@ -107,6 +108,7 @@ var messages = [...]struct {
 	vendorUsageMissing:        {"sealed reply ended with no vendor usage, billed on its frames", slog.LevelWarn},
 	videoRefused:              {"video refused", slog.LevelWarn},
 	linkRefused:               {"result link refused", slog.LevelWarn},
+	resultUnmarked:            {"result sent without its AI mark", slog.LevelWarn},
 	researchUnwrapped:         {"parallel research report unwrapped from its answer object", slog.LevelWarn},
 	upstreamAttested:          {"upstream attested", slog.LevelInfo},
 	upstreamDrifted:           {"upstream attested with drift", slog.LevelWarn},
@@ -389,6 +391,8 @@ func (l *logger) VideoRefused(model, reason string) {
 func (l *logger) LinkRefused(model string, at health.Link) {
 	l.log(linkRefused, fields{Route: model, Link: &at})
 }
+
+func (l *logger) Unmarked(model string) { l.log(resultUnmarked, fields{Route: model}) }
 
 func (l *logger) Failed(route string, err error) {
 	outcome := health.Classify(health.Evidence{Err: err})

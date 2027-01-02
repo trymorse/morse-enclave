@@ -125,7 +125,8 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	if end != cutByClient {
 		var writeErr error
 		if err == nil {
-			writeErr = writeJSONBody(rw, func(w io.Writer) error { return media.WriteImages(w, time.Now(), imgs.List) })
+			marked := w.markImages(o.req, imgs.List)
+			writeErr = writeJSONBody(rw, func(w io.Writer) error { return media.WriteImages(w, time.Now(), marked) })
 		}
 		end = endingOf(o.cuts.client, writeErr, err)
 		// A client that leaves once the images began going out has them, so it pays as if it stayed.

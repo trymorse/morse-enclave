@@ -250,7 +250,7 @@ func (r *Run[A]) afterPass(s *Step) (Stepped[A], error) {
 	g := s.got
 	if g.served {
 		calls := r.replayed(g.calls)
-		if s.callable && len(calls) > 0 {
+		if s.callable && len(calls) > 0 && g.finish != finishFiltered {
 			r.passes++
 			r.attempts = 0
 			r.turns = append(r.turns, turn{assistant: true, content: g.content, calls: calls})
@@ -262,7 +262,7 @@ func (r *Run[A]) afterPass(s *Step) (Stepped[A], error) {
 			r.phase = answered{answer}
 			return r.done()
 		}
-		if g.finish == "content_filter" {
+		if g.finish == finishFiltered {
 			g.code = apierr.ErrContentFilter.Code
 		}
 	}

@@ -279,11 +279,12 @@ func (p *Plain) providerFor(cacheSalt string) (openaicompat.Provider, error) {
 		},
 	}
 	return openaicompat.Provider{
-		Sender:           sender,
-		Model:            p.model,
-		LimitField:       openaicompat.MaxTokens,
-		ContinuousUsage:  true,
-		ReasoningKeys:    []string{"reasoning", "reasoning_content"},
+		Sender:     sender,
+		Model:      p.model,
+		LimitField: openaicompat.MaxTokens,
+		// why: modelhost answers 400 to a field it does not know. It asks its engine for usage on every chunk itself, so a
+		// continuous_usage_stats sent here is refused, as is thinking replayed under the key "reasoning".
+		ReasoningKeys:    []string{"reasoning_content"},
 		Fixes:            catalog.Fixes{},
 		SendsCacheSecret: true,
 	}, nil

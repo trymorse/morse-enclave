@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"morse/backend/internal/aimark"
 	"morse/backend/internal/apierr"
 	"morse/backend/internal/billing/measure"
 	"morse/backend/internal/catalog"
@@ -217,7 +219,7 @@ func (o *openedRead) run(_ context.Context, w *InProcess, _ Handle, g Grant, rep
 	rw := newReplyWriter(reply)
 	switch g := g.(type) {
 	case VideoReadGrant:
-		return w.streamVideo(o.cuts.run, rw, g, askedClip{o.id, o.clipKey})
+		return w.streamVideo(o.cuts.run, rw, g, askedClip{o.id, o.clipKey, time.Now()})
 	case ResearchReadGrant:
 		return w.readResearch(o.cuts.run, rw, o.id, g)
 	case ResearchEventsGrant:
@@ -226,7 +228,10 @@ func (o *openedRead) run(_ context.Context, w *InProcess, _ Handle, g Grant, rep
 	return unrunnable(rw)
 }
 
-type askedClip struct{ id, key string }
+type askedClip struct {
+	id, key string
+	at      time.Time
+}
 
 type openClip struct {
 	closer io.Closer
@@ -242,12 +247,37 @@ func (w *InProcess) streamVideo(ctx context.Context, rw *replyWriter, g VideoRea
 }
 
 func (w *InProcess) sendClip(ctx context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) Measured {
-	opened, failed := w.openClip(ctx, rw, g, clip)
+	reading, stop := context.WithCancel(ctx)
+	defer stop()
+	opening := time.Now()
+	opened, failed := w.openClip(reading, rw, g, clip)
 	if failed != nil {
 		return *failed
 	}
 	defer opened.closer.Close()
-	return copyClip(rw, opened.body, opened.size)
+	openingAgain := time.Since(opening)
+	left := markedClipStarts - time.Since(clip.at) - openingAgain
+	if left <= 0 {
+		w.reportUnmarked(g.Route, errMarkLate)
+		return copyClip(rw, opened.body, opened.size)
+	}
+	late := time.AfterFunc(left, stop)
+	defer late.Stop()
+	read := w.readToMark(ctx, g.Route, opened.body)
+	if resume, ok := read.(aimark.Resume); ok {
+		late.Stop()
+		return copyClip(rw, io.MultiReader(bytes.NewReader(resume.Head), opened.body), opened.size)
+	}
+	opened.closer.Close()
+	if ctx.Err() != nil {
+		return Measured{Served: true}
+	}
+	again, failed := w.openClip(ctx, rw, g, clip)
+	if failed != nil {
+		return *failed
+	}
+	defer again.closer.Close()
+	return sendRead(rw, read, again.body, again.size)
 }
 
 func (w *InProcess) openClip(ctx context.Context, rw *replyWriter, g VideoReadGrant, clip askedClip) (openClip, *Measured) {
@@ -291,13 +321,17 @@ func (w *InProcess) openClip(ctx context.Context, rw *replyWriter, g VideoReadGr
 }
 
 func copyClip(rw *replyWriter, body io.Reader, size int64) Measured {
+	clipHeaders(rw, size)
+	n, err := io.Copy(rw, body)
+	return Measured{Served: true, Downloaded: err == nil && (size <= 0 || n == size)}
+}
+
+func clipHeaders(rw *replyWriter, size int64) {
 	rw.Header().Set("Content-Type", "video/mp4")
 	rw.Header().Set("Cache-Control", "no-store")
 	if size > 0 {
 		rw.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	}
-	n, err := io.Copy(rw, body)
-	return Measured{Served: true, Downloaded: err == nil && (size <= 0 || n == size)}
 }
 
 func (w *InProcess) readResearch(ctx context.Context, rw *replyWriter, id string, g ResearchReadGrant) Measured {

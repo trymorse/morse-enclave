@@ -402,7 +402,10 @@ func (s ImageSpec) checkUpscale(r *ImageRequest) error {
 	return nil
 }
 
-type Image struct{ data []byte }
+type Image struct {
+	data   []byte
+	signed bool
+}
 
 func NewImage(b64 string) (Image, error) {
 	data, err := base64.StdEncoding.DecodeString(b64)
@@ -423,9 +426,20 @@ func ImageOf(data []byte) (Image, error) {
 	case !ok:
 		return Image{}, errUnwalkable
 	case signed:
-		return Image{data: data}, nil
+		return Image{data: data, signed: true}, nil
 	}
 	return Image{data: stripped}, nil
+}
+
+func (i Image) Marked(mark func(data []byte) ([]byte, error)) (Image, error) {
+	if i.signed {
+		return i, nil
+	}
+	data, err := mark(i.data)
+	if err != nil {
+		return i, err
+	}
+	return Image{data: data, signed: true}, nil
 }
 
 // Qwen on fal labelled PNG bytes image/jpeg.
