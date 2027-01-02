@@ -787,7 +787,7 @@ func (s HTTPSender) Stream(ctx context.Context, body []byte, header http.Header,
 		return err
 	}
 	defer resp.Body.Close()
-	return sse.Each(resp.Body, maxEvent, sse.Refuse, each)
+	return sse.Each(resp.Body, maxEvent, sse.Refuse, upstream.NotingReplyID(resp, each))
 }
 
 func (s HTTPSender) Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error) {
@@ -796,7 +796,9 @@ func (s HTTPSender) Complete(ctx context.Context, body []byte, header http.Heade
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return capped.ReadAll(resp.Body, MaxCompletionBody)
+	reply, err := capped.ReadAll(resp.Body, MaxCompletionBody)
+	upstream.NoteReplyID(resp, reply)
+	return reply, err
 }
 
 func accepting(header http.Header, accept string) http.Header {

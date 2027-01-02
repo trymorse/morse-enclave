@@ -91,6 +91,9 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 			record(hex.EncodeToString(sum[:]))
 		}
 	}
+	if req.Method == http.MethodPost {
+		NoteRequestID(req.Context(), headerRequestID(resp.Header))
+	}
 	if watch != nil {
 		resp.Body = &watchedBody{ReadCloser: resp.Body, end: func() { watch.end(wrote.Load()) }}
 	}

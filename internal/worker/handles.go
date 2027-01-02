@@ -13,7 +13,10 @@ import (
 	"morse/backend/internal/media"
 )
 
-type opened interface{ cut(reason measure.Cut) }
+type opened interface {
+	cut(reason measure.Cut)
+	startRequests() *requestLog
+}
 
 type runs interface {
 	run(ctx context.Context, w *InProcess, h Handle, g Grant, reply http.ResponseWriter) Measured
@@ -241,6 +244,7 @@ func (w *InProcess) serve(h Handle, reply http.ResponseWriter, run func(e *entry
 		direct = newDirectReply(e.direct, reply)
 		reply = direct
 	}
+	requests := e.startRequests()
 	m := run(e, reply)
 	if !m.Deferred {
 		if sealed != nil {
@@ -250,6 +254,7 @@ func (w *InProcess) serve(h Handle, reply http.ResponseWriter, run func(e *entry
 			direct.finish(&m)
 		}
 	}
+	requests.take(&m)
 	w.ran(h, m)
 	return m
 }
@@ -303,16 +308,23 @@ var cutCauses = map[measure.Cut]error{
 type cuts struct {
 	run, client   context.Context
 	cancel, leave context.CancelCauseFunc
+	requests      *requestLog
+}
+
+// why: each run has its own log, since a run resumed on another model must not take the model before it for its own.
+func (c *cuts) startRequests() *requestLog {
+	c.requests = new(requestLog)
+	return c.requests
 }
 
 func newCuts() cuts {
-	var c cuts
+	c := cuts{requests: new(requestLog)}
 	c.run, c.cancel = context.WithCancelCause(context.Background())
 	c.client, c.leave = context.WithCancelCause(context.Background())
 	return c
 }
 
-func (c cuts) cut(reason measure.Cut, endsWithCaller bool) {
+func (c *cuts) cut(reason measure.Cut, endsWithCaller bool) {
 	cause := cutCauses[reason]
 	c.leave(cause)
 	if reason != measure.CutByClient || endsWithCaller {

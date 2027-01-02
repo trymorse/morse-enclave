@@ -115,10 +115,11 @@ func (o *openedVideo) start(ctx context.Context, w *InProcess, g JobGrant, queue
 			return media.Submitted{}, err
 		}
 	}
-	sub, err := o.generator.SubmitVideo(ctx, o.req, media.Submission{Deadline: g.Deadline, UploadURL: upload, Filtered: g.StoreBuild, RefSlots: g.RefSlots, SealRef: sealRef})
+	sub, err := o.generator.SubmitVideo(o.requests.under(ctx, o.endpoint), o.req, media.Submission{Deadline: g.Deadline, UploadURL: upload, Filtered: g.StoreBuild, RefSlots: g.RefSlots, SealRef: sealRef})
 	if err != nil {
 		return media.Submitted{}, err
 	}
+	o.requests.note(ProviderRequest{Provider: o.endpoint, ID: sub.VendorID})
 	if pullKey != nil {
 		sub.SealTicket = clip.SealTicket{Upload: pullTicket, VendorID: sub.VendorID}.Seal(pullKey)
 		queued.ClipKey = pullTicket.Key.Encode()
@@ -191,6 +192,7 @@ func (o *openedResearch) submit(_ *InProcess, g JobGrant, reply http.ResponseWri
 	return submit(o.cuts, o.endpoint, reply, queued, accepted, func(ctx context.Context) (media.Submitted, error) {
 		ctx, cancel := context.WithTimeout(ctx, researchCallTimeout)
 		defer cancel()
+		// why: a search is kept apart from the person who made it, so the relay is told no run ID to keep.
 		runID, err := o.vendor.Start(ctx, o.req)
 		return media.Submitted{VendorID: runID}, err
 	})

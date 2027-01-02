@@ -462,6 +462,10 @@ type Measured struct {
 	MorseReceipt    *chat.ProvenReceipt `json:",omitempty"`
 	EffortAsked     string              `json:",omitempty"`
 	EffortForwarded string              `json:",omitempty"`
+	// why: no WireVersion bump. A relay that does not know these keeps no record of the call, as it did before them.
+	Requests      []ProviderRequest        `json:",omitempty"`
+	MoreRequests  bool                     `json:",omitempty"`
+	LaterRequests <-chan []ProviderRequest `json:"-"`
 }
 
 type HeldRefusal struct {

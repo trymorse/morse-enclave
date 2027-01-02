@@ -439,6 +439,9 @@ func (c *Client) relay(ctx context.Context, path string, body any, h Handle, rep
 	if m.Lingers {
 		m.Late = c.late(h)
 	}
+	if m.MoreRequests {
+		m.LaterRequests = c.laterRequests(h)
+	}
 	return m
 }
 
@@ -460,6 +463,25 @@ func (c *Client) late(h Handle) <-chan Try {
 		}
 		for _, try := range knownTries(tries) {
 			out <- try
+		}
+	}()
+	return out
+}
+
+func (c *Client) laterRequests(h Handle) <-chan []ProviderRequest {
+	out := make(chan []ProviderRequest, 1)
+	go func() {
+		defer close(out)
+		ctx, cancel := context.WithTimeout(context.Background(), lateTimeout)
+		defer cancel()
+		resp, err := c.post(ctx, requestsPath, handleRequest{Handle: h})
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		var requests []ProviderRequest
+		if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, maxWireBody)).Decode(&requests) == nil {
+			out <- requests
 		}
 	}()
 	return out

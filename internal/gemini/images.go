@@ -104,6 +104,7 @@ func (p *Images) generate(ctx context.Context, body []byte) (media.Images, error
 		if err := json.Unmarshal(data, &e); err != nil {
 			return false, upstream.ErrMalformed
 		}
+		upstream.NoteRequestID(ctx, e.ResponseID)
 		return false, d.chunk(e)
 	})
 	out, err := d.result(p.rates, err)

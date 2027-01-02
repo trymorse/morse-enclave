@@ -196,6 +196,8 @@ func (p *Images) GenerateImages(ctx context.Context, req *media.ImageRequest) (m
 	if req.Quality != "" {
 		task.Settings = &imageSettings{Quality: req.Quality}
 	}
+	// why: Runware names a call by this, and it says no more of a refused one than of any other.
+	upstream.NoteRequestID(ctx, task.TaskUUID)
 	if _, err := send(ctx, p.vendor, task, media.MaxImagesBody); err != nil {
 		return media.Images{}, err
 	}

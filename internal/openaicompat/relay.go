@@ -154,6 +154,7 @@ func (r *Relay) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 		if err != nil {
 			return chat.Replied{Usage: usageOfCut(body, parseUsage)}, err
 		}
+		upstream.NoteReplyID(resp, body)
 		if !g.passes(body) {
 			return chat.Replied{}, chat.ErrUnsealedReply
 		}
@@ -173,6 +174,7 @@ func (r *Relay) Relay(ctx context.Context, c chat.Call, sealed chat.E2EE, begin 
 	}
 	tap := usageTap{claimed: claimedLimit(sealed)}
 	err = relayGated(body, &g, write, &tap)
+	upstream.NoteNamedReply(resp, tap.id)
 	var prove func(context.Context) (chat.ProvenReceipt, error)
 	if err == nil {
 		prove = r.proof(resp.Header, tap.id, read)

@@ -99,13 +99,14 @@ func (o *openedImages) run(_ context.Context, w *InProcess, h Handle, g Grant, r
 	if err == nil {
 		o.req.RefSlots, o.req.SealRef = mg.RefSlots, sealRef
 	}
+	drawCtx := o.requests.under(ctx, o.endpoint)
 	canceller, cancels := o.generator.(media.Canceller)
 	switch {
 	case err != nil:
 	case cancels:
-		imgs, err = canceller.GenerateImagesUntil(ctx, o.cuts.client.Done(), o.req)
+		imgs, err = canceller.GenerateImagesUntil(drawCtx, o.client.Done(), o.req)
 	default:
-		imgs, err = o.generator.GenerateImages(ctx, o.req)
+		imgs, err = o.generator.GenerateImages(drawCtx, o.req)
 	}
 	returned := time.Now()
 	if err == nil && mg.StoreBuild {
@@ -187,6 +188,8 @@ type openedCall struct {
 	contentType string
 	headers     []chat.Header
 	refusal     error
+	// why: a search is kept apart from the person who made it, so the relay is told no request ID of one to keep.
+	isSearch bool
 }
 
 func (w *InProcess) openSearch(o Opening) (Admission, error) {
@@ -204,7 +207,7 @@ func (w *InProcess) openSearch(o Opening) (Admission, error) {
 		return nil, err
 	}
 	req.InCountry(o.Country)
-	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], headers: successorHeaders(successor), call: func(ctx context.Context) (func(io.Writer) error, error) {
+	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], isSearch: true, headers: successorHeaders(successor), call: func(ctx context.Context) (func(io.Writer) error, error) {
 		results, err := vendor.Search(ctx, req)
 		return func(w io.Writer) error { return web.WriteResults(w, results) }, err
 	}}
@@ -228,7 +231,7 @@ func (w *InProcess) openFetch(o Opening) (Admission, error) {
 	if err := refuseProtocol(nil, protocolOf(o.Header.Get)); err != nil {
 		return nil, err
 	}
-	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], headers: successorHeaders(successor), call: func(ctx context.Context) (func(io.Writer) error, error) {
+	oc := &openedCall{cuts: newCuts(), endpoint: w.endpoints[req.Model], isSearch: true, headers: successorHeaders(successor), call: func(ctx context.Context) (func(io.Writer) error, error) {
 		page, err := vendor.Fetch(ctx, req)
 		return func(w io.Writer) error { return web.WritePage(w, page) }, err
 	}}
@@ -248,7 +251,11 @@ func (o *openedCall) run(_ context.Context, w *InProcess, h Handle, g Grant, rep
 	var write func(io.Writer) error
 	err := o.refusal
 	if err == nil {
-		write, err = o.call(ctx)
+		callCtx := ctx
+		if !o.isSearch {
+			callCtx = o.requests.under(ctx, o.endpoint)
+		}
+		write, err = o.call(callCtx)
 	}
 	returned := time.Now()
 	var writeErr error

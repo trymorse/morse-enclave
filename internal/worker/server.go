@@ -30,6 +30,7 @@ type Server struct {
 	casts        lastCast
 	// lingering holds each run's Late until the relay asks for it, for OpenedFor at most.
 	lingering sync.Map
+	later     sync.Map
 }
 
 const maxCachedCasts = 16
@@ -87,6 +88,7 @@ func NewServer(inner *InProcess, routesDigest string) *Server {
 	s.mux.HandleFunc("POST /ack", s.ack)
 	s.mux.HandleFunc("POST /count", s.count)
 	s.mux.HandleFunc("POST /late", s.late)
+	s.mux.HandleFunc("POST "+requestsPath, s.requests)
 	s.mux.HandleFunc("POST /cut", s.cut)
 	s.mux.HandleFunc("POST /poll", s.poll)
 	s.mux.HandleFunc("POST /seal-clip", s.sealClip)
@@ -326,6 +328,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h Handle, run fun
 		s.lingering.Store(h, late)
 		time.AfterFunc(OpenedFor, func() { s.lingering.CompareAndDelete(h, late) })
 	}
+	if later := m.LaterRequests; later != nil {
+		s.later.Store(h, later)
+		time.AfterFunc(OpenedFor, func() { s.later.CompareAndDelete(h, later) })
+	}
 	measured, _ := json.Marshal(m)
 	w.Header().Set(headerMeasured, string(measured))
 }
@@ -404,6 +410,24 @@ func (s *Server) late(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+}
+
+func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
+	var req handleRequest
+	if !decodeWire(w, r, &req) {
+		return
+	}
+	held, _ := s.later.LoadAndDelete(req.Handle)
+	later, ok := held.(<-chan []ProviderRequest)
+	if !ok {
+		apierr.WriteError(w, apierr.ErrUnavailable)
+		return
+	}
+	select {
+	case requests := <-later:
+		apierr.WriteJSON(w, http.StatusOK, requests)
+	case <-r.Context().Done():
 	}
 }
 

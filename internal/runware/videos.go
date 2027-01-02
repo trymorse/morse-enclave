@@ -224,6 +224,7 @@ func (p *Videos) SubmitVideo(ctx context.Context, req *media.VideoRequest, s med
 	default:
 		task.Settings = &videoSettings{Audio: req.Audio}
 	}
+	upstream.NoteRequestID(ctx, task.TaskUUID)
 	if _, err := send(ctx, p.vendor, task, media.MaxReplyBody); err != nil {
 		return media.Submitted{}, err
 	}

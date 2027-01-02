@@ -68,6 +68,8 @@ type openedTask struct {
 
 func (*openedTask) cut(measure.Cut) {}
 
+func (*openedTask) startRequests() *requestLog { return new(requestLog) }
+
 func (w *InProcess) openTask(o Opening, route taskrun.BundleRoute) (Admission, error) {
 	if _, err := w.sealing.taskKey(); err == taskrun.ErrKeyPending {
 		return nil, err
@@ -266,6 +268,8 @@ func (w *InProcess) wrapStep(a Admission, s *taskrun.Step) bool {
 }
 
 func (s *taskStep) cut(reason measure.Cut) { s.inner.cut(reason) }
+
+func (s *taskStep) startRequests() *requestLog { return s.inner.startRequests() }
 
 func (s *taskStep) run(ctx context.Context, w *InProcess, h Handle, g Grant, reply http.ResponseWriter) Measured {
 	if !s.step.Start() {

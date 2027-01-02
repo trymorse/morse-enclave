@@ -52,7 +52,7 @@ func (s SealedSender) Stream(ctx context.Context, body []byte, header http.Heade
 		}
 		defer resp.Body.Close()
 		o := opener{seal: seal}
-		err = eventsOf(seal)(resp.Body, func(data []byte) (bool, error) {
+		err = eventsOf(seal)(resp.Body, upstream.NotingReplyID(resp, func(data []byte) (bool, error) {
 			if isDone(data) {
 				return each(data)
 			}
@@ -61,7 +61,7 @@ func (s SealedSender) Stream(ctx context.Context, body []byte, header http.Heade
 				return false, err
 			}
 			return each(opened)
-		})
+		}))
 		return ended(seal, answerStream, err)
 	})
 }
@@ -75,6 +75,7 @@ func (s SealedSender) Complete(ctx context.Context, body []byte, header http.Hea
 		}
 		defer resp.Body.Close()
 		reply, err = capped.ReadAll(resp.Body, MaxCompletionBody)
+		upstream.NoteReplyID(resp, reply)
 		if err == nil {
 			reply, err = (&opener{seal: seal}).open(reply)
 		}

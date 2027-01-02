@@ -112,7 +112,7 @@ func (p *Provider) run(ctx context.Context, conv Conversation, w *Writer) (chat.
 		return chat.Usage{}, false, err
 	}
 	defer resp.Body.Close()
-	err = sse.Each(resp.Body, maxEvent, sse.Refuse, p.Translator.Events(w))
+	err = sse.Each(resp.Body, maxEvent, sse.Refuse, upstream.NotingReplyID(resp, p.Translator.Events(w)))
 	if p.ReadsToEnd && w.finished && errors.Is(err, sse.ErrTruncated) {
 		err = nil
 	}

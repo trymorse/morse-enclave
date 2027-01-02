@@ -135,6 +135,12 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 				l.tlsSPKI.Store(&spki)
 			})
 		}
+		// why: our own GPU hosts send no notices.
+		requestsEnded := func() {}
+		if !l.a.route.UltraPod {
+			requestsEnded = o.requests.try()
+			tryCtx = o.requests.under(tryCtx, l.a.route.endpoint)
+		}
 		if wait := h.Wait(o.promptTokens()); away && wait > 0 {
 			l.hedge = time.AfterFunc(wait, func() { silent <- l })
 		}
@@ -144,6 +150,7 @@ func (o *openedChat) walk(ctx context.Context, w *InProcess, granted []chatRoute
 			defer func() {
 				end.panicked = recover()
 				l.ended = time.Now()
+				requestsEnded()
 				ended <- end
 			}()
 			end.got, end.e, end.m = o.try(tryCtx, w, l.a, g, l.rw)

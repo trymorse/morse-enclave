@@ -96,6 +96,7 @@ type replyPart struct {
 
 // The stream has no closing event, so its readers read it to its end: usage may follow the chunk that finishes.
 type streamChunk struct {
+	ResponseID string `json:"responseId"`
 	Candidates []struct {
 		Content struct {
 			Parts []replyPart `json:"parts"`

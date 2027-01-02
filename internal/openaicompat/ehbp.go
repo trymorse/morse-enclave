@@ -33,7 +33,7 @@ func (s EHBPSender) Stream(ctx context.Context, body []byte, header http.Header,
 		return err
 	}
 	defer resp.Body.Close()
-	return sse.Each(reply, maxEvent, sse.Refuse, each)
+	return sse.Each(reply, maxEvent, sse.Refuse, upstream.NotingReplyID(resp, each))
 }
 
 func (s EHBPSender) Complete(ctx context.Context, body []byte, header http.Header) ([]byte, error) {
@@ -42,7 +42,9 @@ func (s EHBPSender) Complete(ctx context.Context, body []byte, header http.Heade
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return capped.ReadAll(reply, MaxCompletionBody)
+	read, err := capped.ReadAll(reply, MaxCompletionBody)
+	upstream.NoteReplyID(resp, read)
+	return read, err
 }
 
 func isKeyChanged(err error) bool {
